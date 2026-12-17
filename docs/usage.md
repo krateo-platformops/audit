@@ -674,6 +674,17 @@ v0.18.0 is additive: a plain bump changes no record and no content hash,
 and every record an earlier release wrote stays valid. `schema_version` stays
 `"1"`.
 
+- **authn refusing a namespace-scoped delegation** (authn#207).
+  `audit.DenialReasonNamespaceNotAllowed`, `audit.DenialReasonNamespaceUnavailable`
+  and `audit.DenialReasonTtlExceedsPolicy`, the request writer's only, each on
+  a denied record with no status code. Write `namespace_not_allowed` when the
+  delegation policy does not admit the requested namespace,
+  `namespace_unavailable` when that namespace does not exist or is
+  terminating, and `ttl_exceeds_policy` when the requested token ttl is
+  greater than the policy's maximum. authn's answer to the caller does not
+  tell the first two apart, so a caller cannot probe which namespaces exist;
+  only the record names the reason.
+
 - **A new writer class, `pam`** (`audit.WriterPAM`): the privileged-access
   proxy in front of the Kubernetes API. An administrator with an authn token
   reaches the apiserver as a short-lived client certificate. One record is
