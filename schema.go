@@ -110,6 +110,11 @@ type Requirement struct {
 	// whose values depend on the writer (krateo.audit.denial_reason). Such a
 	// key has no KeySpec.Values; Check reports any other value as bad-enum.
 	Values []string
+	// OnlyWhen, when set, is the condition this writer may write the key
+	// under, and only under: Check reports the key anywhere else on this
+	// writer's record (ReasonUnexpected). The key's own OnlyWhen holds for
+	// every writer.
+	OnlyWhen Condition
 	// ActionValues is the closed set per krateo.action, for a key whose
 	// values depend on the record's action (krateo.audit.check_result): the
 	// values this writer may write on a record of that action. Such a key has
@@ -146,6 +151,10 @@ type KeySpec struct {
 	// DualWrite says Emit adds this v0.3 key beside its replacement. False
 	// for a v0.3 key written only where it is written today (enduser.id).
 	DualWrite bool
+	// NoDualWrite lists the writers a replaced key is not written for, as the
+	// schema declares (a replaced key's override, v0.18.0: pam). Emit adds it
+	// beside its replacement for every other writer.
+	NoDualWrite []Writer
 	// OnlyWhen, when set, is the condition the key may be written under, and
 	// only under: Check reports the key anywhere else (ReasonUnexpected).
 	OnlyWhen Condition

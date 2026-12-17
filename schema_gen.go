@@ -40,12 +40,15 @@ const (
 	// KeyOnBehalfOf is "krateo.audit.on_behalf_of.user.name". On a delegated
 	// token, the person the actor acts for (the token's sub). Read only from a
 	// signed act chain, never from baggage. Never on a public actor's record
-	// (v0.15.0): it names a person.
+	// (v0.15.0): it names a person. On the pam writer (v0.18.0) only on a denied
+	// record: pam-hop refuses a delegated token (delegation_refused), and a served
+	// record carries none.
 	KeyOnBehalfOf = "krateo.audit.on_behalf_of.user.name"
 	// KeyDelegation is "krateo.audit.delegation". The signed act chain, outermost
 	// actor first and ending with the subject, each entry <class>:<subject>. A
 	// link whose class is unknown is written :<subject>. Never on a public actor's
-	// record (v0.15.0): it names people.
+	// record (v0.15.0): it names people. On the pam writer (v0.18.0) only on a
+	// denied record, as on_behalf_of.
 	KeyDelegation = "krateo.audit.delegation"
 	// KeyImpersonatedUser is "krateo.audit.impersonated_user.name". The user the
 	// writer impersonated (Kubernetes impersonatedUser.username).
@@ -139,7 +142,9 @@ const (
 	// percent-encoding, empty, `.` or `..` segment). Absent when no audience was
 	// requested, and on any other record. For the pam writer (v0.18.0) it is the
 	// audience the authn token the request presented was issued for, on a record
-	// that succeeded.
+	// that succeeded: the presented token's `aud` (which must be pam's own), never
+	// an audience pam issued. A token with no `aud` is refused (audience_missing),
+	// not recorded here.
 	KeyTokenAudience = "krateo.audit.token.audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// KeyHTTPStatusCode is "http.response.status_code". The status code the
 	// authority answered (Kubernetes responseStatus.code). Never on a denied
@@ -169,10 +174,10 @@ const (
 	// (objectRef.name).
 	KeyObjectName = "krateo.audit.object_ref.name"
 	// KeyObjectContainer is "krateo.audit.object_ref.container". The container an
-	// exec or attach request targeted (the `container` query parameter of the
-	// pods/exec and pods/attach subresources), when the caller named one. Absent
-	// when none was named: the apiserver then picks the pod's default container.
-	// pam's only (v0.18.0).
+	// exec, attach or log request targeted (the `container` query parameter), when
+	// the caller named one: a DNS-1123 label, which is what a container name is.
+	// Written only on those subresources. Absent when none was named: the
+	// apiserver then picks the pod's default container. pam's only (v0.18.0).
 	KeyObjectContainer = "krateo.audit.object_ref.container"
 	// KeyNamespace is "k8s.namespace.name". The object's namespace
 	// (objectRef.namespace). sse-proxy scopes tenants by it.
@@ -334,11 +339,13 @@ const (
 	// JSON, of another version, or broke the closed schema. The write itself still
 	// ran. The record then carries no other client key.
 	KeyClientRejected = "krateo.audit.client.rejected"
-	// KeyRequestID is "krateo.audit.request_id". The gateway's id of the request.
-	// It is stable across the writer's export retries of the record, so a reader
-	// can drop a duplicate, and the open record and the close record of one stream
-	// (or watch) share it. A correlation id of the writer's own: never identity,
-	// never a policy key. pam's only (v0.18.0).
+	// KeyRequestID is "krateo.audit.request_id". The id the writer minted for the
+	// request, one per request (not the gateway's own request id: gateway
+	// correlation goes through trace context, and a client-settable value could
+	// collide and make a reader drop a real record). It is stable across the
+	// writer's export retries of the record, so a reader can drop a duplicate, and
+	// the open record and the close record of one stream (or watch) share it. Of
+	// format opaque_id. Never identity, never a policy key. pam's only (v0.18.0).
 	KeyRequestID = "krateo.audit.request_id"
 	// KeyRecordPhase is "krateo.audit.record_phase". Which record of a request
 	// this is: request, the one record of a request that is not a stream; open,
@@ -363,8 +370,9 @@ const (
 	KeyPAMSessionID = "krateo.audit.pam.session_id"
 	// KeyPAMGrantID is "krateo.audit.pam.grant_id". The approved break-glass grant
 	// that authorises the request, when the identity it came with was given by a
-	// grant. Not identity and not sensitive: an opaque id, and presenting it
-	// grants nothing, because access needs authn's step-up token and the client
+	// grant. Identity: a grant's name is chosen by people and can carry a person's
+	// name, so it stays out of spans and ordinary log lines. Presenting it grants
+	// nothing, because access needs authn's step-up token and the client
 	// certificate is held in a Secret only the proxy reads. Absent when the
 	// identity did not come from a grant. pam's only (v0.18.0).
 	KeyPAMGrantID = "krateo.audit.pam.grant_id"
@@ -372,16 +380,19 @@ const (
 	// the stored recording of a session, of the form
 	// sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or .pfwd (a
 	// port-forward recording). It carries no principal, namespace or pod name.
-	// Written on the close record of a pam.stream and on a pam.replay, and absent
-	// when the capture failed and nothing was stored. pam's only (v0.18.0).
+	// Written on the close record of a recorded stream and on a pam.replay; absent
+	// when the capture failed and nothing was stored. A writer that stored a
+	// recording and cannot name it omits the key and names content_object_key in
+	// krateo.audit.incomplete. pam's only (v0.18.0).
 	KeyContentObjectKey = "krateo.audit.content.object_key"
 	// KeyContentSHA256 is "krateo.audit.content.sha256". The lowercase hex SHA-256
 	// of the final stored bytes of the session recording, written only after the
 	// store's locked commit, so it is the hash of what is kept. It is the
 	// recording's hash, not krateo.audit.object_ref.content_sha256, which hashes
 	// the Kubernetes object a write creates or replaces. Written on the close
-	// record of a pam.stream, and absent when nothing was stored. pam's only
-	// (v0.18.0).
+	// record of a recorded stream, and absent when nothing was stored. A writer
+	// that stored a recording and cannot give its hash omits the key and names
+	// content_sha256 in krateo.audit.incomplete. pam's only (v0.18.0).
 	KeyContentSHA256 = "krateo.audit.content.sha256"
 	// KeyContentBytesStdin is "krateo.audit.content.bytes.stdin". The bytes the
 	// caller sent on the stream's stdin, as recorded. On the close record of a
@@ -594,7 +605,7 @@ const (
 	// krateo.audit.denial_reason value of writer request.
 	DenialReasonSessionCredentialMissing = "session_credential_missing" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// DenialReasonStepUpRequired is "step_up_required", a
-	// krateo.audit.denial_reason value of writer request, pam.
+	// krateo.audit.denial_reason value of writer request.
 	DenialReasonStepUpRequired = "step_up_required"
 	// DenialReasonRbacNotAllowed is "rbac_not_allowed", a
 	// krateo.audit.denial_reason value of writer request.
@@ -617,6 +628,12 @@ const (
 	// DenialReasonKeptExistingValue is "kept_existing_value", a
 	// krateo.audit.denial_reason value of writer controller.
 	DenialReasonKeptExistingValue = "kept_existing_value"
+	// DenialReasonAudienceMissing is "audience_missing", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonAudienceMissing = "audience_missing"
+	// DenialReasonStepUpClaimMissing is "step_up_claim_missing", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonStepUpClaimMissing = "step_up_claim_missing"
 	// DenialReasonGrantNotActive is "grant_not_active", a
 	// krateo.audit.denial_reason value of writer pam.
 	DenialReasonGrantNotActive = "grant_not_active"
@@ -703,6 +720,9 @@ const (
 	// an exec or attach recording (cast) or a port-forward recording (pfwd).
 	// Nothing else, so no principal, namespace or pod name can be in it.
 	FormatPAMObjectKey = "pam_object_key"
+	// FormatDNSLabel is the format "dns_label": a DNS-1123 label: 1 to 63 of
+	// `[a-z0-9-]`, starting and ending with a letter or digit (a container name).
+	FormatDNSLabel = "dns_label"
 	// FormatK8sNamespace is the format "k8s_namespace": a Kubernetes namespace
 	// name: a DNS-1123 label, 1 to 63 of `[a-z0-9-]`, starting and ending with a
 	// letter or digit.
@@ -741,7 +761,7 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatPAMObjectKey, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatPAMObjectKey, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
@@ -751,6 +771,7 @@ var formatPatterns = map[string]*regexp.Regexp{
 	FormatOpaqueID:     regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$"),
 	FormatSessionID:    regexp.MustCompile("^[A-Za-z0-9._-]{1,128}$"),
 	FormatPAMObjectKey: regexp.MustCompile("^sessions/[0-9]{4}/(0[1-9]|1[0-2])/(0[1-9]|[12][0-9]|3[01])/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(cast|pfwd)$"),
+	FormatDNSLabel:     regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
 	FormatK8sNamespace: regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
 	FormatURLPath:      regexp.MustCompile("^/[^?#\\s]{0,1000}$"),
 }
@@ -795,6 +816,11 @@ func ValidSessionID(s string) bool { return ValidFormat(FormatSessionID, s) }
 // (cast) or a port-forward recording (pfwd). Nothing else, so no principal,
 // namespace or pod name can be in it.
 func ValidPAMObjectKey(s string) bool { return ValidFormat(FormatPAMObjectKey, s) }
+
+// ValidDNSLabel reports whether s is of format dns_label, as Check enforces it:
+// a DNS-1123 label: 1 to 63 of `[a-z0-9-]`, starting and ending with a letter
+// or digit (a container name).
+func ValidDNSLabel(s string) bool { return ValidFormat(FormatDNSLabel, s) }
 
 // ValidK8sNamespace reports whether s is of format k8s_namespace, as Check enforces it:
 // a Kubernetes namespace name: a DNS-1123 label, 1 to 63 of `[a-z0-9-]`,
@@ -850,6 +876,7 @@ var formatValidators = map[string]func(string) bool{
 	FormatOpaqueID:        ValidOpaqueID,
 	FormatSessionID:       ValidSessionID,
 	FormatPAMObjectKey:    ValidPAMObjectKey,
+	FormatDNSLabel:        ValidDNSLabel,
 	FormatK8sNamespace:    ValidK8sNamespace,
 	FormatEndpointRefName: ValidEndpointRefName,
 	FormatURLPath:         ValidURLPath,
@@ -948,22 +975,35 @@ const (
 	// CondPAMTimed: krateo.audit.record_phase is request or close (the record ends
 	// what it timed; an open record has not ended).
 	CondPAMTimed Condition = "pam_timed"
-	// CondPAMClosed: krateo.audit.record_phase is close, the close record of a
-	// stream (only a pam.stream declares the phase).
-	CondPAMClosed Condition = "pam_closed"
-	// CondPAMRecorded: krateo.audit.record_phase is close, or krateo.action is
-	// pam.replay: the record names a stored session recording.
+	// CondPAMRecordedStream: krateo.audit.record_phase is close and
+	// krateo.audit.object_ref.subresource is exec, attach or portforward: the
+	// close record of a stream the proxy records (a watch is no such stream).
+	CondPAMRecordedStream Condition = "pam_recorded_stream"
+	// CondPAMRecorded: The record is a recorded stream's close record
+	// (pam_recorded_stream), or krateo.action is pam.replay: it may name a stored
+	// recording.
 	CondPAMRecorded Condition = "pam_recorded"
-	// CondPAMSession: krateo.action is pam.stream or pam.replay: the record is
-	// about one stream.
+	// CondPAMSession: krateo.action is pam.replay, or pam.stream with
+	// krateo.audit.object_ref.subresource exec, attach or portforward: the record
+	// is about one recorded stream (any phase).
 	CondPAMSession Condition = "pam_session"
+	// CondPAMCaptureStored: krateo.audit.content.capture is complete or
+	// terminated_at_cap: a recording was stored.
+	CondPAMCaptureStored Condition = "pam_capture_stored"
+	// CondPAMObjectStored: krateo.audit.content.capture is complete or
+	// terminated_at_cap, or krateo.action is pam.replay: the record names a stored
+	// recording.
+	CondPAMObjectStored Condition = "pam_object_stored"
+	// CondPAMContainerTarget: krateo.audit.object_ref.subresource is exec, attach
+	// or log: a subresource that takes a container.
+	CondPAMContainerTarget Condition = "pam_container_target"
 )
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondPAMTimed, CondPAMClosed, CondPAMRecorded, CondPAMSession}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondPAMTimed, CondPAMRecordedStream, CondPAMRecorded, CondPAMSession, CondPAMCaptureStored, CondPAMObjectStored, CondPAMContainerTarget}
 
-var schemaMarkers = []string{"actor", "actor_class", "action", "verb", "method", "preview", "session", "target"}
+var schemaMarkers = []string{"actor", "actor_class", "action", "verb", "method", "preview", "session", "content_object_key", "content_hash", "writer", "target"}
 
 var schemaTarget = TargetRule{
 	Marker: "target",
@@ -1022,6 +1062,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1047,6 +1088,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1072,6 +1114,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1097,6 +1140,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1122,6 +1166,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1147,18 +1192,19 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        CondPublicActor,
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "On a delegated token, the person the actor acts for (the token's sub). Read only from a signed act chain, never from baggage. Never on a public actor's record (v0.15.0): it names a person.",
+		Description:    "On a delegated token, the person the actor acts for (the token's sub). Read only from a signed act chain, never from baggage. Never on a public actor's record (v0.15.0): it names a person. On the pam writer (v0.18.0) only on a denied record: pam-hop refuses a delegated token (delegation_refused), and a served record carries none.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterAction:     {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
+			WriterPAM:        {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated, OnlyWhen: CondDenied},
 		},
 	},
 	{
@@ -1172,18 +1218,19 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        CondPublicActor,
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The signed act chain, outermost actor first and ending with the subject, each entry <class>:<subject>. A link whose class is unknown is written :<subject>. Never on a public actor's record (v0.15.0): it names people.",
+		Description:    "The signed act chain, outermost actor first and ending with the subject, each entry <class>:<subject>. A link whose class is unknown is written :<subject>. Never on a public actor's record (v0.15.0): it names people. On the pam writer (v0.18.0) only on a denied record, as on_behalf_of.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterAction:     {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
+			WriterPAM:        {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated, OnlyWhen: CondDenied},
 		},
 	},
 	{
@@ -1197,6 +1244,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1222,6 +1270,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1247,6 +1296,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1272,6 +1322,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        CondPublicActor,
 		CredentialFree: false,
@@ -1297,6 +1348,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1322,6 +1374,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1347,6 +1400,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        CondKeptExistingValue,
 		CredentialFree: false,
@@ -1372,6 +1426,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondMethodOther,
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1397,6 +1452,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondWrite,
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1422,6 +1478,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1447,6 +1504,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondDenied,
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1458,7 +1516,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
-			WriterPAM:        {Level: LevelOptional, Values: []string{"audience_mismatch", "step_up_required", "grant_not_active", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed"}},
+			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, Values: []string{"audience_mismatch", "audience_missing", "step_up_claim_missing", "grant_not_active", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed"}},
 		},
 	},
 	{
@@ -1472,6 +1530,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondSucceeded,
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1497,6 +1556,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondKeptExistingValue,
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1522,12 +1582,13 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondIssuedOrAudienceRefused,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The audience of the token a /delegate exchange issued (on success), or the audience it refused (krateo.audit.denial_reason audience_not_allowed): a recipient's name, never an identity, of format token_audience, so never free text: a lowercase DNS-1123 subdomain, or an https URI of at most 2048 characters whose host is a strict DNS-1123 subdomain, with an optional port (1 to 65535) and a path of unreserved characters only (no userinfo, query, fragment, percent-encoding, empty, `.` or `..` segment). Absent when no audience was requested, and on any other record. For the pam writer (v0.18.0) it is the audience the authn token the request presented was issued for, on a record that succeeded.",
+		Description:    "The audience of the token a /delegate exchange issued (on success), or the audience it refused (krateo.audit.denial_reason audience_not_allowed): a recipient's name, never an identity, of format token_audience, so never free text: a lowercase DNS-1123 subdomain, or an https URI of at most 2048 characters whose host is a strict DNS-1123 subdomain, with an optional port (1 to 65535) and a path of unreserved characters only (no userinfo, query, fragment, percent-encoding, empty, `.` or `..` segment). Absent when no audience was requested, and on any other record. For the pam writer (v0.18.0) it is the audience the authn token the request presented was issued for, on a record that succeeded: the presented token's `aud` (which must be pam's own), never an audience pam issued. A token with no `aud` is refused (audience_missing), not recorded here.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "the writer issued a token for a requested audience, or refused the requested audience (audience_not_allowed, always well formed: a malformed one is invalid_request)"},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -1547,6 +1608,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        CondDenied,
 		CredentialFree: false,
@@ -1572,6 +1634,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1597,6 +1660,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1622,6 +1686,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1647,6 +1712,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1672,6 +1738,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1697,6 +1764,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1716,18 +1784,19 @@ var schemaKeys = []KeySpec{
 		Type:           TypeString,
 		Semconv:        "none",
 		Values:         nil,
-		Format:         "",
+		Format:         "dns_label",
 		Marker:         "",
 		Identity:       false,
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
-		OnlyWhen:       "",
+		NoDualWrite:    nil,
+		OnlyWhen:       CondPAMContainerTarget,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The container an exec or attach request targeted (the `container` query parameter of the pods/exec and pods/attach subresources), when the caller named one. Absent when none was named: the apiserver then picks the pod's default container. pam's only (v0.18.0).",
+		Description:    "The container an exec, attach or log request targeted (the `container` query parameter), when the caller named one: a DNS-1123 label, which is what a container name is. Written only on those subresources. Absent when none was named: the apiserver then picks the pod's default container. pam's only (v0.18.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -1747,6 +1816,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1772,6 +1842,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1797,6 +1868,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1822,6 +1894,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1847,6 +1920,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1872,6 +1946,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondContentWrite,
 		NotWhen:        "",
 		CredentialFree: true,
@@ -1897,6 +1972,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1922,6 +1998,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1947,6 +2024,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1972,6 +2050,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -1997,6 +2076,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2022,6 +2102,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2047,6 +2128,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2072,6 +2154,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2097,6 +2180,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2122,6 +2206,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondEndpointTarget,
 		NotWhen:        "",
 		CredentialFree: true,
@@ -2147,6 +2232,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondEndpointTarget,
 		NotWhen:        "",
 		CredentialFree: true,
@@ -2172,6 +2258,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2197,6 +2284,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2222,6 +2310,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2247,6 +2336,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2272,6 +2362,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2297,6 +2388,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2322,6 +2414,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2347,6 +2440,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2372,6 +2466,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2397,6 +2492,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2422,6 +2518,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2447,6 +2544,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2472,6 +2570,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       true,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2497,6 +2596,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       true,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondWrite,
 		NotWhen:        CondClientRejected,
 		CredentialFree: false,
@@ -2522,6 +2622,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       true,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondWrite,
 		NotWhen:        CondClientRejected,
 		CredentialFree: false,
@@ -2547,6 +2648,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       true,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondWrite,
 		NotWhen:        CondClientRejected,
 		CredentialFree: false,
@@ -2572,6 +2674,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       true,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondWrite,
 		NotWhen:        CondClientRejected,
 		CredentialFree: false,
@@ -2597,6 +2700,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       true,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondWrite,
 		NotWhen:        CondClientRejected,
 		CredentialFree: false,
@@ -2622,6 +2726,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       true,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondWrite,
 		NotWhen:        CondClientRejected,
 		CredentialFree: false,
@@ -2647,6 +2752,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       true,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondWrite,
 		NotWhen:        CondClientRejected,
 		CredentialFree: false,
@@ -2672,6 +2778,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       true,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondWrite,
 		NotWhen:        CondClientRejected,
 		CredentialFree: false,
@@ -2697,6 +2804,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       true,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondWrite,
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2716,18 +2824,19 @@ var schemaKeys = []KeySpec{
 		Type:           TypeString,
 		Semconv:        "none",
 		Values:         nil,
-		Format:         "",
+		Format:         "opaque_id",
 		Marker:         "",
 		Identity:       false,
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The gateway's id of the request. It is stable across the writer's export retries of the record, so a reader can drop a duplicate, and the open record and the close record of one stream (or watch) share it. A correlation id of the writer's own: never identity, never a policy key. pam's only (v0.18.0).",
+		Description:    "The id the writer minted for the request, one per request (not the gateway's own request id: gateway correlation goes through trace context, and a client-settable value could collide and make a reader drop a real record). It is stable across the writer's export retries of the record, so a reader can drop a duplicate, and the open record and the close record of one stream (or watch) share it. Of format opaque_id. Never identity, never a policy key. pam's only (v0.18.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -2747,6 +2856,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2772,6 +2882,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondPAMTimed,
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2797,6 +2908,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondPAMSession,
 		NotWhen:        "",
 		CredentialFree: false,
@@ -2818,16 +2930,17 @@ var schemaKeys = []KeySpec{
 		Values:         nil,
 		Format:         "",
 		Marker:         "",
-		Identity:       false,
+		Identity:       true,
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The approved break-glass grant that authorises the request, when the identity it came with was given by a grant. Not identity and not sensitive: an opaque id, and presenting it grants nothing, because access needs authn's step-up token and the client certificate is held in a Secret only the proxy reads. Absent when the identity did not come from a grant. pam's only (v0.18.0).",
+		Description:    "The approved break-glass grant that authorises the request, when the identity it came with was given by a grant. Identity: a grant's name is chosen by people and can carry a person's name, so it stays out of spans and ordinary log lines. Presenting it grants nothing, because access needs authn's step-up token and the client certificate is held in a Secret only the proxy reads. Absent when the identity did not come from a grant. pam's only (v0.18.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -2842,23 +2955,24 @@ var schemaKeys = []KeySpec{
 		Semconv:        "none",
 		Values:         nil,
 		Format:         "pam_object_key",
-		Marker:         "",
+		Marker:         "content_object_key",
 		Identity:       false,
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
+		NoDualWrite:    nil,
 		OnlyWhen:       CondPAMRecorded,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The opaque key of the stored recording of a session, of the form sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or .pfwd (a port-forward recording). It carries no principal, namespace or pod name. Written on the close record of a pam.stream and on a pam.replay, and absent when the capture failed and nothing was stored. pam's only (v0.18.0).",
+		Description:    "The opaque key of the stored recording of a session, of the form sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or .pfwd (a port-forward recording). It carries no principal, namespace or pod name. Written on the close record of a recorded stream and on a pam.replay; absent when the capture failed and nothing was stored. A writer that stored a recording and cannot name it omits the key and names content_object_key in krateo.audit.incomplete. pam's only (v0.18.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelOptional},
+			WriterPAM:        {Level: LevelConditional, When: "a recording was stored (content.capture complete or terminated_at_cap), or the record is a replay", Check: CondPAMObjectStored, Markable: true},
 		},
 	},
 	{
@@ -2867,23 +2981,24 @@ var schemaKeys = []KeySpec{
 		Semconv:        "none",
 		Values:         nil,
 		Format:         "sha256_hex",
-		Marker:         "",
+		Marker:         "content_hash",
 		Identity:       false,
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
-		OnlyWhen:       CondPAMClosed,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondPAMRecordedStream,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The lowercase hex SHA-256 of the final stored bytes of the session recording, written only after the store's locked commit, so it is the hash of what is kept. It is the recording's hash, not krateo.audit.object_ref.content_sha256, which hashes the Kubernetes object a write creates or replaces. Written on the close record of a pam.stream, and absent when nothing was stored. pam's only (v0.18.0).",
+		Description:    "The lowercase hex SHA-256 of the final stored bytes of the session recording, written only after the store's locked commit, so it is the hash of what is kept. It is the recording's hash, not krateo.audit.object_ref.content_sha256, which hashes the Kubernetes object a write creates or replaces. Written on the close record of a recorded stream, and absent when nothing was stored. A writer that stored a recording and cannot give its hash omits the key and names content_sha256 in krateo.audit.incomplete. pam's only (v0.18.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelOptional},
+			WriterPAM:        {Level: LevelConditional, When: "a recording was stored (content.capture complete or terminated_at_cap)", Check: CondPAMCaptureStored, Markable: true},
 		},
 	},
 	{
@@ -2897,7 +3012,8 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
-		OnlyWhen:       CondPAMClosed,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondPAMRecordedStream,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            minOf(0),
@@ -2922,7 +3038,8 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
-		OnlyWhen:       CondPAMClosed,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondPAMRecordedStream,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            minOf(0),
@@ -2947,7 +3064,8 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
-		OnlyWhen:       CondPAMClosed,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondPAMRecordedStream,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            minOf(0),
@@ -2972,7 +3090,8 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
-		OnlyWhen:       CondPAMClosed,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondPAMRecordedStream,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            minOf(0),
@@ -2997,7 +3116,8 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
-		OnlyWhen:       CondPAMClosed,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondPAMRecordedStream,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
@@ -3008,7 +3128,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the record closes a stream", Check: CondPAMClosed},
+			WriterPAM:        {Level: LevelConditional, When: "the record closes a recorded stream", Check: CondPAMRecordedStream},
 		},
 	},
 	{
@@ -3022,6 +3142,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.outcome",
 		DualWrite:      true,
+		NoDualWrite:    []Writer{WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -3047,6 +3168,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "user.name",
 		DualWrite:      false,
+		NoDualWrite:    []Writer{WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -3072,6 +3194,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.api_group",
 		DualWrite:      true,
+		NoDualWrite:    []Writer{WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -3097,6 +3220,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.api_version",
 		DualWrite:      true,
+		NoDualWrite:    []Writer{WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -3122,6 +3246,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.resource",
 		DualWrite:      true,
+		NoDualWrite:    []Writer{WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -3147,6 +3272,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.subresource",
 		DualWrite:      true,
+		NoDualWrite:    []Writer{WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -3172,6 +3298,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.kind",
 		DualWrite:      true,
+		NoDualWrite:    []Writer{WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -3197,6 +3324,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.name",
 		DualWrite:      true,
+		NoDualWrite:    []Writer{WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -3222,6 +3350,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.uid",
 		DualWrite:      true,
+		NoDualWrite:    []Writer{WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -3247,6 +3376,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.generation",
 		DualWrite:      true,
+		NoDualWrite:    []Writer{WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -3272,6 +3402,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.resource_version",
 		DualWrite:      true,
+		NoDualWrite:    []Writer{WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,

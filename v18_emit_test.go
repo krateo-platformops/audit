@@ -106,7 +106,8 @@ func TestEmitPAM_EachShapeConforms(t *testing.T) {
 		"request": requestEvent(), "stream open": streamEvent(audit.RecordPhaseOpen), "stream close": closeEvent(),
 		"replay": replayEvent(), "denied": deniedEvent(),
 		"delegated": func() audit.Event {
-			ev := requestEvent()
+			ev := deniedEvent()
+			ev.DenialReason = audit.DenialReasonDelegationRefused
 			ev.ActorClass = audit.ClassAgent
 			ev.OnBehalfOf = "bob"
 			ev.Delegation = []audit.Link{{Class: audit.ClassAgent, Subject: "alice"}, {Class: audit.ClassHuman, Subject: "bob"}}
@@ -215,6 +216,13 @@ func TestEmitPAM_NeverWritesANameWhereAnOpaqueIDBelongs(t *testing.T) {
 	if !slices.Contains(vs, audit.Violation{Key: audit.KeyPAMSessionID, Reason: audit.ReasonMissing}) {
 		t.Errorf("a missing stream id is not reported: %v", vs)
 	}
+	// B2: the dropped object key and hash are marked, so the record is
+	// incomplete, never silently short of a recording it claims.
+	for _, k := range []string{audit.KeyContentObjectKey, audit.KeyContentSHA256} {
+		if !slices.Contains(vs, audit.Violation{Key: k, Reason: audit.ReasonIncomplete}) {
+			t.Errorf("%s dropped by Emit is not reported incomplete: %v", k, vs)
+		}
+	}
 }
 
 // The guarantees hold for pam: a record is never dropped, and a gap a pam
@@ -276,7 +284,7 @@ func TestEmitPAM_Falsifier(t *testing.T) {
 // beside their replacements for the request, controller and action writers
 // and for an Emitter with no writer.
 func TestEmit_OtherWritersStillDualWrite(t *testing.T) {
-	for _, w := range []audit.Writer{audit.WriterRequest, audit.WriterController, audit.WriterAction, ""} {
+	for _, w := range []audit.Writer{audit.WriterRequest, audit.WriterGateway, audit.WriterController, audit.WriterAction, ""} {
 		rec := audittest.NewRecorder(t)
 		var opts []audit.Option
 		if w != "" {
@@ -293,6 +301,48 @@ func TestEmit_OtherWritersStillDualWrite(t *testing.T) {
 			if !slices.ContainsFunc(attrs, func(kv attribute.KeyValue) bool { return string(kv.Key) == k }) {
 				t.Errorf("writer %q: Emit did not write %s", w, k)
 			}
+		}
+	}
+}
+
+// L3: pam fields written by an Emitter that does not declare the pam writer
+// mark the record: the v0.3 keys are written and the writer's rules did not
+// apply.
+func TestEmit_PAMFieldsWithoutThePAMWriterAreMarked(t *testing.T) {
+	for _, w := range []audit.Writer{"", audit.WriterRequest} {
+		rec := audittest.NewRecorder(t)
+		var opts []audit.Option
+		if w != "" {
+			opts = append(opts, audit.WithWriter(w))
+		}
+		audit.New(rec.Logger("test/audit"), opts...).Emit(emitCtx(t), requestEvent())
+		attrs := audittest.Attributes(rec.Only(t))
+		var inc string
+		for _, kv := range attrs {
+			if string(kv.Key) == audit.KeyIncomplete {
+				inc = kv.Value.AsString()
+			}
+		}
+		if !slices.Contains(strings.Split(inc, ","), audit.MarkerWriter) {
+			t.Errorf("writer %q: incomplete = %q, want %q listed", w, inc, audit.MarkerWriter)
+		}
+		if !slices.ContainsFunc(attrs, func(kv attribute.KeyValue) bool { return string(kv.Key) == audit.KeyLegacyOutcome }) {
+			t.Errorf("writer %q: the documented v0.3 keys are not written", w)
+		}
+	}
+	// The pam writer's own record is not marked, and a record with no pam field is not.
+	for _, ev := range []audit.Event{{UserName: "alice", Outcome: audit.OutcomeSuccess}} {
+		rec := audittest.NewRecorder(t)
+		audit.New(rec.Logger("test/audit")).Emit(emitCtx(t), ev)
+		for _, kv := range audittest.Attributes(rec.Only(t)) {
+			if string(kv.Key) == audit.KeyIncomplete && strings.Contains(kv.Value.AsString(), audit.MarkerWriter) {
+				t.Errorf("a record with no pam field is marked writer")
+			}
+		}
+	}
+	for _, kv := range emitPAM(t, requestEvent()) {
+		if string(kv.Key) == audit.KeyIncomplete {
+			t.Errorf("the pam writer's own record is marked: %v", kv.Value)
 		}
 	}
 }

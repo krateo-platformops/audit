@@ -31,6 +31,14 @@ timestamp: 2026-12-17T00:00:00Z
     UUID.
   - The schema language: a replaced (v0.3) key may take a writer out
     (`writers: {pam: not_applicable}`); pam writes no v0.3 key.
+  - Review: a watch has no session and no content (`pam_recorded_stream`);
+    a stored recording's object key and hash are required and markable;
+    `denial_reason` is required on a denied pam record; the new pam values
+    `audience_missing` and `step_up_claim_missing`; `grant_id` is identity;
+    `request_id` is the writer's `opaque_id`; `object_ref.container` is a
+    `dns_label` on exec, attach and log only; `on_behalf_of` and
+    `delegation` only on a denied pam record (a per-writer `only_when`); a
+    standalone marker `writer`; pam-hop's coverage rows.
   - `Emit` and `Event` write the pam records: `RequestID`, `RecordPhase`,
     `Duration`, `Container`, `PAM`, `Content`.
 - **2026-11-28**: docs only; no code, record, content hash or reason value

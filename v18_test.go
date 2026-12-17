@@ -93,21 +93,23 @@ func pamReplayRecord() []attribute.KeyValue {
 	)
 }
 
-// pamDelegated is a pam.request whose token was delegated.
-func pamDelegated() []attribute.KeyValue {
-	return with(pamRequestRecord(),
-		attribute.String(KeyActorClass, "agent"),
-		attribute.String(KeyOnBehalfOf, "bob"),
-		attribute.StringSlice(KeyDelegation, []string{"agent:alice", "human:bob"}),
-	)
-}
-
 // pamDenied is a pam.request the proxy refused: no status code from an
 // authority, no token audience (only an issued token's is written).
 func pamDenied() []attribute.KeyValue {
 	return with(without(pamRequestRecord(), KeyHTTPStatusCode, KeyTokenAudience),
 		attribute.String(KeyOutcome, OutcomeDenied),
-		attribute.String(KeyDenialReason, DenialReasonStepUpRequired),
+		attribute.String(KeyDenialReason, DenialReasonGrantNotActive),
+	)
+}
+
+// pamDelegated is a pam.request refused because its token was delegated:
+// the actor chain is recorded on the denial, and only there.
+func pamDelegated() []attribute.KeyValue {
+	return with(pamDenied(),
+		attribute.String(KeyActorClass, "agent"),
+		attribute.String(KeyDenialReason, DenialReasonDelegationRefused),
+		attribute.String(KeyOnBehalfOf, "bob"),
+		attribute.StringSlice(KeyDelegation, []string{"agent:alice", "human:bob"}),
 	)
 }
 
@@ -297,7 +299,7 @@ func TestPAM_ValuesAndBoundsAreChecked(t *testing.T) {
 		{"a server address", with(pamRequestRecord(), attribute.String(KeyServerAddress, "api.example.com")), Violation{KeyServerAddress, ReasonNotForWriter}},
 		{"the request uri", with(pamRequestRecord(), attribute.String(KeyRequestURI, "/api/v1/pods")), Violation{KeyRequestURI, ReasonNotForWriter}},
 		{"no target at all", without(pamReplayRecord(), KeyURLPath), Violation{RuleTarget, ReasonMissing}},
-		{"a denial reason on a success", with(pamRequestRecord(), attribute.String(KeyDenialReason, DenialReasonStepUpRequired)), Violation{KeyDenialReason, ReasonUnexpected}},
+		{"a denial reason on a success", with(pamRequestRecord(), attribute.String(KeyDenialReason, DenialReasonGrantNotActive)), Violation{KeyDenialReason, ReasonUnexpected}},
 		{"a token audience on a denial", with(pamDenied(), attribute.String(KeyTokenAudience, "pam-hop")), Violation{KeyTokenAudience, ReasonUnexpected}},
 	} {
 		if got := Check(WriterPAM, tc.rec); !slices.Contains(got, tc.want) {
@@ -375,7 +377,7 @@ func carriesKey(attrs []attribute.KeyValue, k string) bool {
 // apiserver 403 pam-hop forwards, the 503 of an audit delivery failure and
 // the 500 of a record that failed its own Check are failures, never denials.
 func TestPAM_DenialReasons(t *testing.T) {
-	for _, r := range []string{DenialReasonAudienceMismatch, DenialReasonStepUpRequired, DenialReasonGrantNotActive,
+	for _, r := range []string{DenialReasonAudienceMismatch, DenialReasonAudienceMissing, DenialReasonStepUpClaimMissing, DenialReasonGrantNotActive,
 		DenialReasonCredentialMismatch, DenialReasonDelegationRefused, DenialReasonGrantClaimInvalid, DenialReasonProtocolNotAllowed} {
 		if got := Check(WriterPAM, with(pamDenied(), attribute.String(KeyDenialReason, r))); len(got) > 0 {
 			t.Errorf("%s: %v", r, got)
@@ -388,14 +390,18 @@ func TestPAM_DenialReasons(t *testing.T) {
 		if got := Check(WriterPAM, fail); !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonUnexpected}) {
 			t.Errorf("%s on a failure: %v", r, got)
 		}
-		if got := Check(WriterRequest, with(deniedRecord(baseRecord(WriterRequest)), attribute.String(KeyDenialReason, r))); r != DenialReasonAudienceMismatch && r != DenialReasonStepUpRequired && !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonBadEnum}) {
+		if got := Check(WriterRequest, with(deniedRecord(baseRecord(WriterRequest)), attribute.String(KeyDenialReason, r))); r != DenialReasonAudienceMismatch && !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonBadEnum}) {
 			t.Errorf("%s on the request writer: %v", r, got)
 		}
+	}
+	// step_up_required keeps the request writer's meaning, a Secret: pam checks a claim.
+	if got := Check(WriterPAM, with(pamDenied(), attribute.String(KeyDenialReason, DenialReasonStepUpRequired))); !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonBadEnum}) {
+		t.Errorf("step_up_required on pam: %v", got)
 	}
 	// Only pam writes the five new reasons, and rbac_not_allowed is not one of
 	// pam's: pam-hop runs no authorization check of its own.
 	d, _ := LookupKey(KeyDenialReason)
-	for _, r := range []string{"grant_not_active", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed"} {
+	for _, r := range []string{"grant_not_active", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed", "audience_missing", "step_up_claim_missing"} {
 		for _, w := range []Writer{WriterRequest, WriterController} {
 			if slices.Contains(d.Writers[w].Values, r) {
 				t.Errorf("%s is a %s value", r, w)
@@ -440,8 +446,8 @@ func TestPAM_Formats(t *testing.T) {
 			t.Errorf("ValidValue(%s, %q) = %v, want %v", tc.k, tc.v, got, tc.ok)
 		}
 	}
-	// request_id stays a plain string: the schema has no format for the gateway's id.
-	if d, _ := LookupKey(KeyRequestID); d.Format != "" {
+	// request_id is the writer's minted opaque id.
+	if d, _ := LookupKey(KeyRequestID); d.Format != FormatOpaqueID {
 		t.Errorf("request_id format %q", d.Format)
 	}
 }
@@ -459,7 +465,10 @@ func TestPAM_VerbSetIsUnchanged(t *testing.T) {
 		{"create", "POST", "exec"}, {"get", "GET", "exec"}, {"create", "POST", "attach"}, {"get", "GET", "attach"},
 		{"create", "POST", "portforward"}, {"get", "GET", "portforward"},
 	} {
-		rec := with(pamStreamOpen(), attribute.String(KeyVerb, tc.verb), attribute.String(KeyHTTPMethod, tc.method), attribute.String(KeyObjectSubresource, tc.sub))
+		rec := with(without(pamStreamOpen(), KeyObjectContainer), attribute.String(KeyVerb, tc.verb), attribute.String(KeyHTTPMethod, tc.method), attribute.String(KeyObjectSubresource, tc.sub))
+		if tc.sub != "portforward" {
+			rec = with(rec, attribute.String(KeyObjectContainer, "app"))
+		}
 		if got := Check(WriterPAM, rec); len(got) > 0 {
 			t.Errorf("%s %s: %v", tc.verb, tc.sub, got)
 		}
@@ -504,15 +513,30 @@ func TestPAM_IncompleteIsNotAViolation(t *testing.T) {
 func TestPAM_Conditions(t *testing.T) {
 	phase := func(p string) []attribute.KeyValue { return []attribute.KeyValue{attribute.String(KeyRecordPhase, p)} }
 	act := func(a string) []attribute.KeyValue { return []attribute.KeyValue{attribute.String(KeyAction, a)} }
+	sub := func(sr string) attribute.KeyValue { return attribute.String(KeyObjectSubresource, sr) }
+	capture := func(c string) []attribute.KeyValue {
+		return []attribute.KeyValue{attribute.String(KeyContentCapture, c)}
+	}
 	for _, tc := range []struct {
 		c     Condition
 		attrs []attribute.KeyValue
 		want  bool
 	}{
 		{CondPAMTimed, phase(RecordPhaseRequest), true}, {CondPAMTimed, phase(RecordPhaseClose), true}, {CondPAMTimed, phase(RecordPhaseOpen), false}, {CondPAMTimed, nil, false},
-		{CondPAMClosed, phase(RecordPhaseClose), true}, {CondPAMClosed, phase(RecordPhaseOpen), false}, {CondPAMClosed, phase(RecordPhaseRequest), false},
-		{CondPAMRecorded, phase(RecordPhaseClose), true}, {CondPAMRecorded, act(ActionPAMReplay), true}, {CondPAMRecorded, act(ActionPAMRequest), false}, {CondPAMRecorded, phase(RecordPhaseOpen), false},
-		{CondPAMSession, act(ActionPAMStream), true}, {CondPAMSession, act(ActionPAMReplay), true}, {CondPAMSession, act(ActionPAMRequest), false}, {CondPAMSession, nil, false},
+		{CondPAMRecordedStream, append(phase(RecordPhaseClose), sub("exec")), true}, {CondPAMRecordedStream, append(phase(RecordPhaseClose), sub("attach")), true},
+		{CondPAMRecordedStream, append(phase(RecordPhaseClose), sub("portforward")), true},
+		{CondPAMRecordedStream, phase(RecordPhaseClose), false}, // a watch closing
+		{CondPAMRecordedStream, append(phase(RecordPhaseClose), sub("log")), false},
+		{CondPAMRecordedStream, append(phase(RecordPhaseOpen), sub("exec")), false}, {CondPAMRecordedStream, []attribute.KeyValue{sub("exec")}, false},
+		{CondPAMRecorded, append(phase(RecordPhaseClose), sub("exec")), true}, {CondPAMRecorded, act(ActionPAMReplay), true},
+		{CondPAMRecorded, phase(RecordPhaseClose), false}, {CondPAMRecorded, act(ActionPAMRequest), false}, {CondPAMRecorded, phase(RecordPhaseOpen), false},
+		{CondPAMSession, append(act(ActionPAMStream), sub("exec")), true}, {CondPAMSession, act(ActionPAMReplay), true},
+		{CondPAMSession, act(ActionPAMStream), false}, // a watch
+		{CondPAMSession, append(act(ActionPAMRequest), sub("exec")), false}, {CondPAMSession, nil, false},
+		{CondPAMCaptureStored, capture("complete"), true}, {CondPAMCaptureStored, capture("terminated_at_cap"), true}, {CondPAMCaptureStored, capture("failed"), false}, {CondPAMCaptureStored, nil, false},
+		{CondPAMObjectStored, capture("complete"), true}, {CondPAMObjectStored, act(ActionPAMReplay), true}, {CondPAMObjectStored, capture("failed"), false},
+		{CondPAMContainerTarget, []attribute.KeyValue{sub("exec")}, true}, {CondPAMContainerTarget, []attribute.KeyValue{sub("log")}, true},
+		{CondPAMContainerTarget, []attribute.KeyValue{sub("status")}, false}, {CondPAMContainerTarget, nil, false},
 	} {
 		if got := Holds(tc.c, tc.attrs); got != tc.want {
 			t.Errorf("%s on %v = %v, want %v", tc.c, tc.attrs, got, tc.want)
@@ -545,5 +569,161 @@ func BenchmarkCheckPAMRequest(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		Check(WriterPAM, rec)
+	}
+}
+
+// A watch is a pam.stream too: it has no session, no recording and no
+// content (B1). Only an exec, attach or port-forward stream is recorded.
+func TestPAM_WatchHasNoSessionAndNoContent(t *testing.T) {
+	watch := func(phase string) []attribute.KeyValue {
+		rec := without(pamBase(ActionPAMStream, phase, "watch", "GET"), KeyHTTPStatusCode)
+		rec = append(rec, attribute.Int(KeyHTTPStatusCode, 200),
+			attribute.String(KeyURLPath, "/api/v1/namespaces/tenant-a/pods"), attribute.String(KeyNamespace, "tenant-a"),
+			attribute.String(KeyObjectAPIVersion, "v1"), attribute.String(KeyObjectResource, "pods"))
+		if phase == RecordPhaseClose {
+			rec = append(rec, attribute.Int64(KeyDurationMS, 90000))
+		}
+		return rec
+	}
+	for _, p := range []string{RecordPhaseOpen, RecordPhaseClose} {
+		if got := Check(WriterPAM, watch(p)); len(got) > 0 {
+			t.Errorf("a watch %s: %v", p, got)
+		}
+	}
+	for _, k := range []string{KeyPAMSessionID, KeyContentCapture, KeyContentObjectKey, KeyContentSHA256, KeyContentBytesStdout} {
+		v := attribute.String(k, "x")
+		if k == KeyPAMSessionID {
+			v = attribute.String(k, "00000000-0000-4000-8000-0000000000aa")
+		} else if k == KeyContentCapture {
+			v = attribute.String(k, ContentCaptureComplete)
+		} else if k == KeyContentObjectKey {
+			v = attribute.String(k, pamKey)
+		} else if k == KeyContentSHA256 {
+			v = attribute.String(k, pamHash)
+		} else {
+			v = attribute.Int64(k, 1)
+		}
+		if got := Check(WriterPAM, with(watch(RecordPhaseClose), v)); !slices.Contains(got, Violation{Key: k, Reason: ReasonUnexpected}) {
+			t.Errorf("%s on a watch close: %v", k, got)
+		}
+	}
+	// A recorded stream needs its session on both records; a replay too.
+	for _, rec := range [][]attribute.KeyValue{pamStreamOpen(), pamStreamClose(), pamReplayRecord()} {
+		if got := Check(WriterPAM, without(rec, KeyPAMSessionID)); !slices.Contains(got, Violation{Key: KeyPAMSessionID, Reason: ReasonMissing}) {
+			t.Errorf("a recorded stream without its session: %v", got)
+		}
+	}
+	// A recorded close needs its capture.
+	if got := Check(WriterPAM, without(pamStreamClose(), KeyContentCapture)); !slices.Contains(got, Violation{Key: KeyContentCapture, Reason: ReasonMissing}) {
+		t.Errorf("a recorded close without capture: %v", got)
+	}
+}
+
+// B2: a stored recording's object key and hash are required, and a writer
+// that cannot give one marks it, so the record is incomplete, never silent.
+func TestPAM_StoredRecordingMustBeNamed(t *testing.T) {
+	for _, tc := range []struct{ drop, marker string }{{KeyContentObjectKey, "content_object_key"}, {KeyContentSHA256, "content_hash"}} {
+		for _, capture := range []string{ContentCaptureComplete, ContentCaptureTerminatedAtCap} {
+			rec := with(pamStreamClose(), attribute.String(KeyContentCapture, capture))
+			if got := Check(WriterPAM, without(rec, tc.drop)); !slices.Equal(got, []Violation{{Key: tc.drop, Reason: ReasonMissing}}) {
+				t.Errorf("%s dropped, capture %s: %v", tc.drop, capture, got)
+			}
+			if got := Check(WriterPAM, with(without(rec, tc.drop), attribute.String(KeyIncomplete, tc.marker))); !slices.Equal(got, []Violation{{Key: tc.drop, Reason: ReasonIncomplete}}) {
+				t.Errorf("%s dropped and marked, capture %s: %v", tc.drop, capture, got)
+			}
+		}
+		// A failed capture stored nothing: no key is required, and none may be marked present.
+		failed := with(without(pamStreamClose(), KeyContentObjectKey, KeyContentSHA256), attribute.String(KeyContentCapture, ContentCaptureFailed))
+		if got := Check(WriterPAM, failed); len(got) > 0 {
+			t.Errorf("a failed capture: %v", got)
+		}
+	}
+	// A replay must name its recording.
+	if got := Check(WriterPAM, without(pamReplayRecord(), KeyContentObjectKey)); !slices.Contains(got, Violation{Key: KeyContentObjectKey, Reason: ReasonMissing}) {
+		t.Errorf("a replay without its object key: %v", got)
+	}
+}
+
+func TestPAM_IdentityAndIDKeys(t *testing.T) {
+	// M3: the grant id can carry a person's name, so it is identity.
+	if d, _ := LookupKey(KeyPAMGrantID); !d.Identity {
+		t.Error("pam.grant_id is not identity")
+	}
+	// request_id is the writer's minted opaque id: a name with an @ is refused.
+	for v, ok := range map[string]bool{"req-0001": true, "0a08bb91": true, "alice@example.com": false, "a b": false, "": false} {
+		if got := ValidValue(KeyRequestID, v) == nil; got != ok {
+			t.Errorf("request_id %q valid = %v, want %v", v, got, ok)
+		}
+	}
+	// The container is a DNS-1123 label, and only on exec, attach and log (L5).
+	for v, ok := range map[string]bool{"app": true, "sidecar-1": true, "App": false, "a_b": false, "-a": false, "a.b": false, "alice@example.com": false, strings.Repeat("a", 64): false} {
+		if got := ValidValue(KeyObjectContainer, v) == nil; got != ok {
+			t.Errorf("container %q valid = %v, want %v", v, got, ok)
+		}
+	}
+	for _, sub := range []string{"exec", "attach", "log"} {
+		if got := Check(WriterPAM, with(pamStreamOpen(), attribute.String(KeyObjectSubresource, sub))); slices.Contains(got, Violation{Key: KeyObjectContainer, Reason: ReasonUnexpected}) {
+			t.Errorf("container on %s: %v", sub, got)
+		}
+	}
+	for _, sub := range []string{"status", "portforward"} {
+		if got := Check(WriterPAM, with(pamStreamOpen(), attribute.String(KeyObjectSubresource, sub))); !slices.Contains(got, Violation{Key: KeyObjectContainer, Reason: ReasonUnexpected}) {
+			t.Errorf("container on %s: %v", sub, got)
+		}
+	}
+	if got := Check(WriterPAM, with(pamRequestRecord(), attribute.String(KeyObjectContainer, "app"))); !slices.Contains(got, Violation{Key: KeyObjectContainer, Reason: ReasonUnexpected}) {
+		t.Errorf("container on a get of a pod: %v", got)
+	}
+	if got := Check(WriterPAM, with(pamStreamOpen(), attribute.String(KeyObjectContainer, "App"))); !slices.Contains(got, Violation{Key: KeyObjectContainer, Reason: ReasonBadFormat}) {
+		t.Errorf("a bad container: %v", got)
+	}
+}
+
+// M4: a denied pam record names its reason: every pam refusal is a listed one.
+// L1: a delegation is recorded only on a denial.
+func TestPAM_DeniedNamesItsReasonAndDelegationOnlyOnADenial(t *testing.T) {
+	if got := Check(WriterPAM, without(pamDenied(), KeyDenialReason)); !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonMissing}) {
+		t.Errorf("a denial with no reason: %v", got)
+	}
+	served := with(pamRequestRecord(), attribute.String(KeyOnBehalfOf, "bob"), attribute.StringSlice(KeyDelegation, []string{"agent:alice", "human:bob"}))
+	got := Check(WriterPAM, served)
+	for _, k := range []string{KeyOnBehalfOf, KeyDelegation} {
+		if !slices.Contains(got, Violation{Key: k, Reason: ReasonUnexpected}) {
+			t.Errorf("%s on a served pam record: %v", k, got)
+		}
+	}
+	if got := Check(WriterRequest, with(baseRecord(WriterRequest), attribute.String(KeyOnBehalfOf, "bob"), attribute.StringSlice(KeyDelegation, []string{"agent:alice", "human:bob"}))); len(got) > 0 {
+		t.Errorf("the request writer's delegation changed: %v", got)
+	}
+	d, _ := LookupKey(KeyOnBehalfOf)
+	if d.Writers[WriterPAM].OnlyWhen != CondDenied || d.OnlyWhen != "" {
+		t.Errorf("on_behalf_of: %+v", d.Writers[WriterPAM])
+	}
+}
+
+// L2: a writer outside the W1 set (the four that wrote v0.3 keys) must be
+// taken out of every replaced key, so no new writer inherits one.
+func TestSchema_NewWritersWriteNoV03Key(t *testing.T) {
+	w1 := []Writer{WriterRequest, WriterGateway, WriterAction, WriterController}
+	for _, w := range Writers() {
+		if slices.Contains(w1, w) {
+			continue
+		}
+		for _, k := range Keys() {
+			if k.ReplacedBy != "" && k.Writers[w].Level > LevelNotEstablished {
+				t.Errorf("writer %s may write the v0.3 key %s: add `writers: {%s: not_applicable}` to it", w, k.Name, w)
+			}
+			if k.ReplacedBy != "" && !slices.Contains(k.NoDualWrite, w) {
+				t.Errorf("%s does not exclude %s from its dual-write", k.Name, w)
+			}
+		}
+	}
+	// The four W1 writers are excluded from nothing.
+	for _, k := range Keys() {
+		for _, w := range w1 {
+			if slices.Contains(k.NoDualWrite, w) {
+				t.Errorf("%s excludes %s", k.Name, w)
+			}
+		}
 	}
 }

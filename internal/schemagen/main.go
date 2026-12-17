@@ -84,9 +84,18 @@ type schema struct {
 	// AuthorizationMetadata are the authorization-bearing annotations and
 	// labels: content, as the AUDIT-4 ruling counts it.
 	AuthorizationMetadata []authorizationKey `yaml:"authorization_metadata"`
-	Populations           []population       `yaml:"populations"`
-	LegacyControls        []population       `yaml:"legacy_controls"`
-	Keys                  []key              `yaml:"keys"`
+	// StandaloneMarkers are markers no key owns: a gap of the record as a
+	// whole (v0.18.0: a pam record written without the pam writer).
+	StandaloneMarkers []standaloneMarker `yaml:"standalone_markers"`
+	Populations       []population       `yaml:"populations"`
+	LegacyControls    []population       `yaml:"legacy_controls"`
+	Keys              []key              `yaml:"keys"`
+}
+
+// standaloneMarker is a marker that belongs to no key.
+type standaloneMarker struct {
+	ID          string `yaml:"id"`
+	Description string `yaml:"description"`
 }
 
 // authorizationKey is one authorization-bearing annotation or label.
@@ -213,6 +222,11 @@ type requirement struct {
 	Check    string   `yaml:"check"`
 	Markable bool     `yaml:"markable"`
 	Values   []string `yaml:"values"`
+	// OnlyWhen is a condition this writer may write the key under, and only
+	// under (v0.18.0): the key's own only_when holds for every writer, this
+	// one for this writer alone. Check reports the key anywhere else as
+	// unexpected.
+	OnlyWhen string `yaml:"only_when"`
 	// Actions is the closed set per krateo.action: the values this writer
 	// may write on a record of that action (krateo.audit.check_result).
 	Actions map[string][]string `yaml:"actions"`
@@ -222,7 +236,7 @@ type requirement struct {
 // the mapping by hand loses the decoder's KnownFields, so UnmarshalYAML checks
 // them itself: an unquoted comma in a flow mapping's `when` silently starts a
 // new, unknown field ({when: a, b} is when "a" and a field "b").
-var requirementFields = []string{"level", "when", "check", "markable", "values", "actions"}
+var requirementFields = []string{"level", "when", "check", "markable", "values", "only_when", "actions"}
 
 func (r *requirement) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.ScalarNode {
@@ -402,6 +416,18 @@ func (s *schema) validate() error {
 		if err := k.validateWriterValues(s.Writers); err != nil {
 			return err
 		}
+		for _, w := range s.Writers {
+			r := k.Writers[w.ID]
+			if r.OnlyWhen == "" {
+				continue
+			}
+			if !condIDs[r.OnlyWhen] {
+				return fmt.Errorf("key %q, writer %q: only_when %q is not a declared condition", k.Name, w.ID, r.OnlyWhen)
+			}
+			if r.Level == "not_applicable" || r.Level == "not_established" || r.OnlyWhen == k.OnlyWhen || r.OnlyWhen == k.NotWhen {
+				return fmt.Errorf("key %q, writer %q: a writer's only_when needs a level that writes the key, and differs from the key's own only_when and not_when", k.Name, w.ID)
+			}
+		}
 		for w := range k.Writers {
 			if !writerIDs[w] {
 				return fmt.Errorf("key %q: unknown writer %q", k.Name, w)
@@ -450,6 +476,12 @@ func (s *schema) validate() error {
 		}
 	}
 
+	for _, m := range s.StandaloneMarkers {
+		if !markerName.MatchString(m.ID) || markers[m.ID] || m.ID == s.Target.Marker || m.Description == "" {
+			return fmt.Errorf("standalone marker %q: malformed, duplicate or undescribed", m.ID)
+		}
+		markers[m.ID] = true
+	}
 	if !markerName.MatchString(s.Target.Marker) || markers[s.Target.Marker] {
 		return fmt.Errorf("target: marker %q is malformed or duplicate", s.Target.Marker)
 	}
@@ -670,6 +702,9 @@ func (s *schema) markers() []string {
 			out = append(out, k.Marker)
 		}
 	}
+	for _, m := range s.StandaloneMarkers {
+		out = append(out, m.ID)
+	}
 	return append(out, s.Target.Marker)
 }
 
@@ -732,13 +767,19 @@ func render(s *schema) ([]byte, error) {
 		"condGo":   func(id string) string { return s.condGo(id) },
 		"reqs":     s.requirementsOf,
 		"markers":  s.markers,
-		"strs":     strs,
-		"consts":   s.valueConsts,
-		"actions":  actionSets,
-		"join":     strings.Join,
-		"deref":    func(p *int64) int64 { return *p },
-		"nosec":    nosecG101,
-		"authz":    s.authorizationKeys,
+		"excluded": func(k key) []string {
+			if k.ReplacedBy == "" {
+				return nil
+			}
+			return slices.Sorted(maps.Keys(k.Writers))
+		},
+		"strs":    strs,
+		"consts":  s.valueConsts,
+		"actions": actionSets,
+		"join":    strings.Join,
+		"deref":   func(p *int64) int64 { return *p },
+		"nosec":   nosecG101,
+		"authz":   s.authorizationKeys,
 	}
 	t, err := template.New("gen").Funcs(funcs).Parse(tmpl)
 	if err != nil {
@@ -940,6 +981,7 @@ var schemaKeys = []KeySpec{
 		Asserted: {{.Asserted}},
 		ReplacedBy: {{q .ReplacedBy}},
 		DualWrite: {{.DualWrites}},
+		NoDualWrite: {{if excluded $k}}[]Writer{ {{- range excluded $k}}{{writerGo .}}, {{end -}} }{{else}}nil{{end}},
 		OnlyWhen: {{if .OnlyWhen}}{{condGo .OnlyWhen}}{{else}}""{{end}},
 		NotWhen: {{if .NotWhen}}{{condGo .NotWhen}}{{else}}""{{end}},
 		CredentialFree: {{.CredentialFree}},
@@ -954,6 +996,7 @@ var schemaKeys = []KeySpec{
 				{{- if $w.When}}, When: {{q $w.When}}{{end}}
 				{{- if $w.Check}}, Check: {{condGo $w.Check}}{{end}}
 				{{- if $w.Markable}}, Markable: true{{end}}
+				{{- if $w.OnlyWhen}}, OnlyWhen: {{condGo $w.OnlyWhen}}{{end}}
 				{{- if $w.Values}}, Values: {{strs $w.Values}}{{end}}
 				{{- if $w.Actions}}, ActionValues: {{actions $w.Actions}}{{end}}},
 {{- end}}

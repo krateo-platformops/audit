@@ -128,7 +128,7 @@ func firstActionValue(key string, w audit.Writer) (action, value string, ok bool
 var fixtureDenialReason = map[audit.Writer]string{
 	audit.WriterRequest:    audit.DenialReasonGroupNotAllowed,
 	audit.WriterController: audit.DenialReasonKeptExistingValue,
-	audit.WriterPAM:        audit.DenialReasonStepUpRequired,
+	audit.WriterPAM:        audit.DenialReasonStepUpClaimMissing,
 }
 
 type fixtureRow struct {
@@ -168,6 +168,7 @@ func richRow(t *testing.T, w audit.Writer) []attribute.KeyValue {
 		cur[audit.KeyAction], cur[audit.KeyRecordPhase] = attribute.StringValue(audit.ActionPAMStream), attribute.StringValue(audit.RecordPhaseClose)
 		// A success, so the audience's condition (a token issued) holds too.
 		cur[audit.KeyOutcome] = attribute.StringValue(audit.OutcomeSuccess)
+		cur[audit.KeyObjectSubresource] = attribute.StringValue("exec") // a recorded stream
 	}
 	var out []attribute.KeyValue
 	for _, k := range audit.Keys() { // schema order, v0.3 keys after their replacements' values are known
@@ -246,6 +247,18 @@ func falsified(w audit.Writer, rich []attribute.KeyValue, c audit.Condition) (ro
 		}
 		if !replaced {
 			row = withoutKeys(row, map[string]bool{k: true})
+		}
+	}
+	// A condition that reads two keys (pam's: a phase and a subresource) holds
+	// on no one-key row: drop the rich row's keys until it stops holding.
+	for _, kv := range rich {
+		if !audit.Holds(c, row) {
+			break
+		}
+		if k := string(kv.Key); !slices.ContainsFunc(row, func(x attribute.KeyValue) bool { return string(x.Key) == k }) {
+			continue
+		} else if dropped := withoutKeys(row, map[string]bool{k: true}); !audit.Holds(c, dropped) {
+			row = dropped
 		}
 	}
 	return row, !audit.Holds(c, row)
@@ -330,7 +343,14 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			}
 			for _, v := range values {
 				if audit.Holds(c, []attribute.KeyValue{attribute.String(k, v)}) {
-					rows = append(rows, fixtureRow{"made " + string(c) + " by " + k + " = " + v, withValue(rich, k, v)})
+					made := withValue(rich, k, v)
+					rows = append(rows, fixtureRow{"made " + string(c) + " by " + k + " = " + v, made})
+					// And each key that condition requires, missing: the unmet_ column.
+					for _, d := range audit.Keys() {
+						if d.Writers[w].Check == c && slices.ContainsFunc(made, func(kv attribute.KeyValue) bool { return string(kv.Key) == d.Name }) {
+							rows = append(rows, fixtureRow{"made " + string(c) + ", without " + d.Name, dropKeys(made, func(x string) bool { return x == d.Name })})
+						}
+					}
 					break made
 				}
 			}

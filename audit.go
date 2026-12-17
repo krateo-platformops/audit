@@ -445,7 +445,13 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 		attrs = append(attrs, attribute.Bool(KeyDryRun, dry))
 	}
 	attrs = withLegacyKeysFor(e.writer, attrs)
-	if markers := missingMarkers(e.markingWriters(), attrs); len(markers) > 0 {
+	markers := missingMarkers(e.markingWriters(), attrs)
+	if e.writer != WriterPAM && ev.hasPAMFields() {
+		// pam fields, but not the pam writer's rules: nothing withheld the v0.3
+		// keys and no gap of pam's own was marked. Say so.
+		markers = insertMarker(markers, MarkerWriter)
+	}
+	if len(markers) > 0 {
 		attrs = append(attrs, attribute.String(KeyIncomplete, strings.Join(markers, ",")))
 		for _, m := range markers {
 			e.incomplete.Add(ctx, 1, metric.WithAttributes(attribute.String("marker", m)))
@@ -735,4 +741,25 @@ func hostPort(addr string) string {
 		return ""
 	}
 	return strings.TrimSuffix(u.Host, ":") // "host:" has an empty port
+}
+
+// MarkerWriter is the standalone marker of a pam record written by an Emitter
+// that does not declare WriterPAM (v0.18.0).
+const MarkerWriter = "writer"
+
+// hasPAMFields reports whether the Event sets a field only the pam writer
+// writes.
+func (ev Event) hasPAMFields() bool {
+	return ev.RequestID != "" || ev.RecordPhase != "" || ev.Duration != nil || ev.Container != "" ||
+		ev.PAM != (PAM{}) || ev.Content != (Content{})
+}
+
+// insertMarker adds marker m to markers, in the schema's marker order.
+func insertMarker(markers []string, m string) []string {
+	if slices.Contains(markers, m) {
+		return markers
+	}
+	out := append(slices.Clone(markers), m)
+	slices.SortStableFunc(out, func(a, b string) int { return slices.Index(schemaMarkers, a) - slices.Index(schemaMarkers, b) })
+	return out
 }

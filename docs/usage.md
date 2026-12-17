@@ -700,23 +700,38 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   retries; the open and close records of one stream share it),
   `krateo.audit.record_phase` (`request`, `open` or `close`),
   `krateo.audit.duration_ms` (on `request` and `close`, refused on `open`),
-  `krateo.audit.pam.session_id` (the stream id, on `pam.stream` and
-  `pam.replay`; not `session.id`, which stays the baggage correlation id),
-  `krateo.audit.pam.grant_id` (the approved break-glass grant, when the
-  identity came from one: an opaque id, not identity, and presenting it
-  grants nothing),
-  `krateo.audit.object_ref.container` (the exec or attach target container),
-  and the recording's `krateo.audit.content.*` keys, written on the `close`
-  record of a `pam.stream` only (`object_key` also on a `pam.replay`):
+  `krateo.audit.pam.session_id` (the stream id, on both records of a
+  recorded stream and on a `pam.replay`; not `session.id`, which stays the
+  baggage correlation id), `krateo.audit.pam.grant_id` (the approved
+  break-glass grant, when the identity came from one; **identity**, because a
+  grant's name is chosen by people, so it stays out of spans and ordinary
+  logs; presenting it grants nothing),
+  `krateo.audit.object_ref.container` (the exec, attach or log target
+  container, a DNS-1123 label, only on those subresources), and the
+  recording's `krateo.audit.content.*` keys, written on the `close` record of
+  a recorded stream only (`object_key` also on a `pam.replay`):
   `object_key` (opaque, no principal, namespace or pod name), `sha256` (of
   the final stored bytes, after the locked commit; not
   `object_ref.content_sha256`, which hashes the Kubernetes object),
   `bytes.stdin`, `.stdout`, `.stderr`, `.forward` and `capture` (`complete`,
   `terminated_at_cap`, `failed`). A recording's bytes are never in a record.
+  A **recorded stream** is a `pam.stream` of `exec`, `attach` or
+  `portforward`. A **watch** is a `pam.stream` too, but has no session id and
+  no content: `Check` reports either on it as `unexpected`. When `capture` is
+  `complete` or `terminated_at_cap` the `object_key` and the `sha256` are
+  required; a writer that cannot give one omits it and marks
+  `content_object_key` or `content_hash`, which `Check` reports `incomplete`.
+  A replay must name its `object_key` the same way.
 - **Denial reasons.** A `denied` pam record is pam-hop's own refusal, made
-  before it forwarded anything, with no status code. Its closed set:
-  `audience_mismatch` and `step_up_required` (the request writer's values,
-  reused), and pam's own `grant_not_active` (the grant's credential Secret is
+  before it forwarded anything, with no status code, and it always names its
+  reason (`krateo.audit.denial_reason` is required on a denied pam record: a
+  denied record with none is a forwarded refusal mislabelled). Its closed
+  set: `audience_mismatch` (the request writer's value, reused: the token's
+  `aud` names other recipients), `audience_missing` (the token has no `aud`;
+  pam-hop requires its own audience), `step_up_claim_missing` (the token's
+  groups lack `krateo:loa:2`; pam-hop checks this claim, so it does not reuse
+  the request writer's `step_up_required`, which means a credential Secret is
+  absent), and pam's own `grant_not_active` (the grant's credential Secret is
   absent, or its certificate is outside notBefore/notAfter), `credential_mismatch`
   (the certificate's CN/O do not match the token's sub and pam_grant),
   `delegation_refused` (the token carries `act`), `grant_claim_invalid`
@@ -726,11 +741,18 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   `outcome` failure with the apiserver's status. The 503 when the audit
   record could not be delivered and the 500 when it failed its own `Check`
   are failures too, never denials, and carry no `krateo.audit.token.audience`.
+  On a served record `krateo.audit.token.audience` is the presented token's
+  own `aud` (pam's audience), not one pam issued. `on_behalf_of` and
+  `delegation` are written on a pam record only when denied (a delegated
+  token is refused with `delegation_refused`).
 - **Formats.** `krateo.audit.pam.session_id` is a UUID (format `uuid`);
   `krateo.audit.content.object_key` is `sessions/YYYY/MM/DD/<uuid>.cast` or
   `.pfwd` (the new format `pam_object_key`, `audit.ValidPAMObjectKey`), so a
-  principal, namespace or pod name cannot be in it. `request_id` is a plain
-  string.
+  principal, namespace or pod name cannot be in it. `request_id` is the id
+  the writer mints, one per request (format `opaque_id`); it is not the
+  gateway's id, which a client could set: correlate with the gateway through
+  trace context. `object_ref.container` is a DNS-1123 label (the new format
+  `dns_label`).
 - **No v0.3 keys.** The schema now lets a replaced key take a writer out
   (`writers: {pam: not_applicable}` on the key): pam writes none of
   `outcome`, `enduser.id`, `k8s.resource.*` or `k8s.object.*`, `Check`
@@ -753,10 +775,15 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   value its own `Check` refuses where an opaque id belongs: a stream id that
   is not a UUID, an object key that is not of format `pam_object_key`, or a
   hash that is not 64 lowercase hex digits is omitted, and `Check` then
-  reports the key `missing`. Test an emit site with
+  reports `session_id` `missing` and an omitted object key or hash
+  `incomplete`: Emit marks them. An Emitter that does not declare
+  `WriterPAM` but is given pam fields still writes the record, with the v0.3
+  keys, and marks it `writer` in `krateo.audit.incomplete`: declare the
+  writer. Test an emit site with
   `audittest.AssertConformant(t, audit.WriterPAM, r)`,
-  `AssertRequiredKeysDetected` and `AssertEnumsDetected`; check a record from
-  another runtime with `auditschema check -writer pam`. `auditschema sql`
+  `AssertRequiredKeysDetected` and `AssertEnumsDetected`.
+  `auditschema check -writer pam` only verifies records already written; it
+  is not a way to write them. `auditschema sql`
   generates the live queries for the scope
   `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit`
   (pam-hop).

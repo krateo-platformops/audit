@@ -164,7 +164,7 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 	}
 	for i := range schemaKeys {
 		spec := &schemaKeys[i]
-		if _, here := present[spec.Name]; here && unexpected(spec, present) {
+		if _, here := present[spec.Name]; here && (unexpected(spec, present) || unexpectedFor(spec.Writers[w], present)) {
 			out = append(out, Violation{Key: spec.Name, Reason: ReasonUnexpected})
 		}
 	}
@@ -263,6 +263,16 @@ func unexpected(spec *KeySpec, present map[string]attribute.Value) bool {
 		}
 	}
 	return false
+}
+
+// unexpectedFor reports whether the key is written outside the condition its
+// writer may write it under (Requirement.OnlyWhen).
+func unexpectedFor(r Requirement, present map[string]attribute.Value) bool {
+	if r.OnlyWhen == "" {
+		return false
+	}
+	holds, _ := evalCondition(r.OnlyWhen, present)
+	return !holds
 }
 
 // credentialTarget reports whether the record's Kubernetes target, as its
@@ -383,12 +393,18 @@ func evalCondition(c Condition, present map[string]attribute.Value) (holds, know
 		return ok && c.Type() == attribute.STRING && c.AsString() == string(ClassPublic), true
 	case CondPAMTimed:
 		return phaseIs(present, RecordPhaseRequest, RecordPhaseClose), true
-	case CondPAMClosed:
-		return phaseIs(present, RecordPhaseClose), true
+	case CondPAMRecordedStream:
+		return phaseIs(present, RecordPhaseClose) && subresourceIs(present, recordedSubresources...), true
 	case CondPAMRecorded:
-		return phaseIs(present, RecordPhaseClose) || actionIs(present, ActionPAMReplay), true
+		return phaseIs(present, RecordPhaseClose) && subresourceIs(present, recordedSubresources...) || actionIs(present, ActionPAMReplay), true
 	case CondPAMSession:
-		return actionIs(present, ActionPAMStream, ActionPAMReplay), true
+		return actionIs(present, ActionPAMReplay) || actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...), true
+	case CondPAMCaptureStored:
+		return captureStored(present), true
+	case CondPAMObjectStored:
+		return captureStored(present) || actionIs(present, ActionPAMReplay), true
+	case CondPAMContainerTarget:
+		return subresourceIs(present, "exec", "attach", "log"), true
 	case CondIssuedOrAudienceRefused:
 		o, ok := present[KeyOutcome]
 		if ok && o.Type() == attribute.STRING && o.AsString() == OutcomeSuccess {

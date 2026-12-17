@@ -353,6 +353,14 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyRecordPhase, v)})
 	}
 	rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyRecordPhase, audit.RecordPhaseOpen)})
+	for _, sr := range []string{"exec", "attach", "portforward", "log", "status"} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyObjectSubresource, sr)},
+			[]attribute.KeyValue{s(audit.KeyObjectSubresource, sr), s(audit.KeyRecordPhase, audit.RecordPhaseClose)},
+			[]attribute.KeyValue{s(audit.KeyObjectSubresource, sr), s(audit.KeyAction, audit.ActionPAMStream)})
+	}
+	for _, c := range []string{"complete", "terminated_at_cap", "failed"} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyContentCapture, c)})
+	}
 	// Every client key alone, and source beside one other: the client
 	// conditions decide on which key is present.
 	for _, k := range audit.Keys() {

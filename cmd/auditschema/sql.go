@@ -22,28 +22,38 @@ const window = "Timestamp >= {start:DateTime64(9)} AND Timestamp < {end:DateTime
 // row. TestConditionSQLIsTotal fails when the schema gains a condition this
 // map does not name.
 var conditionSQL = map[audit.Condition]string{
-	audit.CondK8sTarget:         k8sTargetSQL,
-	audit.CondMethodOther:       "(" + attr(audit.KeyHTTPMethod) + " = '_OTHER')",
-	audit.CondWrite:             attr(audit.KeyVerb) + " IN " + inList(audit.WriteVerbs()),
-	audit.CondDelegated:         "(" + attr(audit.KeyDelegation) + " != '' OR " + attr(audit.KeyOnBehalfOf) + " != '')",
-	audit.CondImpersonated:      "(" + attr(audit.KeyImpersonatedUser) + " != '' OR " + attr(audit.KeyImpersonatedRoles) + " != '')",
-	audit.CondCaused:            "arrayExists(k -> startsWith(k, 'krateo.audit.cause_ref.'), mapKeys(LogAttributes))",
-	audit.CondDenied:            "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + ")",
-	audit.CondContentWrite:      attr(audit.KeyVerb) + " IN " + inList(audit.ContentWriteVerbs()),
-	audit.CondClientRejected:    "(" + attr(audit.KeyClientRejected) + " != '')",
-	audit.CondClientProvenance:  clientProvenanceSQL(),
-	audit.CondConfirmedSet:      "arrayExists(k -> startsWith(k, 'krateo.audit.client.confirmed_set.'), mapKeys(LogAttributes))",
-	audit.CondEndpointTarget:    "(" + attr(audit.KeyServerAddress) + " != '')",
-	audit.CondSucceeded:         "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
-	audit.CondKeptExistingValue: "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonKeptExistingValue) + ")",
-	audit.CondPublicActor:       "(" + attr(audit.KeyActorClass) + " = " + lit(string(audit.ClassPublic)) + ")",
-	audit.CondPAMTimed:          "(" + attr(audit.KeyRecordPhase) + " IN " + inList([]string{audit.RecordPhaseRequest, audit.RecordPhaseClose}) + ")",
-	audit.CondPAMClosed:         "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + ")",
-	audit.CondPAMRecorded:       "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + " OR " + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + ")",
-	audit.CondPAMSession:        "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionPAMStream, audit.ActionPAMReplay}) + ")",
+	audit.CondK8sTarget:          k8sTargetSQL,
+	audit.CondMethodOther:        "(" + attr(audit.KeyHTTPMethod) + " = '_OTHER')",
+	audit.CondWrite:              attr(audit.KeyVerb) + " IN " + inList(audit.WriteVerbs()),
+	audit.CondDelegated:          "(" + attr(audit.KeyDelegation) + " != '' OR " + attr(audit.KeyOnBehalfOf) + " != '')",
+	audit.CondImpersonated:       "(" + attr(audit.KeyImpersonatedUser) + " != '' OR " + attr(audit.KeyImpersonatedRoles) + " != '')",
+	audit.CondCaused:             "arrayExists(k -> startsWith(k, 'krateo.audit.cause_ref.'), mapKeys(LogAttributes))",
+	audit.CondDenied:             "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + ")",
+	audit.CondContentWrite:       attr(audit.KeyVerb) + " IN " + inList(audit.ContentWriteVerbs()),
+	audit.CondClientRejected:     "(" + attr(audit.KeyClientRejected) + " != '')",
+	audit.CondClientProvenance:   clientProvenanceSQL(),
+	audit.CondConfirmedSet:       "arrayExists(k -> startsWith(k, 'krateo.audit.client.confirmed_set.'), mapKeys(LogAttributes))",
+	audit.CondEndpointTarget:     "(" + attr(audit.KeyServerAddress) + " != '')",
+	audit.CondSucceeded:          "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondKeptExistingValue:  "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonKeptExistingValue) + ")",
+	audit.CondPublicActor:        "(" + attr(audit.KeyActorClass) + " = " + lit(string(audit.ClassPublic)) + ")",
+	audit.CondPAMTimed:           "(" + attr(audit.KeyRecordPhase) + " IN " + inList([]string{audit.RecordPhaseRequest, audit.RecordPhaseClose}) + ")",
+	audit.CondPAMRecordedStream:  "(" + pamRecordedStreamSQL + ")",
+	audit.CondPAMRecorded:        "(" + pamRecordedStreamSQL + " OR " + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + ")",
+	audit.CondPAMSession:         "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + "))",
+	audit.CondPAMCaptureStored:   "(" + pamCaptureStoredSQL + ")",
+	audit.CondPAMObjectStored:    "(" + pamCaptureStoredSQL + " OR " + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + ")",
+	audit.CondPAMContainerTarget: "(" + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach', 'log'))",
 	audit.CondIssuedOrAudienceRefused: "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
 		" OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonAudienceNotAllowed) + ")",
 }
+
+// The pam conditions' pieces.
+var (
+	pamSubresourceSQL    = attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach', 'portforward')"
+	pamRecordedStreamSQL = "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + " AND " + pamSubresourceSQL + ")"
+	pamCaptureStoredSQL  = attr(audit.KeyContentCapture) + " IN (" + lit(audit.ContentCaptureComplete) + ", " + lit(audit.ContentCaptureTerminatedAtCap) + ")"
+)
 
 var k8sTargetSQL = "(" + attr(audit.KeyNamespace) + " != '' OR arrayExists(k -> startsWith(k, 'krateo.audit.object_ref.'), mapKeys(LogAttributes)))"
 
@@ -207,13 +217,19 @@ func rulesSQL(w audit.Writer) string {
 			}
 			add(alias("unmet", k.Name), pred)
 		}
-		switch {
-		case k.OnlyWhen != "" && k.NotWhen != "":
-			add(alias("unexpected", k.Name), attr(k.Name)+" != '' AND (NOT "+conditionSQL[k.OnlyWhen]+" OR "+conditionSQL[k.NotWhen]+")")
-		case k.OnlyWhen != "":
-			add(alias("unexpected", k.Name), attr(k.Name)+" != '' AND NOT "+conditionSQL[k.OnlyWhen])
-		case k.NotWhen != "":
-			add(alias("unexpected", k.Name), attr(k.Name)+" != '' AND "+conditionSQL[k.NotWhen])
+		// Outside the key's only_when, the writer's own only_when, or inside the not_when.
+		var outside []string
+		if k.OnlyWhen != "" {
+			outside = append(outside, "NOT "+conditionSQL[k.OnlyWhen])
+		}
+		if r.OnlyWhen != "" {
+			outside = append(outside, "NOT "+conditionSQL[r.OnlyWhen])
+		}
+		if k.NotWhen != "" {
+			outside = append(outside, conditionSQL[k.NotWhen])
+		}
+		if len(outside) > 0 {
+			add(alias("unexpected", k.Name), attr(k.Name)+" != '' AND ("+strings.Join(outside, " OR ")+")")
 		}
 		if k.CredentialFree {
 			add(alias("not_for_target", k.Name), attr(k.Name)+" != '' AND "+credentialTargetSQL())

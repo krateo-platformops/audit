@@ -90,6 +90,11 @@ var formatCases = map[string][]struct {
 		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast/x", false},
 		{"", false},
 	},
+	// v0.18.0: a container name.
+	FormatDNSLabel: {
+		{"app", true}, {"sidecar-1", true}, {"a", true}, {strings.Repeat("a", 63), true},
+		{strings.Repeat("a", 64), false}, {"App", false}, {"a_b", false}, {"-a", false}, {"a-", false}, {"a.b", false}, {"", false}, {"a\n", false}, {"alice@example.com", false},
+	},
 	FormatK8sNamespace: {
 		{"example-ns", true}, {"a", true}, {strings.Repeat("a", 63), true},
 		{strings.Repeat("a", 64), false}, {"Example", false}, {"-ns", false}, {"ns-", false}, {"a.b", false}, {"", false}, {"ns\n", false},

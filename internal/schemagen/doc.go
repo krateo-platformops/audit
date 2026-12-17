@@ -461,6 +461,12 @@ actor: ` + "`actor`" + `). Each marker is counted under
 ` + "`krateo.audit.records.incomplete{marker}`" + `. ` + "`Check`" + ` reports such a key as
 ` + "`incomplete`" + `.
 `)
+	if len(s.StandaloneMarkers) > 0 {
+		b.WriteString("\nSome markers belong to no key: a gap of the record as a whole, which `Check` does not report as a violation.\n\n")
+		for _, m := range s.StandaloneMarkers {
+			fmt.Fprintf(&b, "- `%s`: %s\n", m.ID, m.Description)
+		}
+	}
 
 	b.WriteString("\n## Where each writer's records land\n\n| instrumentation scope | writer | who |\n|---|---|---|\n")
 	for _, p := range s.Populations {
@@ -627,6 +633,11 @@ func keyNotes(k key) string {
 	}
 	if k.OnlyWhen != "" {
 		notes = append(notes, "**Only when** `"+k.OnlyWhen+"` holds; anywhere else `Check` reports it `unexpected`.")
+	}
+	for _, w := range slices.Sorted(maps.Keys(k.Writers)) {
+		if r := k.Writers[w]; r.OnlyWhen != "" && k.ReplacedBy == "" {
+			notes = append(notes, "For the `"+w+"` writer, **only when** `"+r.OnlyWhen+"` holds; anywhere else `Check` reports it `unexpected`.")
+		}
 	}
 	if k.NotWhen != "" {
 		notes = append(notes, "**Never when** `"+k.NotWhen+"` holds; there `Check` reports it `unexpected`.")

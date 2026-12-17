@@ -44,3 +44,21 @@ func phaseIs(present map[string]attribute.Value, phases ...string) bool {
 	v, ok := present[KeyRecordPhase]
 	return ok && v.Type() == attribute.STRING && slices.Contains(phases, v.AsString())
 }
+
+// recordedSubresources are the subresources the proxy records a session of:
+// exec and attach (a .cast recording) and port-forward (a .pfwd one). A watch
+// is a pam.stream too, and has no session and no recording.
+var recordedSubresources = []string{"exec", "attach", "portforward"}
+
+// subresourceIs reports whether krateo.audit.object_ref.subresource is one of subs.
+func subresourceIs(present map[string]attribute.Value, subs ...string) bool {
+	v, ok := present[KeyObjectSubresource]
+	return ok && v.Type() == attribute.STRING && slices.Contains(subs, v.AsString())
+}
+
+// captureStored reports whether krateo.audit.content.capture says a recording
+// was stored: complete, or terminated at the cap.
+func captureStored(present map[string]attribute.Value) bool {
+	v, ok := present[KeyContentCapture]
+	return ok && v.Type() == attribute.STRING && (v.AsString() == ContentCaptureComplete || v.AsString() == ContentCaptureTerminatedAtCap)
+}

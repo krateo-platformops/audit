@@ -24,7 +24,7 @@ records. Each row is one mutating path of one component.
 |---|---|
 | component | the process that performs the change |
 | path (what changes) | the route, tool or reconcile step, and the object or endpoint it changes |
-| writer class | `request`, `gateway`, `action` or `controller`, as defined in [schema.md](./schema.md#writers). `—` means no writer records this path, by decision |
+| writer class | `request`, `gateway`, `action`, `controller` or `pam`, as defined in [schema.md](./schema.md#writers). `—` means no writer records this path, by decision |
 | identity source | where the emit site gets the actor |
 | status | one of the five values below |
 | owner issue | the issue that closes the gap, or the issue that records the decision. Where a merged PR added the emit site, it follows as `emit:` |
@@ -450,6 +450,18 @@ the predicate drops, by reason.
 | identity-lifecycle | group membership: adds or removes the user from an IdP group | controller | as above | audited, non-conformant | [identity-lifecycle#24] | `github.com/krateo-platformops/audit` | | | |
 | identity-lifecycle | status writes, unchanged reconciles and idempotent no-ops | controller | as above | out of scope ([installer#413]; counted) | [identity-lifecycle#24] | | | | |
 
+## pam (P)
+
+pam-hop is the privileged-access proxy in front of the Kubernetes API (audit
+v0.18.0). Its status is "not audited" until its emit site is on its default
+branch and a test runs its records through `audittest.AssertConformant`.
+
+| component | path (what changes) | writer class | identity source | status | owner issue | scope | krateo.action | verb | outcomes |
+|---|---|---|---|---|---|---|---|---|---|
+| pam-hop | a Kubernetes API request an administrator makes through the proxy, as a short-lived client certificate: one record per request | pam | the authn token, verified per request; a delegated token (`act`) is refused | not audited | [audit#57] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.request` (audit#57) | as the apiserver derives it | success; failure (the apiserver's status, a forwarded 403 included); denied (`audience_mismatch`, `audience_missing`, `step_up_claim_missing`, `grant_not_active`, `credential_mismatch`, `delegation_refused`, `grant_claim_invalid`, `protocol_not_allowed`) |
+| pam-hop | a watch, and an exec, attach or port-forward stream: an `open` and a `close` record sharing `request_id`; an exec, attach or port-forward close also names its recording | pam | as above | not audited | [audit#57] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.stream` (audit#57) | create or get (a watch: watch) | as above |
+| pam-hop | a fetch of a stored session recording | pam | as above | not audited | [audit#57] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.replay` (audit#57) | get | as above |
+
 ## no writer
 
 These paths have no writer, by decision. The portal is not a writer: every
@@ -527,6 +539,7 @@ Each open question is asked on its owner's issue; the link goes to the comment. 
 [audit#9]: https://github.com/krateo-platformops/audit/issues/9
 [audit#12]: https://github.com/krateo-platformops/audit/issues/12
 [audit#22]: https://github.com/krateo-platformops/audit/issues/22
+[audit#57]: https://github.com/krateo-platformops/audit/pull/57
 [installer#410]: https://github.com/krateo-platformops/installer/issues/410
 [installer#411]: https://github.com/krateo-platformops/installer/issues/411
 [installer#412]: https://github.com/krateo-platformops/installer/issues/412

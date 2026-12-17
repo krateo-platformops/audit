@@ -1,6 +1,10 @@
 package audit
 
-import "go.opentelemetry.io/otel/attribute"
+import (
+	"slices"
+
+	"go.opentelemetry.io/otel/attribute"
+)
 
 // WithLegacyKeys returns attrs with, for each attribute that replaced a v0.3
 // key, that v0.3 key added beside it with the same value, unless attrs already
@@ -30,7 +34,7 @@ func withLegacyKeysFor(w Writer, attrs []attribute.KeyValue) []attribute.KeyValu
 		if old == "" || have[old] {
 			continue
 		}
-		if w != "" && schemaKeys[schemaIndex[string(old)]].Writers[w].Level <= LevelNotEstablished {
+		if w != "" && slices.Contains(schemaKeys[schemaIndex[string(old)]].NoDualWrite, w) {
 			continue
 		}
 		out = append(out, attribute.KeyValue{Key: old, Value: kv.Value})

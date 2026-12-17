@@ -432,3 +432,34 @@ func TestParse_ReplacedKeyWriterOverrides(t *testing.T) {
 		}
 	}
 }
+
+// A writer's own only_when (v0.18.0) and the standalone markers.
+func TestParse_WriterOnlyWhenAndStandaloneMarkers(t *testing.T) {
+	raw, err := os.ReadFile("../../schema/v1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(raw)
+	const good = "check: delegated, only_when: denied}"
+	if !strings.Contains(src, good) {
+		t.Fatal("precondition: pam's on_behalf_of carries its own only_when")
+	}
+	for name, m := range map[string]struct{ from, to, err string }{
+		"an unknown condition": {good, "check: delegated, only_when: denid}", `only_when "denid" is not a declared condition`},
+		"a duplicate marker":   {"  - id: writer\n", "  - id: actor\n", "malformed, duplicate or undescribed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := strings.Replace(src, m.from, m.to, 1)
+			if bad == src {
+				t.Fatalf("precondition: mutation %q does not apply", name)
+			}
+			_, err := parse([]byte(bad))
+			if err == nil {
+				t.Fatal("parse accepted it")
+			}
+			if m.err != "" && !strings.Contains(err.Error(), m.err) {
+				t.Errorf("got %v, want %q", err, m.err)
+			}
+		})
+	}
+}
