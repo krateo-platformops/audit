@@ -23,6 +23,16 @@ timestamp: 2026-11-28T00:00:00Z
   gateway writer's description in `schema/v1.yaml` (generated into
   [schema.md](./schema.md#writers)); [coverage.md](./coverage.md) and
   [usage.md](./usage.md) point to it.
+- **2026-12-17**: v0.18.0. Additive: no record of an earlier release
+  changes, and no content hash.
+  - Three new request denial reasons for authn's refusals of a
+    namespace-scoped `/delegate` (authn#207), each on a denied record with no
+    status code:
+    `namespace_not_allowed` (`audit.DenialReasonNamespaceNotAllowed`),
+    `namespace_unavailable` (`audit.DenialReasonNamespaceUnavailable`) and
+    `ttl_exceeds_policy` (`audit.DenialReasonTtlExceedsPolicy`). authn's
+    answer to the caller does not tell the first two apart, so only the
+    record names the reason.
 - **2026-11-28**: v0.17.0. Additive: no record of an earlier release
   changes, and no content hash.
   - A new request denial reason, `audience_mismatch`

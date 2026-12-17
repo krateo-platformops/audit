@@ -668,6 +668,22 @@ and every record an earlier release wrote stays valid.
   `ErrTokenInvalid` before `ErrAudienceMismatch` sends it down the counted,
   no-row branch and never writes the row.
 
+## Adopting v0.18.0
+
+v0.18.0 is additive: a plain bump changes no record and no content hash,
+and every record an earlier release wrote stays valid.
+
+- **authn refusing a namespace-scoped delegation** (authn#207).
+  `audit.DenialReasonNamespaceNotAllowed`, `audit.DenialReasonNamespaceUnavailable`
+  and `audit.DenialReasonTtlExceedsPolicy`, the request writer's only, each on
+  a denied record with no status code. Write `namespace_not_allowed` when the
+  delegation policy does not admit the requested namespace,
+  `namespace_unavailable` when that namespace does not exist or is
+  terminating, and `ttl_exceeds_policy` when the requested token ttl is
+  greater than the policy's maximum. authn's answer to the caller does not
+  tell the first two apart, so a caller cannot probe which namespaces exist;
+  only the record names the reason.
+
 ## Testing a writer
 
 Drive each emit site through the real SDK and assert the record conforms for

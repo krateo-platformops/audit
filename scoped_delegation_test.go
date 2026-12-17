@@ -75,7 +75,7 @@ func TestSchema_ScopedDelegationReasonsDocumented(t *testing.T) {
 	}
 	s := string(b)
 	for _, want := range []string{
-		"(v0.18.0 or the next\n      # minor, authn#207)",
+		"(v0.18.0, authn#207)",
 		"authn owns each meaning",
 		"authn's answer to the caller does not\n      # distinguish namespace_not_allowed from namespace_unavailable (one\n      # undifferentiated refusal), so a caller cannot probe which namespaces\n      # exist; only the audit record names the reason. Denied, no status code.",
 		"namespace_not_allowed: the delegation policy does not admit",
