@@ -29,12 +29,8 @@ timestamp: 2026-12-17T00:00:00Z
     `credential_mismatch`, `credential_grant_mismatch`, `delegation_refused`,
     `protocol_not_allowed`. A denial is pam-hop's own
     refusal; a forwarded apiserver 403, the 503 and the 500 are failures.
-  - `Check` and the live SQL `unmet_` columns no longer report a key missing
-    where the record may not carry it (outside the key's or the writer's
-    `only_when`). That also changes their output for request and action records
-    that were already invalid (non-write records carrying client provenance
-    keys): the reported reasons differ, but no record moves between passing and
-    failing.
+  - Nothing changes for an existing writer: its `Check` result, its
+    `RequiredKeys` and its live SQL columns are as in v0.17.0.
   - A new format, `pam_object_key`, and `krateo.audit.pam.session_id` is a
     UUID.
   - The schema language: a replaced (v0.3) key may take a writer out
