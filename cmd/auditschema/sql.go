@@ -213,10 +213,7 @@ func rulesSQL(w audit.Writer) string {
 		}
 		if r.Level == audit.LevelConditional && r.Check != "" {
 			pred := conditionSQL[r.Check] + " AND " + attr(k.Name) + " = ''"
-			// Check does not report a key missing where it forbids it.
-			if k.OnlyWhen != "" {
-				pred += " AND " + conditionSQL[k.OnlyWhen]
-			}
+			// Check does not report a key missing where this writer forbids it.
 			if r.OnlyWhen != "" {
 				pred += " AND " + conditionSQL[r.OnlyWhen]
 			}
@@ -236,7 +233,11 @@ func rulesSQL(w audit.Writer) string {
 		if k.NotWhen != "" {
 			outside = append(outside, conditionSQL[k.NotWhen])
 		}
-		if len(outside) > 0 {
+		switch len(outside) {
+		case 0:
+		case 1: // as before v0.18.0: a lone arm is not wrapped
+			add(alias("unexpected", k.Name), attr(k.Name)+" != '' AND "+outside[0])
+		default:
 			add(alias("unexpected", k.Name), attr(k.Name)+" != '' AND ("+strings.Join(outside, " OR ")+")")
 		}
 		if k.CredentialFree {
