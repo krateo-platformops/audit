@@ -346,3 +346,52 @@ func TestEmit_PAMFieldsWithoutThePAMWriterAreMarked(t *testing.T) {
 		}
 	}
 }
+
+// subject_invalid: the token verified but has no sub, or its username
+// disagrees with it. user.name is only ever the verified sub; with none it is
+// omitted and marked actor, and the denial still conforms.
+func TestEmitPAM_SubjectInvalid(t *testing.T) {
+	// No sub: no user.name, marked actor; the record is incomplete, not a violation.
+	ev := deniedEvent()
+	ev.UserName = "" // the token's groups and class are still the verified token's
+	ev.DenialReason = audit.DenialReasonSubjectInvalid
+	attrs := audittest.Attributes(recordOf(t, ev))
+	if slices.ContainsFunc(attrs, func(kv attribute.KeyValue) bool { return string(kv.Key) == audit.KeyUserName }) {
+		t.Error("user.name written with no sub")
+	}
+	vs := audit.Check(audit.WriterPAM, attrs)
+	if !slices.Contains(vs, audit.Violation{Key: audit.KeyUserName, Reason: audit.ReasonIncomplete}) {
+		t.Errorf("no sub: %v", vs)
+	}
+	for _, v := range vs {
+		if v.Reason == audit.ReasonMissing || v.Key == audit.KeyDenialReason {
+			t.Errorf("no sub: %v", v)
+		}
+	}
+	// A disagreeing username: user.name is the verified sub, the username is nowhere.
+	ev = deniedEvent()
+	ev.UserName = "sub-alice"
+	ev.DenialReason = audit.DenialReasonSubjectInvalid
+	got := emitPAM(t, ev)
+	for _, kv := range got {
+		if strings.Contains(kv.Value.Emit(), "username-bob") {
+			t.Errorf("%s carries the disagreeing username", kv.Key)
+		}
+		if string(kv.Key) == audit.KeyUserName && kv.Value.AsString() != "sub-alice" {
+			t.Errorf("user.name = %v", kv.Value)
+		}
+	}
+}
+
+// credential_invalid: platform-side state, never the caller's; and it is not
+// credential_mismatch.
+func TestEmitPAM_CredentialInvalid(t *testing.T) {
+	for _, r := range []string{audit.DenialReasonCredentialInvalid, audit.DenialReasonCredentialMismatch} {
+		ev := deniedEvent()
+		ev.DenialReason = r
+		emitPAM(t, ev)
+	}
+	if audit.DenialReasonCredentialInvalid == audit.DenialReasonCredentialMismatch {
+		t.Error("the two credential reasons are one")
+	}
+}

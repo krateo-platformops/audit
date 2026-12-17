@@ -728,7 +728,13 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   denied record with none is a forwarded refusal mislabelled). Its closed
   set: `audience_mismatch` (the request writer's value, reused: the token's
   `aud` names other recipients), `audience_missing` (the token has no `aud`;
-  pam-hop requires its own audience), `step_up_claim_missing` (the token's
+  pam-hop requires its own audience), `subject_invalid` (the token verified, but has no `sub`, or its `username`
+  claim disagrees with it: never a signature, issuer or expiry failure, which
+  are counted and never rows; `user.name` is only the verified `sub`, omitted
+  and marked `actor` when there is none), `credential_invalid` (the grant's
+  credential Secret exists but is malformed: platform-side state issued by
+  authn, never caused by the caller, distinct from `credential_mismatch`; the
+  record never names the Secret), `step_up_claim_missing` (the token's
   groups lack `krateo:loa:2`; pam-hop checks this claim, so it does not reuse
   the request writer's `step_up_required`, which means a credential Secret is
   absent), and pam's own `grant_not_active` (the grant's credential Secret is

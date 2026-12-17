@@ -34,7 +34,8 @@ timestamp: 2026-12-17T00:00:00Z
   - Review: a watch has no session and no content (`pam_recorded_stream`);
     a stored recording's object key and hash are required and markable;
     `denial_reason` is required on a denied pam record; the new pam values
-    `audience_missing` and `step_up_claim_missing`; `grant_id` is identity;
+    `audience_missing`, `step_up_claim_missing`, `subject_invalid` and
+    `credential_invalid`; `grant_id` is identity;
     `request_id` is the writer's `opaque_id`; `object_ref.container` is a
     `dns_label` on exec, attach and log only; `on_behalf_of` and
     `delegation` only on a denied pam record (a per-writer `only_when`); a

@@ -377,7 +377,7 @@ func carriesKey(attrs []attribute.KeyValue, k string) bool {
 // apiserver 403 pam-hop forwards, the 503 of an audit delivery failure and
 // the 500 of a record that failed its own Check are failures, never denials.
 func TestPAM_DenialReasons(t *testing.T) {
-	for _, r := range []string{DenialReasonAudienceMismatch, DenialReasonAudienceMissing, DenialReasonStepUpClaimMissing, DenialReasonGrantNotActive,
+	for _, r := range []string{DenialReasonAudienceMismatch, DenialReasonAudienceMissing, DenialReasonSubjectInvalid, DenialReasonStepUpClaimMissing, DenialReasonGrantNotActive, DenialReasonCredentialInvalid,
 		DenialReasonCredentialMismatch, DenialReasonDelegationRefused, DenialReasonGrantClaimInvalid, DenialReasonProtocolNotAllowed} {
 		if got := Check(WriterPAM, with(pamDenied(), attribute.String(KeyDenialReason, r))); len(got) > 0 {
 			t.Errorf("%s: %v", r, got)
@@ -401,7 +401,7 @@ func TestPAM_DenialReasons(t *testing.T) {
 	// Only pam writes the five new reasons, and rbac_not_allowed is not one of
 	// pam's: pam-hop runs no authorization check of its own.
 	d, _ := LookupKey(KeyDenialReason)
-	for _, r := range []string{"grant_not_active", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed", "audience_missing", "step_up_claim_missing"} {
+	for _, r := range []string{"grant_not_active", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed", "audience_missing", "step_up_claim_missing", "subject_invalid", "credential_invalid"} {
 		for _, w := range []Writer{WriterRequest, WriterController} {
 			if slices.Contains(d.Writers[w].Values, r) {
 				t.Errorf("%s is a %s value", r, w)
@@ -725,5 +725,30 @@ func TestSchema_NewWritersWriteNoV03Key(t *testing.T) {
 				t.Errorf("%s excludes %s", k.Name, w)
 			}
 		}
+	}
+}
+
+// subject_invalid and credential_invalid are pam's, denied only, with no status.
+func TestPAM_SubjectAndCredentialInvalid(t *testing.T) {
+	for _, r := range []string{DenialReasonSubjectInvalid, DenialReasonCredentialInvalid} {
+		if got := Check(WriterPAM, with(pamDenied(), attribute.String(KeyDenialReason, r))); len(got) > 0 {
+			t.Errorf("%s: %v", r, got)
+		}
+		if got := Check(WriterPAM, with(pamRequestRecord(), attribute.String(KeyDenialReason, r))); !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonUnexpected}) {
+			t.Errorf("%s on a success: %v", r, got)
+		}
+		if got := Check(WriterPAM, with(pamDenied(), attribute.Int(KeyHTTPStatusCode, 401))); !slices.Contains(got, Violation{Key: KeyHTTPStatusCode, Reason: ReasonUnexpected}) {
+			t.Errorf("%s with a status: %v", r, got)
+		}
+		for _, w := range []Writer{WriterRequest, WriterController} {
+			if got := Check(w, with(deniedRecord(baseRecord(w)), attribute.String(KeyDenialReason, r))); !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonBadEnum}) {
+				t.Errorf("%s on %s: %v", r, w, got)
+			}
+		}
+	}
+	// With no sub, user.name is omitted and marked actor: incomplete, not a violation.
+	rec := with(without(pamDenied(), KeyUserName), attribute.String(KeyDenialReason, DenialReasonSubjectInvalid), attribute.String(KeyIncomplete, "actor"))
+	if got := Check(WriterPAM, rec); !slices.Equal(got, []Violation{{Key: KeyUserName, Reason: ReasonIncomplete}}) {
+		t.Errorf("no sub: %v", got)
 	}
 }

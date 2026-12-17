@@ -631,12 +631,18 @@ const (
 	// DenialReasonAudienceMissing is "audience_missing", a
 	// krateo.audit.denial_reason value of writer pam.
 	DenialReasonAudienceMissing = "audience_missing"
+	// DenialReasonSubjectInvalid is "subject_invalid", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonSubjectInvalid = "subject_invalid"
 	// DenialReasonStepUpClaimMissing is "step_up_claim_missing", a
 	// krateo.audit.denial_reason value of writer pam.
 	DenialReasonStepUpClaimMissing = "step_up_claim_missing"
 	// DenialReasonGrantNotActive is "grant_not_active", a
 	// krateo.audit.denial_reason value of writer pam.
 	DenialReasonGrantNotActive = "grant_not_active"
+	// DenialReasonCredentialInvalid is "credential_invalid", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonCredentialInvalid = "credential_invalid" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// DenialReasonCredentialMismatch is "credential_mismatch", a
 	// krateo.audit.denial_reason value of writer pam.
 	DenialReasonCredentialMismatch = "credential_mismatch" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
@@ -1516,7 +1522,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
-			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, Values: []string{"audience_mismatch", "audience_missing", "step_up_claim_missing", "grant_not_active", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed"}},
+			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, Values: []string{"audience_mismatch", "audience_missing", "subject_invalid", "step_up_claim_missing", "grant_not_active", "credential_invalid", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed"}},
 		},
 	},
 	{
