@@ -388,12 +388,12 @@ func TestParse_ReplacedKeyWriterOverrides(t *testing.T) {
 		t.Fatal("precondition: k8s.resource.resource carries its pam override")
 	}
 	for name, m := range map[string]struct{ with, err string }{
-		"not_established holds":  {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_established}\n", ""},
-		"two writers hold":       {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable, gateway: not_applicable}\n", ""},
-		"a required override":    {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: required}\n", "may only override a writer to not_applicable or not_established"},
-		"an optional override":   {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: optional}\n", "may only override a writer to not_applicable or not_established"},
-		"a markable override":    {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, markable: true}}\n", "may only override a writer to not_applicable or not_established"},
-		"an unknown writer":      {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pamm: not_applicable}\n", `names unknown writer "pamm"`},
+		"not_established holds": {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_established}\n", ""},
+		"two writers hold":      {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable, gateway: not_applicable}\n", ""},
+		"a required override":   {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: required}\n", "may only override a writer to not_applicable or not_established"},
+		"an optional override":  {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: optional}\n", "may only override a writer to not_applicable or not_established"},
+		"a markable override":   {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, markable: true}}\n", "may only override a writer to not_applicable or not_established"},
+		"an unknown writer":     {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pamm: not_applicable}\n", `names unknown writer "pamm"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, err := parse([]byte(strings.Replace(src, old, m.with, 1)))
