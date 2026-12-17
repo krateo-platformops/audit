@@ -23,8 +23,8 @@ func TestCheck_MembershipGroup(t *testing.T) {
 		want  []Violation
 	}{
 		{"on a controller record", WriterController, with(baseRecord(WriterController), group), nil},
-		{"on a request record", WriterRequest, with(baseRecord(WriterRequest), group), nil},
-		{"on an action record", WriterAction, with(baseRecord(WriterAction), group), nil},
+		{"not on a request record (widening later is additive)", WriterRequest, with(baseRecord(WriterRequest), group), []Violation{v(KeyMembershipGroup, ReasonNotForWriter)}},
+		{"not on an action record", WriterAction, with(baseRecord(WriterAction), group), []Violation{v(KeyMembershipGroup, ReasonNotForWriter)}},
 		{"never on the gateway's hop record", WriterGateway, with(baseRecord(WriterGateway), group), []Violation{v(KeyMembershipGroup, ReasonNotForWriter)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

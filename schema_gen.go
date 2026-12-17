@@ -131,9 +131,11 @@ const (
 	// group holds in the system that owns it (/org-a/dev), never a bare name that
 	// two groups may share. Written on the record of the action that changes the
 	// membership, so the record names the group by itself: the object that asked
-	// for it may be gone when the record is read (a deleted membership). Not an
-	// identity: the member is krateo.audit.affected_user.name. Nothing but the
-	// path: no member list, no group attributes.
+	// for the change may be gone when the record is read (a deleted membership).
+	// It is not the member (that is krateo.audit.affected_user.name). It is
+	// handled as identity data, kept out of spans and ordinary logs, because a
+	// group path together with a member names a person's membership. Nothing but
+	// the path: no member list, no group attributes.
 	KeyMembershipGroup = "krateo.audit.membership.group"
 	// KeyTokenAudience is "krateo.audit.token.audience". The audience of the token
 	// a /delegate exchange issued (on success), or the audience it refused
@@ -1366,12 +1368,12 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The group the action added the affected user to or removed them from, always the full path the group holds in the system that owns it (/org-a/dev), never a bare name that two groups may share. Written on the record of the action that changes the membership, so the record names the group by itself: the object that asked for it may be gone when the record is read (a deleted membership). Not an identity: the member is krateo.audit.affected_user.name. Nothing but the path: no member list, no group attributes.",
+		Description:    "The group the action added the affected user to or removed them from, always the full path the group holds in the system that owns it (/org-a/dev), never a bare name that two groups may share. Written on the record of the action that changes the membership, so the record names the group by itself: the object that asked for the change may be gone when the record is read (a deleted membership). It is not the member (that is krateo.audit.affected_user.name). It is handled as identity data, kept out of spans and ordinary logs, because a group path together with a member names a person's membership. Nothing but the path: no member list, no group attributes.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
+			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelConditional, When: "the action adds or removes the affected user to or from a group"},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelConditional, When: "the action adds the affected user to a group or removes them from one"},
 		},
 	},
 	{

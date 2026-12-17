@@ -14,8 +14,8 @@ timestamp: 2026-11-28T00:00:00Z
   (`Event.MembershipGroup`, `audit.KeyMembershipGroup`): the group an action added the
   affected user to, or removed them from, always as its full path (`/org-a/dev`). It
   is identity-bearing (`identity: true`: never in a span or an ordinary log). It
-  is written by any writer that changes a group membership (request, action,
-  controller; never the gateway), so a membership record names the group by
+  is written by the controller writer only (the others are `not_applicable`;
+  widening later is additive), so a membership record names the group by
   itself even when the object that asked for the change is gone
   (identity-lifecycle#100). No record of an earlier release changes, and no
   content hash.
