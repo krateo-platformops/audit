@@ -1042,11 +1042,11 @@ keys:
       action: not_applicable
       controller: {level: conditional, when: the denial reason is kept_existing_value, check: kept_existing_value}
 
-  # v0.20.0 (identity-lifecycle#100): the group a record's action added the
+  # Unreleased (identity-lifecycle#100): the group a record's action added the
   # affected user to, or removed them from. Generic: any writer that grants or
   # revokes group membership, whatever the system that holds the group.
-  - name: krateo.audit.target.group
-    go: TargetGroup
+  - name: krateo.audit.membership.group
+    go: MembershipGroup
     type: string
     semconv: none
     description: >-

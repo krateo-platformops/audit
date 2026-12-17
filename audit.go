@@ -156,11 +156,10 @@ type Event struct {
 	// it): only with DenialReason DenialReasonKeptExistingValue, one record
 	// per key, never a value.
 	AuthorizationKey string
-	// TargetGroup is the group the action added the affected user to or
-	// removed them from, as its full path (krateo.audit.target.group,
-	// v0.20.0): the record names the group itself, whether or not the object
+	// MembershipGroup is the group the action added the affected user to or
+	// removed them from, as its full path (krateo.audit.membership.group): the record names the group itself, whether or not the object
 	// that asked for the change still exists.
-	TargetGroup string
+	MembershipGroup string
 	// IdentityClaim is the verified identity's claim on a sign-in record
 	// (krateo.audit.identity.claim, v0.15.0): authn's
 	// storage.EncodeClaim(strategy, issuer, subject), built after the
@@ -506,7 +505,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyDenialReason, ev.DenialReason)
 	add(KeyCheckResult, ev.CheckResult)
 	add(KeyAuthorizationKey, ev.AuthorizationKey)
-	add(KeyTargetGroup, ev.TargetGroup)
+	add(KeyMembershipGroup, ev.MembershipGroup)
 	// The claim and the audience only when they are of their formats: Emit
 	// never writes a value its own Check refuses, and a malformed requested
 	// audience is recorded without the value.

@@ -126,15 +126,15 @@ const (
 	// per conflicting key. Never a value, neither the one found nor the one the
 	// writer would have written: they are identities.
 	KeyAuthorizationKey = "krateo.audit.authorization_key"
-	// KeyTargetGroup is "krateo.audit.target.group". The group the action added
-	// the affected user to or removed them from, as the full path the group holds
-	// in the system that owns it (/org-a/dev), never a bare name that two groups
-	// may share. Written on the record of the action that changes the membership,
-	// so the record names the group by itself: the object that asked for it may be
-	// gone when the record is read (a deleted membership). Not an identity: the
-	// member is krateo.audit.affected_user.name. Nothing but the path: no member
-	// list, no group attributes.
-	KeyTargetGroup = "krateo.audit.target.group"
+	// KeyMembershipGroup is "krateo.audit.membership.group". The group the action
+	// added the affected user to or removed them from, as the full path the group
+	// holds in the system that owns it (/org-a/dev), never a bare name that two
+	// groups may share. Written on the record of the action that changes the
+	// membership, so the record names the group by itself: the object that asked
+	// for it may be gone when the record is read (a deleted membership). Not an
+	// identity: the member is krateo.audit.affected_user.name. Nothing but the
+	// path: no member list, no group attributes.
+	KeyMembershipGroup = "krateo.audit.membership.group"
 	// KeyTokenAudience is "krateo.audit.token.audience". The audience of the token
 	// a /delegate exchange issued (on success), or the audience it refused
 	// (krateo.audit.denial_reason audience_not_allowed): a recipient's name, never
@@ -1351,7 +1351,7 @@ var schemaKeys = []KeySpec{
 		},
 	},
 	{
-		Name:           KeyTargetGroup,
+		Name:           KeyMembershipGroup,
 		Type:           TypeString,
 		Semconv:        "none",
 		Values:         nil,

@@ -9,9 +9,9 @@ timestamp: 2026-11-28T00:00:00Z
 
 # Log
 
-- **2026-12-17**: v0.20.0 (additive; the number follows #56 and #57's v0.18.0
-  and the next minor after it). A new optional key, `krateo.audit.target.group`
-  (`Event.TargetGroup`, `audit.KeyTargetGroup`): the group an action added the
+- **2026-12-17**: unreleased (additive; observability assigns the version
+  number when the identity-lifecycle release carrying it is cut). A new optional key, `krateo.audit.membership.group`
+  (`Event.MembershipGroup`, `audit.KeyMembershipGroup`): the group an action added the
   affected user to, or removed them from, as its full path (`/org-a/dev`). It
   is written by any writer that changes a group membership (request, action,
   controller; never the gateway), so a membership record names the group by
