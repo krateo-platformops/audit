@@ -21,7 +21,7 @@ func WithLegacyKeys(attrs []attribute.KeyValue) []attribute.KeyValue {
 }
 
 // withLegacyKeysFor is WithLegacyKeys for a record of writer w ("" for any):
-// a v0.3 key the schema makes not applicable to w (the pam writer's, v0.18.0:
+// a v0.3 key the schema makes not applicable to w (the pam writer's, v0.19.0:
 // it has nothing to migrate) is not added.
 func withLegacyKeysFor(w Writer, attrs []attribute.KeyValue) []attribute.KeyValue {
 	have := make(map[attribute.Key]bool, len(attrs))

@@ -457,7 +457,7 @@ the predicate drops, by reason.
 ## pam (P)
 
 pam-hop is the privileged-access proxy in front of the Kubernetes API (audit
-v0.18.0). Its status is "not audited" until its emit site is on its default
+v0.19.0). Its status is "not audited" until its emit site is on its default
 branch and a test runs its records through `audittest.AssertConformant`.
 
 | component | path (what changes) | writer class | identity source | status | owner issue | scope | krateo.action | verb | outcomes |

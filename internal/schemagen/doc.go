@@ -527,7 +527,7 @@ var actionLiterals = []actionLiteral{
 	{"controller", "composition.migrate", "core-provider moves a Composition to a CompositionDefinition's new version, relabelled and written through the new version's endpoint (core-provider@b1f9b5f, `controllers/compositiondefinitions/helpers/getters/getters.go:381`, `UpdateCompositionsVersion` through `updateCompositionWithRetry`)"},
 	{"request", "authn.username.check", "authn's `POST /usernames/check`, whether a username is free; its result is `krateo.audit.check_result`"},
 	{"request", "debug.shadowParity", "snowplow's `POST /debug/shadow-parity`, which toggles a per-process dark parity measurement; its target is the non-resource path, `url.path` (v0.12.0)"},
-	// The privileged-access proxy's actions (v0.18.0). krateo.audit.record_phase declares them, per action.
+	// The privileged-access proxy's actions (v0.19.0). krateo.audit.record_phase declares them, per action.
 	{"pam", "pam.request", "a request the privileged-access proxy served, one record (phase request); a Kubernetes API request, authorised by the caller's authn token and made as a short-lived client certificate"},
 	{"pam", "pam.stream", "a watch or an exec, attach or port-forward stream the proxy served: an open record and a close record (phases open and close) that share krateo.audit.request_id; the close record of an exec, attach or port-forward carries the recording's object key, hash, byte counts and capture result"},
 	{"pam", "pam.replay", "a fetch of a stored session recording, one record (phase request); krateo.audit.pam.session_id names the session and krateo.audit.content.object_key its recording"},

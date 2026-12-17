@@ -155,7 +155,7 @@ func TestSchema_CauseRefAndDenialReason(t *testing.T) {
 			"audience_mismatch",                                                     // v0.17.0 (snowplow#1596): a verified token meant for other recipients
 			"namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy"}, // v0.18.0 (authn#207): namespace-scoped delegation
 				WriterController: {"kept_resource_policy", "kept_existing_value"},                                                                                                                                                                                                                             // v0.14.0: kept_existing_value
-		WriterPAM:        {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "protocol_not_allowed"}, // v0.18.0: pam-hop's own refusals; only audience_mismatch is the request writer's
+		WriterPAM:        {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "protocol_not_allowed"}, // v0.19.0: pam-hop's own refusals; only audience_mismatch is the request writer's
 	}
 	for _, w := range Writers() {
 		r := d.Writers[w]
@@ -164,7 +164,7 @@ func TestSchema_CauseRefAndDenialReason(t *testing.T) {
 		}
 		wantLevel := map[bool]Level{true: LevelOptional, false: LevelNotApplicable}[want[w] != nil]
 		if w == WriterPAM {
-			wantLevel = LevelConditional // v0.18.0: required on a denied record
+			wantLevel = LevelConditional // v0.19.0: required on a denied record
 		}
 		if r.Level != wantLevel {
 			t.Errorf("denial_reason for %s = %v, want %v", w, r.Level, wantLevel)

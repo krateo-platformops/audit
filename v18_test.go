@@ -9,7 +9,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 )
 
-// v0.18.0: the pam writer, the privileged-access proxy in front of the
+// v0.19.0: the pam writer, the privileged-access proxy in front of the
 // Kubernetes API. One record per request; a watch or a stream (exec, attach,
 // port-forward) gets an open record and a close record that share
 // krateo.audit.request_id. A recording's bytes are never in a record.

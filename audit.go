@@ -245,7 +245,7 @@ type Event struct {
 	// never beside an object or ServerAddress. No query.
 	URLPath string
 
-	// The pam writer's keys (v0.18.0): the privileged-access proxy records one
+	// The pam writer's keys (v0.19.0): the privileged-access proxy records one
 	// request, or the open and the close of a stream, and the recording of a
 	// session by reference. A record of any other writer leaves them unset
 	// (Check reports one that sets them: not-for-writer).
@@ -271,7 +271,7 @@ type Event struct {
 	Content Content
 }
 
-// PAM is the stream and the break-glass grant a pam record names (v0.18.0).
+// PAM is the stream and the break-glass grant a pam record names (v0.19.0).
 type PAM struct {
 	// SessionID is the exec, attach or port-forward stream id ->
 	// krateo.audit.pam.session_id, a UUID: on both records of a pam.stream and
@@ -284,7 +284,7 @@ type PAM struct {
 	GrantID string
 }
 
-// Content is a session recording's reference, never its bytes (v0.18.0): on
+// Content is a session recording's reference, never its bytes (v0.19.0): on
 // the close record of a pam.stream, and ObjectKey also on a pam.replay.
 type Content struct {
 	// ObjectKey is the opaque key of the stored recording ->
@@ -305,7 +305,7 @@ type Content struct {
 	Bytes ContentBytes
 }
 
-// ContentBytes are the recorded byte counts of a stream (v0.18.0):
+// ContentBytes are the recorded byte counts of a stream (v0.19.0):
 // krateo.audit.content.bytes.{stdin,stdout,stderr,forward}.
 type ContentBytes struct {
 	Stdin, Stdout, Stderr, Forward *int64
@@ -744,7 +744,7 @@ func hostPort(addr string) string {
 }
 
 // MarkerWriter is the standalone marker of a pam record written by an Emitter
-// that does not declare WriterPAM (v0.18.0).
+// that does not declare WriterPAM (v0.19.0).
 const MarkerWriter = "writer"
 
 // hasPAMFields reports whether the Event sets a field only the pam writer

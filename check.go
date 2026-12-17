@@ -316,10 +316,10 @@ func RequiredKeys(w Writer, attrs []attribute.KeyValue) []string {
 }
 
 // mustWriteKey is mustWrite for writer w's requirement of spec, except that a
-// key outside the writer's own only_when (Requirement.OnlyWhen, v0.18.0) is not
+// key outside the writer's own only_when (Requirement.OnlyWhen, v0.19.0) is not
 // reported as missing: Check names it unexpected when it is present, and a key
 // cannot be both required and forbidden here. A key's own only_when does not
-// take part: that is the check every writer had before v0.18.0, unchanged.
+// take part: that is the check every writer had before v0.19.0, unchanged.
 func mustWriteKey(spec *KeySpec, w Writer, present map[string]attribute.Value) bool {
 	r := spec.Writers[w]
 	if !mustWrite(r, present) {

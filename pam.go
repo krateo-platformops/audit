@@ -6,7 +6,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 )
 
-// The krateo.action literals of the pam writer (v0.18.0). Check enforces them
+// The krateo.action literals of the pam writer (v0.19.0). Check enforces them
 // through krateo.audit.record_phase, which the schema declares per action and
 // which a pam record must carry: a pam record with any other action is
 // reported there as not-for-action.
@@ -21,7 +21,7 @@ const (
 	ActionPAMReplay = "pam.replay"
 )
 
-// The values of krateo.audit.content.capture (v0.18.0): how the capture of a
+// The values of krateo.audit.content.capture (v0.19.0): how the capture of a
 // stream's recording ended.
 const (
 	// ContentCaptureComplete: the whole session was recorded.

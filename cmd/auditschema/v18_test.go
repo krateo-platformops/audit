@@ -7,7 +7,7 @@ import (
 )
 
 // The CLI accepts a pam writer's OTLP/JSON records, reports a breach by key
-// and reason, and never prints a value (v0.18.0).
+// and reason, and never prints a value (v0.19.0).
 func TestCheck_V0180PAMRecords(t *testing.T) {
 	sub := func(base, old, new string) string {
 		t.Helper()

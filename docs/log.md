@@ -9,16 +9,8 @@ timestamp: 2026-12-17T00:00:00Z
 
 # Log
 
-- **2026-12-17**: v0.18.0. Additive: no record of an earlier release
+- **2026-12-17**: v0.19.0. Additive: no record of an earlier release
   changes, and no content hash; `schema_version` stays `"1"`.
-  - Three new request denial reasons for authn's refusals of a
-    namespace-scoped `/delegate` (authn#207), each on a denied record with no
-    status code:
-    `namespace_not_allowed` (`audit.DenialReasonNamespaceNotAllowed`),
-    `namespace_unavailable` (`audit.DenialReasonNamespaceUnavailable`) and
-    `ttl_exceeds_policy` (`audit.DenialReasonTtlExceedsPolicy`). authn's
-    answer to the caller does not tell the first two apart, so only the
-    record names the reason.
   - A new writer class, `pam` (`audit.WriterPAM`), for the privileged-access
     proxy in front of the Kubernetes API: `krateo.action` `pam.request`,
     `pam.stream` (an `open` and a `close` record) and `pam.replay`.
@@ -57,6 +49,16 @@ timestamp: 2026-12-17T00:00:00Z
     standalone marker `writer`; pam-hop's coverage rows.
   - `Emit` and `Event` write the pam records: `RequestID`, `RecordPhase`,
     `Duration`, `Container`, `PAM`, `Content`.
+- **2026-12-17**: v0.18.0. Additive: no record of an earlier release
+  changes, and no content hash.
+  - Three new request denial reasons for authn's refusals of a
+    namespace-scoped `/delegate` (authn#207), each on a denied record with no
+    status code:
+    `namespace_not_allowed` (`audit.DenialReasonNamespaceNotAllowed`),
+    `namespace_unavailable` (`audit.DenialReasonNamespaceUnavailable`) and
+    `ttl_exceeds_policy` (`audit.DenialReasonTtlExceedsPolicy`). authn's
+    answer to the caller does not tell the first two apart, so only the
+    record names the reason.
 - **2026-11-28**: docs only; no code, record, content hash or reason value
   changes. The gateway writer's description in `schema/v1.yaml` now names the
   count the collector releases for a hop refused before verification,

@@ -235,7 +235,7 @@ func rulesSQL(w audit.Writer) string {
 		}
 		switch len(outside) {
 		case 0:
-		case 1: // as before v0.18.0: a lone arm is not wrapped
+		case 1: // as before v0.19.0: a lone arm is not wrapped
 			add(alias("unexpected", k.Name), attr(k.Name)+" != '' AND "+outside[0])
 		default:
 			add(alias("unexpected", k.Name), attr(k.Name)+" != '' AND ("+strings.Join(outside, " OR ")+")")
