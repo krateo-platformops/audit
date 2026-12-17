@@ -9,6 +9,15 @@ timestamp: 2026-11-28T00:00:00Z
 
 # Log
 
+- **2026-12-17**: v0.20.0 (additive; the number follows #56 and #57's v0.18.0
+  and the next minor after it). A new optional key, `krateo.audit.target.group`
+  (`Event.TargetGroup`, `audit.KeyTargetGroup`): the group an action added the
+  affected user to, or removed them from, as its full path (`/org-a/dev`). It
+  is written by any writer that changes a group membership (request, action,
+  controller; never the gateway), so a membership record names the group by
+  itself even when the object that asked for the change is gone
+  (identity-lifecycle#100). No record of an earlier release changes, and no
+  content hash.
 - **2026-11-28**: docs only; no code, record, content hash or reason value
   changes. The gateway writer's description in `schema/v1.yaml` now names the
   count the collector releases for a hop refused before verification,

@@ -92,6 +92,8 @@ var fixtureValue = map[string]attribute.Value{
 	// another reason).
 	audit.KeyIdentityClaim: attribute.StringValue(`["oidc","https://idp.example.com/realms/krateo","00000000-0000-4000-8000-000000000001"]`),
 	audit.KeyTokenAudience: attribute.StringValue("agentiko"),
+	// v0.20.0: the group a membership action targeted.
+	audit.KeyTargetGroup: attribute.StringValue("/org-a/dev"),
 }
 
 // firstActionValue is the first action, in sorted order, that declares a set
