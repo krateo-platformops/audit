@@ -1100,37 +1100,49 @@ keys:
       #   request writer's audience_mismatch case a token with no `aud` is
       #   refused.
       #   subject_invalid: the token VERIFIED (signature, issuer, expiry) but
-      #   has no `sub`, or its `username` claim disagrees with `sub`. Never
-      #   used for a signature, issuer or expiry failure: those are counted,
-      #   never rows. user.name comes only from the verified `sub`, never from
-      #   a disagreeing username; with no `sub`, user.name is omitted and
+      #   has no `sub`, a `sub` without the krateo:pam:user: prefix, an empty
+      #   username after that prefix, or a `username` claim that disagrees
+      #   with `sub`. Never used for a signature, issuer or expiry failure:
+      #   those are counted, never rows. user.name comes only from the
+      #   verified `sub` (the username after the prefix), never from a
+      #   disagreeing username; with no usable `sub`, user.name is omitted and
       #   marked `actor`.
-      #   step_up_claim_missing: the token's groups lack krateo:loa:2, the
-      #   step-up assurance claim pam-hop checks. Not the request writer's
-      #   step_up_required, whose meaning is that a step-up credential Secret
-      #   is absent.
-      #   grant_not_active: the grant's credential Secret is absent, or its
-      #   certificate is outside notBefore/notAfter (expired, revoked or
-      #   unknown).
-      #   credential_invalid: the grant's credential Secret exists but is
-      #   malformed (wrong type, no tls.crt or tls.key, an unparseable
-      #   certificate). It is platform-side state issued by authn, never
-      #   caused by anything the caller sent; distinct from
-      #   credential_mismatch, where a well-formed certificate's CN/O differ
-      #   from the token. The record never names the Secret.
-      #   credential_mismatch: the certificate's CN/O do not match the token's
-      #   sub and pam_grant.
-      #   delegation_refused: the token carries `act`: a delegated token may
-      #   not use the proxy.
       #   grant_claim_invalid: the token's pam_grant claim is missing, or is
       #   not a DNS-1123 label.
+      #   grant_not_active: the grant is absent, not phase Active, revoked or
+      #   past expiresAt; or its credential Secret is absent, or the
+      #   certificate is outside notBefore/notAfter. Approval failures are
+      #   grant_not_approved, not this.
+      #   grant_not_approved: the grant's approvedBy is empty or equals
+      #   spec.requester: a separation-of-duties failure. A self-approval is
+      #   security-relevant.
+      #   requester_mismatch: the live grant's spec.requester differs from the
+      #   token's user (sub without the krateo:pam:user: prefix). Not
+      #   credential_mismatch, which compares the certificate's CN/O to the
+      #   token. user.name is the token's user, never the grant's requester.
+      #   credential_invalid: the grant's credential Secret exists but is
+      #   malformed (wrong type, no tls.crt or tls.key, an unparseable
+      #   certificate, or no breakglass.krateo.io/grant-uid annotation). It
+      #   is platform-side state issued by authn, never caused by anything
+      #   the caller sent; distinct from credential_mismatch, where a
+      #   well-formed certificate's CN/O differ from the token. The record
+      #   never names the Secret.
+      #   credential_mismatch: the certificate's CN/O do not match the token's
+      #   sub and pam_grant.
+      #   credential_grant_mismatch: the credential Secret's
+      #   breakglass.krateo.io/grant-uid annotation differs from the live
+      #   grant's UID: the credential belongs to an earlier grant of the same
+      #   name. Security-relevant. Distinct from credential_mismatch and
+      #   credential_invalid.
+      #   delegation_refused: the token carries `act`: a delegated token may
+      #   not use the proxy.
       #   protocol_not_allowed: a non-WebSocket upgrade (SPDY) was asked for.
       # Only audience_mismatch is the request writer's value, with its meaning.
       # No other has exactly one of these meanings (session_credential_missing
       # and step_up_required are about a person's credential Secrets, not a
       # grant's or a claim; delegation_not_allowed is authn's rule), so none
       # is reused.
-      pam: {level: conditional, when: the record is denied, check: denied, values: [audience_mismatch, audience_missing, subject_invalid, step_up_claim_missing, grant_not_active, credential_invalid, credential_mismatch, delegation_refused, grant_claim_invalid, protocol_not_allowed]}
+      pam: {level: conditional, when: the record is denied, check: denied, values: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused, protocol_not_allowed]}
 
   - name: krateo.audit.check_result
     go: CheckResult

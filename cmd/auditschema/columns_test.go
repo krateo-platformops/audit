@@ -128,7 +128,7 @@ func firstActionValue(key string, w audit.Writer) (action, value string, ok bool
 var fixtureDenialReason = map[audit.Writer]string{
 	audit.WriterRequest:    audit.DenialReasonGroupNotAllowed,
 	audit.WriterController: audit.DenialReasonKeptExistingValue,
-	audit.WriterPAM:        audit.DenialReasonStepUpClaimMissing,
+	audit.WriterPAM:        audit.DenialReasonGrantNotApproved,
 }
 
 type fixtureRow struct {

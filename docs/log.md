@@ -23,9 +23,11 @@ timestamp: 2026-12-17T00:00:00Z
     `pam_closed`, `pam_recorded` and `pam_session`; and the population scope
     `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit`
     (pam-hop).
-  - pam's denial reasons: `audience_mismatch`, `step_up_required`,
-    `grant_not_active`, `credential_mismatch`, `delegation_refused`,
-    `grant_claim_invalid`, `protocol_not_allowed`. A denial is pam-hop's own
+  - pam's denial reasons: `audience_mismatch`, `audience_missing`,
+    `subject_invalid`, `grant_claim_invalid`, `grant_not_active`,
+    `grant_not_approved`, `requester_mismatch`, `credential_invalid`,
+    `credential_mismatch`, `credential_grant_mismatch`, `delegation_refused`,
+    `protocol_not_allowed`. A denial is pam-hop's own
     refusal; a forwarded apiserver 403, the 503 and the 500 are failures.
   - `Check` and the live SQL `unmet_` columns no longer report a key missing
     where the record may not carry it (outside the key's or the writer's
@@ -40,8 +42,11 @@ timestamp: 2026-12-17T00:00:00Z
   - Review: a watch has no session and no content (`pam_recorded_stream`);
     a stored recording's object key and hash are required and markable;
     `denial_reason` is required on a denied pam record; the new pam values
-    `audience_missing`, `step_up_claim_missing`, `subject_invalid` and
-    `credential_invalid`; `grant_id` is identity;
+    `audience_missing`, `subject_invalid`, `grant_not_approved`,
+    `requester_mismatch`, `credential_invalid` and
+    `credential_grant_mismatch` (the PAM token has no groups claim, so there
+    is no step-up value; `grant_not_active`, `subject_invalid` and
+    `credential_invalid` are widened as their descriptions say); `grant_id` is identity;
     `request_id` is the writer's `opaque_id`; `object_ref.container` is a
     `dns_label` on exec, attach and log only; `on_behalf_of` and
     `delegation` only on a denied pam record (a per-writer `only_when`); a

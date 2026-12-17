@@ -377,7 +377,7 @@ func carriesKey(attrs []attribute.KeyValue, k string) bool {
 // apiserver 403 pam-hop forwards, the 503 of an audit delivery failure and
 // the 500 of a record that failed its own Check are failures, never denials.
 func TestPAM_DenialReasons(t *testing.T) {
-	for _, r := range []string{DenialReasonAudienceMismatch, DenialReasonAudienceMissing, DenialReasonSubjectInvalid, DenialReasonStepUpClaimMissing, DenialReasonGrantNotActive, DenialReasonCredentialInvalid,
+	for _, r := range []string{DenialReasonAudienceMismatch, DenialReasonAudienceMissing, DenialReasonSubjectInvalid, DenialReasonGrantNotApproved, DenialReasonRequesterMismatch, DenialReasonCredentialGrantMismatch, DenialReasonGrantNotActive, DenialReasonCredentialInvalid,
 		DenialReasonCredentialMismatch, DenialReasonDelegationRefused, DenialReasonGrantClaimInvalid, DenialReasonProtocolNotAllowed} {
 		if got := Check(WriterPAM, with(pamDenied(), attribute.String(KeyDenialReason, r))); len(got) > 0 {
 			t.Errorf("%s: %v", r, got)
@@ -401,7 +401,7 @@ func TestPAM_DenialReasons(t *testing.T) {
 	// Only pam writes the five new reasons, and rbac_not_allowed is not one of
 	// pam's: pam-hop runs no authorization check of its own.
 	d, _ := LookupKey(KeyDenialReason)
-	for _, r := range []string{"grant_not_active", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed", "audience_missing", "step_up_claim_missing", "subject_invalid", "credential_invalid"} {
+	for _, r := range []string{"grant_not_active", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed", "audience_missing", "subject_invalid", "credential_invalid", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch"} {
 		for _, w := range []Writer{WriterRequest, WriterController} {
 			if slices.Contains(d.Writers[w].Values, r) {
 				t.Errorf("%s is a %s value", r, w)
@@ -777,9 +777,17 @@ func TestSchema_NewWritersWriteNoV03Key(t *testing.T) {
 	}
 }
 
+// step_up_claim_missing is gone: the PAM token has no groups claim, so the
+// value is outside pam's set.
+func TestPAM_StepUpClaimMissingIsRemoved(t *testing.T) {
+	if got := Check(WriterPAM, with(pamDenied(), attribute.String(KeyDenialReason, "step_up_claim_missing"))); !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonBadEnum}) {
+		t.Errorf("step_up_claim_missing on pam: %v", got)
+	}
+}
+
 // subject_invalid and credential_invalid are pam's, denied only, with no status.
 func TestPAM_SubjectAndCredentialInvalid(t *testing.T) {
-	for _, r := range []string{DenialReasonSubjectInvalid, DenialReasonCredentialInvalid} {
+	for _, r := range []string{DenialReasonSubjectInvalid, DenialReasonCredentialInvalid, DenialReasonGrantNotApproved, DenialReasonRequesterMismatch, DenialReasonCredentialGrantMismatch} {
 		if got := Check(WriterPAM, with(pamDenied(), attribute.String(KeyDenialReason, r))); len(got) > 0 {
 			t.Errorf("%s: %v", r, got)
 		}

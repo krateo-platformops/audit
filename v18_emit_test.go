@@ -393,12 +393,16 @@ func TestEmitPAM_SubjectInvalid(t *testing.T) {
 // credential_invalid: platform-side state, never the caller's; and it is not
 // credential_mismatch.
 func TestEmitPAM_CredentialInvalid(t *testing.T) {
-	for _, r := range []string{audit.DenialReasonCredentialInvalid, audit.DenialReasonCredentialMismatch} {
+	for _, r := range []string{audit.DenialReasonCredentialInvalid, audit.DenialReasonCredentialMismatch, audit.DenialReasonCredentialGrantMismatch, audit.DenialReasonGrantNotApproved, audit.DenialReasonRequesterMismatch} {
 		ev := deniedEvent()
 		ev.DenialReason = r
 		emitPAM(t, ev)
 	}
-	if audit.DenialReasonCredentialInvalid == audit.DenialReasonCredentialMismatch {
-		t.Error("the two credential reasons are one")
+	seen := map[string]bool{}
+	for _, r := range []string{audit.DenialReasonCredentialInvalid, audit.DenialReasonCredentialMismatch, audit.DenialReasonCredentialGrantMismatch} {
+		if seen[r] {
+			t.Error("two credential reasons are one")
+		}
+		seen[r] = true
 	}
 }

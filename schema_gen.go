@@ -636,24 +636,30 @@ const (
 	// DenialReasonSubjectInvalid is "subject_invalid", a
 	// krateo.audit.denial_reason value of writer pam.
 	DenialReasonSubjectInvalid = "subject_invalid"
-	// DenialReasonStepUpClaimMissing is "step_up_claim_missing", a
+	// DenialReasonGrantClaimInvalid is "grant_claim_invalid", a
 	// krateo.audit.denial_reason value of writer pam.
-	DenialReasonStepUpClaimMissing = "step_up_claim_missing"
+	DenialReasonGrantClaimInvalid = "grant_claim_invalid"
 	// DenialReasonGrantNotActive is "grant_not_active", a
 	// krateo.audit.denial_reason value of writer pam.
 	DenialReasonGrantNotActive = "grant_not_active"
+	// DenialReasonGrantNotApproved is "grant_not_approved", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonGrantNotApproved = "grant_not_approved"
+	// DenialReasonRequesterMismatch is "requester_mismatch", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonRequesterMismatch = "requester_mismatch"
 	// DenialReasonCredentialInvalid is "credential_invalid", a
 	// krateo.audit.denial_reason value of writer pam.
 	DenialReasonCredentialInvalid = "credential_invalid" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// DenialReasonCredentialMismatch is "credential_mismatch", a
 	// krateo.audit.denial_reason value of writer pam.
 	DenialReasonCredentialMismatch = "credential_mismatch" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
+	// DenialReasonCredentialGrantMismatch is "credential_grant_mismatch", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonCredentialGrantMismatch = "credential_grant_mismatch" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// DenialReasonDelegationRefused is "delegation_refused", a
 	// krateo.audit.denial_reason value of writer pam.
 	DenialReasonDelegationRefused = "delegation_refused"
-	// DenialReasonGrantClaimInvalid is "grant_claim_invalid", a
-	// krateo.audit.denial_reason value of writer pam.
-	DenialReasonGrantClaimInvalid = "grant_claim_invalid"
 	// DenialReasonProtocolNotAllowed is "protocol_not_allowed", a
 	// krateo.audit.denial_reason value of writer pam.
 	DenialReasonProtocolNotAllowed = "protocol_not_allowed"
@@ -1528,7 +1534,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
-			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, Values: []string{"audience_mismatch", "audience_missing", "subject_invalid", "step_up_claim_missing", "grant_not_active", "credential_invalid", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed"}},
+			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, Values: []string{"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "protocol_not_allowed"}},
 		},
 	},
 	{

@@ -728,21 +728,26 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   denied record with none is a forwarded refusal mislabelled). Its closed
   set: `audience_mismatch` (the request writer's value, reused: the token's
   `aud` names other recipients), `audience_missing` (the token has no `aud`;
-  pam-hop requires its own audience), `subject_invalid` (the token verified, but has no `sub`, or its `username`
-  claim disagrees with it: never a signature, issuer or expiry failure, which
-  are counted and never rows; `user.name` is only the verified `sub`, omitted
-  and marked `actor` when there is none), `credential_invalid` (the grant's
-  credential Secret exists but is malformed: platform-side state issued by
-  authn, never caused by the caller, distinct from `credential_mismatch`; the
-  record never names the Secret), `step_up_claim_missing` (the token's
-  groups lack `krateo:loa:2`; pam-hop checks this claim, so it does not reuse
-  the request writer's `step_up_required`, which means a credential Secret is
-  absent), and pam's own `grant_not_active` (the grant's credential Secret is
-  absent, or its certificate is outside notBefore/notAfter), `credential_mismatch`
-  (the certificate's CN/O do not match the token's sub and pam_grant),
-  `delegation_refused` (the token carries `act`), `grant_claim_invalid`
-  (pam_grant missing, or not a DNS-1123 label) and `protocol_not_allowed` (a
-  non-WebSocket, SPDY, upgrade). There is no `rbac_not_allowed`: pam-hop runs
+  pam-hop requires its own audience), `subject_invalid` (the token verified, but has no `sub`, a `sub` without the
+  `krateo:pam:user:` prefix, an empty username after it, or a `username`
+  claim that disagrees with it: never a signature, issuer or expiry failure,
+  which are counted and never rows; `user.name` is only the verified `sub`'s
+  username, omitted and marked `actor` when there is none),
+  `grant_claim_invalid` (pam_grant missing, or not a DNS-1123 label),
+  `grant_not_active` (the grant is absent, not phase Active, revoked or past
+  expiresAt, or its credential Secret is absent or the certificate is outside
+  its validity; approval failures are not here), `grant_not_approved` (the
+  grant's approvedBy is empty or equals spec.requester: a separation-of-duties
+  failure), `requester_mismatch` (the live grant's spec.requester differs
+  from the token's user; `user.name` is the token's user, never the
+  requester), `credential_invalid` (the credential Secret exists but is
+  malformed or lacks its grant-uid annotation: platform-side state issued by
+  authn, never caused by the caller; the record never names the Secret),
+  `credential_mismatch` (the certificate's CN/O do not match the token),
+  `credential_grant_mismatch` (the Secret's grant-uid annotation differs from
+  the live grant's UID: the credential belongs to an earlier grant of the same
+  name), `delegation_refused` (the token carries `act`) and
+  `protocol_not_allowed` (a non-WebSocket, SPDY, upgrade). There is no `rbac_not_allowed`: pam-hop runs
   no authorization check of its own, so an apiserver 403 it forwards is
   `outcome` failure with the apiserver's status. The 503 when the audit
   record could not be delivered and the 500 when it failed its own `Check`
