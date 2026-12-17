@@ -12,7 +12,8 @@ timestamp: 2026-11-28T00:00:00Z
 - **2026-12-17**: unreleased (additive; observability assigns the version
   number when the identity-lifecycle release carrying it is cut). A new optional key, `krateo.audit.membership.group`
   (`Event.MembershipGroup`, `audit.KeyMembershipGroup`): the group an action added the
-  affected user to, or removed them from, as its full path (`/org-a/dev`). It
+  affected user to, or removed them from, always as its full path (`/org-a/dev`). It
+  is identity-bearing (`identity: true`: never in a span or an ordinary log). It
   is written by any writer that changes a group membership (request, action,
   controller; never the gateway), so a membership record names the group by
   itself even when the object that asked for the change is gone

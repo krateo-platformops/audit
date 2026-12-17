@@ -1049,9 +1049,10 @@ keys:
     go: MembershipGroup
     type: string
     semconv: none
+    identity: true
     description: >-
       The group the action added the affected user to or removed them from,
-      as the full path the group holds in the system that owns it
+      always the full path the group holds in the system that owns it
       (/org-a/dev), never a bare name that two groups may share. Written on
       the record of the action that changes the membership, so the record
       names the group by itself: the object that asked for it may be gone when

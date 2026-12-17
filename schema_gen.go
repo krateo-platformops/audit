@@ -127,9 +127,9 @@ const (
 	// writer would have written: they are identities.
 	KeyAuthorizationKey = "krateo.audit.authorization_key"
 	// KeyMembershipGroup is "krateo.audit.membership.group". The group the action
-	// added the affected user to or removed them from, as the full path the group
-	// holds in the system that owns it (/org-a/dev), never a bare name that two
-	// groups may share. Written on the record of the action that changes the
+	// added the affected user to or removed them from, always the full path the
+	// group holds in the system that owns it (/org-a/dev), never a bare name that
+	// two groups may share. Written on the record of the action that changes the
 	// membership, so the record names the group by itself: the object that asked
 	// for it may be gone when the record is read (a deleted membership). Not an
 	// identity: the member is krateo.audit.affected_user.name. Nothing but the
@@ -1357,7 +1357,7 @@ var schemaKeys = []KeySpec{
 		Values:         nil,
 		Format:         "",
 		Marker:         "",
-		Identity:       false,
+		Identity:       true,
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
@@ -1366,7 +1366,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The group the action added the affected user to or removed them from, as the full path the group holds in the system that owns it (/org-a/dev), never a bare name that two groups may share. Written on the record of the action that changes the membership, so the record names the group by itself: the object that asked for it may be gone when the record is read (a deleted membership). Not an identity: the member is krateo.audit.affected_user.name. Nothing but the path: no member list, no group attributes.",
+		Description:    "The group the action added the affected user to or removed them from, always the full path the group holds in the system that owns it (/org-a/dev), never a bare name that two groups may share. Written on the record of the action that changes the membership, so the record names the group by itself: the object that asked for it may be gone when the record is read (a deleted membership). Not an identity: the member is krateo.audit.affected_user.name. Nothing but the path: no member list, no group attributes.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelOptional},
 			WriterGateway:    {Level: LevelNotApplicable},
