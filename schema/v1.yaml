@@ -75,7 +75,7 @@
 # emitted without it and names the key's marker in krateo.audit.incomplete;
 # Check reports it as incomplete.
 
-updated: "2026-11-28T00:00:00Z" # the generated docs/schema.md timestamp
+updated: "2026-12-17T00:00:00Z" # the generated docs/schema.md timestamp
 schema_version: "1"
 event_name: audit
 
@@ -827,6 +827,18 @@ keys:
       # token is valid, so not subject_token_invalid. Security-relevant: a
       # client-credentials token reached an audience the exchange accepts.
       # No status code.
+      # authn's refusals of a namespace-scoped delegation (v0.18.0 or the next
+      # minor, authn#207): a trusted caller asks /delegate for a token scoped
+      # to one namespace under a delegation policy, with no subject token.
+      # authn owns each meaning. The caller's HTTP answer is invalid_request
+      # for all three, so a caller cannot probe which namespaces exist: only
+      # the audit record names the reason. Denied, no status code.
+      #   namespace_not_allowed: the delegation policy does not admit the
+      #   requested namespace.
+      #   namespace_unavailable: the requested namespace does not exist, or is
+      #   terminating.
+      #   ttl_exceeds_policy: the requested token ttl is greater than the
+      #   policy's maximum.
       # authn's refusals after the identity verified (audit#20, authn#132),
       # each a denied record with no status code. The meanings are authn's
       # own (authn@9e352bde):
@@ -954,7 +966,7 @@ keys:
       # Not denial reasons: a Secret the apiserver answered NotFound or
       # Forbidden for, a page-budget cut, and a refused 3xx redirect are
       # failures with the authority's code (or none), never denied.
-      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch]}
+      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy]}
       gateway: not_applicable
       action: not_applicable
       # kept_resource_policy: helm declined a delete because the object carries
