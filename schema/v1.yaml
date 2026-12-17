@@ -1124,16 +1124,18 @@ keys:
       #   malformed (wrong type, no tls.crt or tls.key, an unparseable
       #   certificate, or no breakglass.krateo.io/grant-uid annotation). It
       #   is platform-side state issued by authn, never caused by anything
-      #   the caller sent; distinct from credential_mismatch, where a
-      #   well-formed certificate's CN/O differ from the token. The record
+      #   the caller sent; distinct from credential_mismatch (certificate
+      #   CN/O against the token) and from credential_grant_mismatch (a
+      #   well-formed Secret whose annotation names another grant). The record
       #   never names the Secret.
       #   credential_mismatch: the certificate's CN/O do not match the token's
       #   sub and pam_grant.
       #   credential_grant_mismatch: the credential Secret's
       #   breakglass.krateo.io/grant-uid annotation differs from the live
       #   grant's UID: the credential belongs to an earlier grant of the same
-      #   name. Security-relevant. Distinct from credential_mismatch and
-      #   credential_invalid.
+      #   name: a surviving credential presented for a re-created grant.
+      #   Security-relevant. Distinct from credential_mismatch (certificate
+      #   CN/O against the token) and credential_invalid (malformed state).
       #   delegation_refused: the token carries `act`: a delegated token may
       #   not use the proxy.
       #   protocol_not_allowed: a non-WebSocket upgrade (SPDY) was asked for.

@@ -745,8 +745,8 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   authn, never caused by the caller; the record never names the Secret),
   `credential_mismatch` (the certificate's CN/O do not match the token),
   `credential_grant_mismatch` (the Secret's grant-uid annotation differs from
-  the live grant's UID: the credential belongs to an earlier grant of the same
-  name), `delegation_refused` (the token carries `act`) and
+  the live grant's UID: a surviving credential presented for a re-created
+  grant of the same name; security-relevant), `delegation_refused` (the token carries `act`) and
   `protocol_not_allowed` (a non-WebSocket, SPDY, upgrade). There is no `rbac_not_allowed`: pam-hop runs
   no authorization check of its own, so an apiserver 403 it forwards is
   `outcome` failure with the apiserver's status. The 503 when the audit
