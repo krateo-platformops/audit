@@ -383,7 +383,7 @@ func TestPAM_DenialReasons(t *testing.T) {
 			t.Errorf("%s: %v", r, got)
 		}
 		// Not beside a status code, not on a failure, not for another writer.
-		if got := Check(WriterPAM, with(pamDenied(), attribute.Int(KeyHTTPStatusCode, 403))); !slices.Contains(got, Violation{Key: KeyHTTPStatusCode, Reason: ReasonUnexpected}) {
+		if got := Check(WriterPAM, with(pamDenied(), attribute.String(KeyDenialReason, r), attribute.Int(KeyHTTPStatusCode, 403))); !slices.Contains(got, Violation{Key: KeyHTTPStatusCode, Reason: ReasonUnexpected}) {
 			t.Errorf("%s with a status: %v", r, got)
 		}
 		fail := with(without(pamRequestRecord(), KeyTokenAudience), attribute.String(KeyOutcome, OutcomeFailure), attribute.Int(KeyHTTPStatusCode, 503), attribute.String(KeyDenialReason, r))
@@ -398,7 +398,7 @@ func TestPAM_DenialReasons(t *testing.T) {
 	if got := Check(WriterPAM, with(pamDenied(), attribute.String(KeyDenialReason, DenialReasonStepUpRequired))); !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonBadEnum}) {
 		t.Errorf("step_up_required on pam: %v", got)
 	}
-	// Only pam writes the five new reasons, and rbac_not_allowed is not one of
+	// Only pam writes the reasons it adds (the list below), and rbac_not_allowed is not one of
 	// pam's: pam-hop runs no authorization check of its own.
 	d, _ := LookupKey(KeyDenialReason)
 	for _, r := range []string{"grant_not_active", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed", "audience_missing", "subject_invalid", "credential_invalid", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch"} {
@@ -794,7 +794,10 @@ func TestPAM_SubjectAndCredentialInvalid(t *testing.T) {
 		if got := Check(WriterPAM, with(pamRequestRecord(), attribute.String(KeyDenialReason, r))); !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonUnexpected}) {
 			t.Errorf("%s on a success: %v", r, got)
 		}
-		if got := Check(WriterPAM, with(pamDenied(), attribute.Int(KeyHTTPStatusCode, 401))); !slices.Contains(got, Violation{Key: KeyHTTPStatusCode, Reason: ReasonUnexpected}) {
+		// The reason under test is set, and it is the only thing wrong
+		// besides the status: the record fails for the status code alone.
+		withStatus := with(pamDenied(), attribute.String(KeyDenialReason, r), attribute.Int(KeyHTTPStatusCode, 401))
+		if got := Check(WriterPAM, withStatus); !slices.Equal(got, []Violation{{Key: KeyHTTPStatusCode, Reason: ReasonUnexpected}}) {
 			t.Errorf("%s with a status: %v", r, got)
 		}
 		for _, w := range []Writer{WriterRequest, WriterController} {

@@ -736,9 +736,13 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   `grant_claim_invalid` (pam_grant missing, or not a DNS-1123 label),
   `grant_not_active` (the grant is absent, not phase Active, revoked or past
   expiresAt, or its credential Secret is absent or the certificate is outside
-  its validity; approval failures are not here), `grant_not_approved` (the
-  grant's approvedBy is empty or equals spec.requester: a separation-of-duties
-  failure), `requester_mismatch` (the live grant's spec.requester differs
+  its validity; the grant's state is checked first, in the hop's order of phase
+  and revocation, then expiry, then approval, so a grant that is not phase
+  Active, including a pending Requested one with no approver, is this value,
+  never `grant_not_approved`), `grant_not_approved` (only for a grant that is
+  otherwise Active and unexpired, whose approvedBy is empty or equals
+  spec.requester: a separation-of-duties failure; a grant that is not phase
+  Active, revoked or expired is `grant_not_active` whatever its approvedBy), `requester_mismatch` (the live grant's spec.requester differs
   from the token's user; `user.name` is the token's user, never the
   requester), `credential_invalid` (the credential Secret exists but is
   malformed or lacks its grant-uid annotation: platform-side state issued by
