@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -746,6 +747,34 @@ func TestPAM_StreamNamesItsSubresource(t *testing.T) {
 	for _, v := range Check(WriterPAM, watch) {
 		if v.Key == KeyObjectSubresource {
 			t.Errorf("a watch with no subresource: %v", v)
+		}
+	}
+}
+
+// The precedence between the two grant reasons, pinned (the line "The grant's
+// state is checked first (phase and revocation, then expiry, then approval):
+// a grant that is not phase Active, including a pending Requested one with no
+// approver, is grant_not_active, never grant_not_approved"): a denied record
+// for a pending grant, which has no approver, carries grant_not_active and
+// conforms; and both descriptions state that line word for word, in the
+// schema comments and in docs/usage.md.
+func TestPAM_PendingGrantIsGrantNotActive(t *testing.T) {
+	pending := with(pamDenied(), attribute.String(KeyDenialReason, DenialReasonGrantNotActive))
+	if got := Check(WriterPAM, pending); len(got) > 0 {
+		t.Errorf("a denied record for a pending grant (grant_not_active): %v", got)
+	}
+	const line = "The grant's state is checked first (phase and revocation, then expiry, then approval): a grant that is not phase Active, including a pending Requested one with no approver, is grant_not_active, never grant_not_approved."
+	squash := func(s string) string {
+		s = strings.NewReplacer("#", " ", "`", "").Replace(s)
+		return strings.Join(strings.Fields(s), " ")
+	}
+	for _, f := range []string{"schema/v1.yaml", "docs/usage.md"} {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(squash(string(raw)), line); n != 2 {
+			t.Errorf("%s states the precedence %d times, want once under each of grant_not_active and grant_not_approved", f, n)
 		}
 	}
 }

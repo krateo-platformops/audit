@@ -1111,15 +1111,19 @@ keys:
       #   not a DNS-1123 label.
       #   grant_not_active: the grant is absent, not phase Active, revoked or
       #   past expiresAt; or its credential Secret is absent, or the
-      #   certificate is outside notBefore/notAfter. The grant's state is
-      #   checked first (phase and revocation, then expiry, then approval), so
-      #   a grant that is not phase Active, including a pending Requested one
-      #   with no approver, is grant_not_active, never grant_not_approved.
-      #   grant_not_approved: only for a grant that is otherwise Active and
-      #   unexpired, whose approvedBy is empty or equals spec.requester: a
-      #   separation-of-duties failure. A self-approval is security-relevant.
-      #   A grant that is not phase Active, revoked or expired is
-      #   grant_not_active, whatever its approvedBy says.
+      #   certificate is outside notBefore/notAfter.
+      #   The grant's state is checked first (phase and revocation, then
+      #   expiry, then approval): a grant that is not phase Active,
+      #   including a pending Requested one with no approver, is
+      #   grant_not_active, never grant_not_approved.
+      #   grant_not_approved: the grant's approvedBy is empty or equals
+      #   spec.requester: a separation-of-duties failure; a self-approval is
+      #   security-relevant. Only for a grant that is otherwise Active and
+      #   unexpired.
+      #   The grant's state is checked first (phase and revocation, then
+      #   expiry, then approval): a grant that is not phase Active,
+      #   including a pending Requested one with no approver, is
+      #   grant_not_active, never grant_not_approved.
       #   requester_mismatch: the live grant's spec.requester differs from the
       #   token's user (sub without the krateo:pam:user: prefix). Not
       #   credential_mismatch, which compares the certificate's CN/O to the
