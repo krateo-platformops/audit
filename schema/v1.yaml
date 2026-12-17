@@ -2036,8 +2036,7 @@ keys:
       writer that stored a recording and cannot name it omits the key and
       names content_object_key in krateo.audit.incomplete.
       pam's only (v0.19.0).
-    only_when: pam_recorded
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: "a recording was stored (content.capture complete or terminated_at_cap), or the record is a replay", check: pam_object_stored, markable: true}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: "a recording was stored (content.capture complete or terminated_at_cap), or the record is a replay", check: pam_object_stored, markable: true, only_when: pam_recorded}}
 
   - name: krateo.audit.content.sha256
     go: ContentSHA256
@@ -2054,8 +2053,7 @@ keys:
       recorded stream, and absent when nothing was stored. A writer that
       stored a recording and cannot give its hash omits the key and names
       content_hash in krateo.audit.incomplete. pam's only (v0.19.0).
-    only_when: pam_recorded_stream
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: a recording was stored (content.capture complete or terminated_at_cap), check: pam_capture_stored, markable: true}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: a recording was stored (content.capture complete or terminated_at_cap), check: pam_capture_stored, markable: true, only_when: pam_recorded_stream}}
 
   - name: krateo.audit.content.bytes.stdin
     go: ContentBytesStdin
