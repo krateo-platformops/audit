@@ -92,6 +92,21 @@ var fixtureValue = map[string]attribute.Value{
 	// another reason).
 	audit.KeyIdentityClaim: attribute.StringValue(`["oidc","https://idp.example.com/realms/krateo","00000000-0000-4000-8000-000000000001"]`),
 	audit.KeyTokenAudience: attribute.StringValue("agentiko"),
+	// v0.18.0: the pam writer's keys. The phase is per action (richRow sets
+	// it and krateo.action, for pam, to a stream's close).
+	audit.KeyRequestID:           attribute.StringValue("example-request"),
+	audit.KeyRecordPhase:         attribute.StringValue("per-action"),
+	audit.KeyDurationMS:          attribute.Int64Value(12),
+	audit.KeyPAMSessionID:        attribute.StringValue("example-stream"),
+	audit.KeyPAMGrantID:          attribute.StringValue("example-grant"),
+	audit.KeyObjectContainer:     attribute.StringValue("example-container"),
+	audit.KeyContentObjectKey:    attribute.StringValue("sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast"),
+	audit.KeyContentSHA256:       attribute.StringValue("0a08bb91090b111f15a045b6061bccc4d0b8488d85f99ba57d8632e17061c277"),
+	audit.KeyContentBytesStdin:   attribute.Int64Value(10),
+	audit.KeyContentBytesStdout:  attribute.Int64Value(20),
+	audit.KeyContentBytesStderr:  attribute.Int64Value(30),
+	audit.KeyContentBytesForward: attribute.Int64Value(40),
+	audit.KeyContentCapture:      attribute.StringValue("complete"),
 }
 
 // firstActionValue is the first action, in sorted order, that declares a set
@@ -113,6 +128,7 @@ func firstActionValue(key string, w audit.Writer) (action, value string, ok bool
 var fixtureDenialReason = map[audit.Writer]string{
 	audit.WriterRequest:    audit.DenialReasonGroupNotAllowed,
 	audit.WriterController: audit.DenialReasonKeptExistingValue,
+	audit.WriterPAM:        audit.DenialReasonStepUpRequired,
 }
 
 type fixtureRow struct {
@@ -147,6 +163,11 @@ func richRow(t *testing.T, w audit.Writer) []attribute.KeyValue {
 		if a, v, ok := firstActionValue(k.Name, w); ok {
 			cur[k.Name], cur[audit.KeyAction] = attribute.StringValue(v), attribute.StringValue(a)
 		}
+	}
+	if w == audit.WriterPAM { // the close record of a stream: every pam condition that reads the phase holds
+		cur[audit.KeyAction], cur[audit.KeyRecordPhase] = attribute.StringValue(audit.ActionPAMStream), attribute.StringValue(audit.RecordPhaseClose)
+		// A success, so the audience's condition (a token issued) holds too.
+		cur[audit.KeyOutcome] = attribute.StringValue(audit.OutcomeSuccess)
 	}
 	var out []attribute.KeyValue
 	for _, k := range audit.Keys() { // schema order, v0.3 keys after their replacements' values are known

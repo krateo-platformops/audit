@@ -344,6 +344,15 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 			rows = append(rows, []attribute.KeyValue{s(k, v)})
 		}
 	}
+	// Every action and phase pam declares, alone and together: the pam
+	// conditions decide on the phase and the action.
+	for _, v := range []string{audit.ActionPAMRequest, audit.ActionPAMStream, audit.ActionPAMReplay} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, v)})
+	}
+	for _, v := range []string{audit.RecordPhaseRequest, audit.RecordPhaseOpen, audit.RecordPhaseClose} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyRecordPhase, v)})
+	}
+	rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyRecordPhase, audit.RecordPhaseOpen)})
 	// Every client key alone, and source beside one other: the client
 	// conditions decide on which key is present.
 	for _, k := range audit.Keys() {

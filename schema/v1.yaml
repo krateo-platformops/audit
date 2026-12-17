@@ -11,6 +11,14 @@
 #   gateway    (G) the agent gateway's hop record (the collector projection)
 #   action     (T) an agent's per-action record, written by whatever performs it
 #   controller (C) a controller reconcile
+#   pam        (P) the privileged-access proxy in front of the Kubernetes API
+#                  (v0.18.0): one record per request, and for a watch or a
+#                  stream (exec, attach, port-forward) an open record and a
+#                  close record that share krateo.audit.request_id. Its
+#                  krateo.action is pam.request, pam.stream or pam.replay:
+#                  krateo.audit.record_phase declares the phase per action,
+#                  so Check reports any other action there. See the pam
+#                  keys section.
 #
 # Requirement levels, per writer class:
 #   required          the key is on every record of that writer
@@ -75,7 +83,7 @@
 # emitted without it and names the key's marker in krateo.audit.incomplete;
 # Check reports it as incomplete.
 
-updated: "2026-11-28T00:00:00Z" # the generated docs/schema.md timestamp
+updated: "2026-12-17T00:00:00Z" # the generated docs/schema.md timestamp
 schema_version: "1"
 event_name: audit
 
@@ -112,6 +120,18 @@ writers:
     code: C
     go: WriterController
     description: A controller reconcile.
+  # v0.18.0.
+  - id: pam
+    code: P
+    go: WriterPAM
+    description: >-
+      The privileged-access proxy in front of the Kubernetes API: an
+      administrator with an authn token reaches the apiserver as a short-lived
+      client certificate, and each request is recorded once (action
+      pam.request), a watch or an exec, attach or port-forward stream is
+      recorded when it opens and when it closes (pam.stream), and a fetch of
+      a stored session recording is recorded (pam.replay). A recording's bytes
+      are never in the record: only an opaque object key and a hash.
 
 # Conditions the checker evaluates on the record alone.
 conditions:
@@ -197,6 +217,29 @@ conditions:
       krateo.audit.outcome is success, or krateo.audit.denial_reason is
       audience_not_allowed: a token exchange that issued its token, or that
       refused the requested audience.
+  # v0.18.0.
+  - id: pam_timed
+    go: CondPAMTimed
+    description: >-
+      krateo.audit.record_phase is request or close: the record ends what it
+      timed. An open record has not ended yet.
+  - id: pam_closed
+    go: CondPAMClosed
+    description: >-
+      krateo.audit.record_phase is close: the record ends a stream. Only a
+      pam.stream declares the phase, so the record is the close record of a
+      stream: any other action with it is reported by the phase's own rule.
+  - id: pam_recorded
+    go: CondPAMRecorded
+    description: >-
+      The record names a stored session recording: krateo.audit.record_phase
+      is close (the close record of a pam.stream), or krateo.action is
+      pam.replay (a fetch of a recording).
+  - id: pam_session
+    go: CondPAMSession
+    description: >-
+      The record is about one stream: krateo.action is pam.stream or
+      pam.replay.
 
 # The value formats a key may declare (`format:` on the key). Each is one
 # exported validator, generated: audit.Valid<go>(s) (ValidOpaqueID), behind
@@ -294,11 +337,15 @@ target:
   keys: [krateo.audit.object_ref.resource, server.address]
   writer_keys:
     request: [url.path]
+    pam: [url.path]
   writers:
     request: exactly_one
     gateway: exactly_one
     action: exactly_one
     controller: at_least_one
+    # pam records the path it served (url.path) beside the object the
+    # request names, so it may carry both.
+    pam: at_least_one
 
 # The Kubernetes targets that carry a credential: a key marked
 # `credential_free` is never written on a record whose object_ref names one.
@@ -431,6 +478,11 @@ populations:
     who: >-
       core-provider's *.krateo.io spec writes (authn mapping, spoke mirror
       Compositions, hub delete) and its RBAC and credential-Secret writes
+  # v0.18.0. The scope follows the rule above (the emitting module's path plus
+  # /audit); the privileged-access proxy's owner confirms the module path.
+  - scope: github.com/krateo-platformops/pam-hop/audit
+    writer: pam
+    who: the privileged-access proxy's request, stream and replay records
   # v0.14.0 (oasgen-provider#543).
   - scope: github.com/krateo-platformops/oasgen-provider/audit
     writer: controller
@@ -454,7 +506,7 @@ keys:
       The discriminator the collector partitions on. Also set as the LogRecord
       EventName; the attribute stays until the collector partitions on
       EventName and krateo_audit has an EventName column.
-    writers: {request: required, gateway: required, action: required, controller: required}
+    writers: {request: required, gateway: required, action: required, controller: required, pam: required}
 
   - name: krateo.audit.schema_version
     go: SchemaVersion
@@ -462,7 +514,7 @@ keys:
     semconv: none
     values: ["1"]
     description: The schema version the record was written to. Tells migrated rows apart.
-    writers: {request: required, gateway: required, action: required, controller: required}
+    writers: {request: required, gateway: required, action: required, controller: required, pam: required}
 
   # --- who -----------------------------------------------------------------
   - name: user.name
@@ -484,6 +536,7 @@ keys:
       gateway: {level: required, markable: true}
       action: {level: required, markable: true}
       controller: {level: required, markable: true}
+      pam: {level: required, markable: true}
 
   - name: user.roles
     go: UserRoles
@@ -496,6 +549,7 @@ keys:
       gateway: {level: conditional, when: the token carries groups}
       action: {level: conditional, when: the token carries groups}
       controller: optional
+      pam: required
 
   - name: krateo.audit.actor_class
     # The four credential classes are authn's `principal` claim values, one to
@@ -532,6 +586,7 @@ keys:
       gateway: {level: conditional, when: the token carries a known principal claim, markable: true, values: [human, agent, controller, service]}
       action: {level: required, values: [human, agent, controller, service]}
       controller: {level: required, values: [human, agent, controller, service]}
+      pam: {level: conditional, when: the token carries a known principal claim, markable: true, values: [human, agent, controller, service]}
 
   - name: krateo.audit.on_behalf_of.user.name
     go: OnBehalfOf
@@ -548,6 +603,7 @@ keys:
       gateway: {level: conditional, when: the token carries a signed act chain, check: delegated}
       action: {level: conditional, when: the token carries a signed act chain, check: delegated}
       controller: optional
+      pam: {level: conditional, when: the token carries a signed act chain, check: delegated}
 
   - name: krateo.audit.delegation
     go: Delegation
@@ -566,6 +622,7 @@ keys:
       gateway: {level: conditional, when: the token carries a signed act chain, check: delegated}
       action: {level: conditional, when: the token carries a signed act chain, check: delegated}
       controller: optional
+      pam: {level: conditional, when: the token carries a signed act chain, check: delegated}
 
   - name: krateo.audit.impersonated_user.name
     go: ImpersonatedUser
@@ -578,6 +635,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: the writer impersonated, check: impersonated}
       controller: {level: conditional, when: the writer impersonated, check: impersonated}
+      pam: not_applicable
 
   - name: krateo.audit.impersonated_user.roles
     go: ImpersonatedRoles
@@ -590,6 +648,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: the writer impersonated with groups}
       controller: {level: conditional, when: the writer impersonated with groups}
+      pam: not_applicable
 
   - name: krateo.audit.affected_user.name
     go: AffectedUser
@@ -604,6 +663,7 @@ keys:
       gateway: not_applicable
       action: optional
       controller: {level: conditional, when: the object is about a user}
+      pam: not_applicable
 
   # v0.15.0 (audit#37; authn's input of 2026-11-13). Written by authn's
   # request writer only, on its sign-ins: the four logins (basic, LDAP, OAuth,
@@ -641,6 +701,7 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
+      pam: not_applicable
 
   # --- what ----------------------------------------------------------------
   - name: krateo.action
@@ -650,12 +711,17 @@ keys:
     marker: action
     description: >-
       The emit site's logical action, a literal of the writer (call, export,
-      restaction, rest.write, gateway.<backend type>). Not the verb.
+      restaction, rest.write, gateway.<backend type>). Not the verb. Required
+      of every writer. The pam writer's (v0.18.0) are pam.request, pam.stream
+      and pam.replay: the closed set is held through
+      krateo.audit.record_phase, which a pam record must carry and which
+      declares its phases for those three actions only.
     writers:
       request: {level: required, markable: true}
       gateway: required
       action: {level: required, markable: true}
       controller: {level: required, markable: true}
+      pam: required
 
   - name: krateo.audit.verb
     go: Verb
@@ -673,6 +739,7 @@ keys:
       gateway: {level: required, markable: true}
       action: {level: required, markable: true}
       controller: {level: required, markable: true}
+      pam: required
 
   - name: http.request.method
     go: HTTPMethod
@@ -696,6 +763,7 @@ keys:
       gateway: {level: required, markable: true}
       action: {level: conditional, when: the action was an HTTP request}
       controller: {level: conditional, when: the action was an HTTP request}
+      pam: required
 
   - name: http.request.method_original
     go: HTTPMethodOriginal
@@ -714,6 +782,7 @@ keys:
       gateway: {level: conditional, when: http.request.method is _OTHER, check: method_other}
       action: {level: conditional, when: http.request.method is _OTHER, check: method_other}
       controller: {level: conditional, when: http.request.method is _OTHER, check: method_other}
+      pam: {level: conditional, when: http.request.method is _OTHER, check: method_other}
 
   - name: krateo.audit.dry_run
     go: DryRun
@@ -731,6 +800,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: the record is a write, check: write}
       controller: not_applicable
+      pam: not_applicable
 
   - name: krateo.audit.outcome
     go: Outcome
@@ -741,7 +811,7 @@ keys:
       What the authority this writer sent to answered, at the protocol level
       the writer observes. denied means the writer itself refused;
       krateo.audit.denial_reason may say why.
-    writers: {request: required, gateway: required, action: required, controller: required}
+    writers: {request: required, gateway: required, action: required, controller: required, pam: required}
 
   - name: krateo.audit.denial_reason
     go: DenialReason
@@ -977,6 +1047,7 @@ keys:
       # only with exact naming on (backfill.go:157, exactUsernames.enabled,
       # off by default), so authn writes no such record on its default path.
       controller: {level: optional, values: [kept_resource_policy, kept_existing_value]}
+      pam: {level: optional, values: [audience_mismatch, step_up_required, rbac_not_allowed]}
 
   - name: krateo.audit.check_result
     go: CheckResult
@@ -1020,6 +1091,7 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
+      pam: not_applicable
 
   - name: krateo.audit.authorization_key
     go: AuthorizationKey
@@ -1041,6 +1113,7 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: {level: conditional, when: the denial reason is kept_existing_value, check: kept_existing_value}
+      pam: not_applicable
 
   # v0.15.0 (authn#155, the rulings on audit#37 of 2026-11-13, as amended
   # after authn's input). The issued token's audience decides where the
@@ -1071,13 +1144,16 @@ keys:
       strict DNS-1123 subdomain, with an optional port (1 to 65535) and a
       path of unreserved characters only (no userinfo, query, fragment,
       percent-encoding, empty, `.` or `..` segment). Absent when no
-      audience was requested, and on any other record.
+      audience was requested, and on any other record. For the pam writer
+      (v0.18.0) it is the audience the authn token the request presented was
+      issued for, on a record that succeeded.
     only_when: issued_or_audience_refused
     writers:
       request: {level: conditional, when: "the writer issued a token for a requested audience, or refused the requested audience (audience_not_allowed, always well formed: a malformed one is invalid_request)"}
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
+      pam: {level: conditional, when: "the token the request presented was issued for an audience, on a record that succeeded", check: issued_or_audience_refused}
 
   - name: http.response.status_code
     go: HTTPStatusCode
@@ -1093,6 +1169,7 @@ keys:
       gateway: {level: conditional, when: the backend answered}
       action: {level: conditional, when: the authority answered}
       controller: {level: conditional, when: the action was an HTTP request that was answered}
+      pam: {level: conditional, when: the apiserver answered}
 
   - name: krateo.audit.preview
     go: Preview
@@ -1111,6 +1188,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: the target is a Kubernetes object (false when cluster-scoped), check: k8s_target, markable: true}
       controller: {level: conditional, when: the target is a Kubernetes object (false when cluster-scoped), check: k8s_target, markable: true}
+      pam: not_applicable
 
   # --- which target: a Kubernetes object ------------------------------------
   - name: krateo.audit.object_ref.api_group
@@ -1123,6 +1201,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: Kubernetes target outside the core group}
       controller: {level: conditional, when: Kubernetes target outside the core group}
+      pam: {level: conditional, when: Kubernetes target outside the core group}
 
   - name: krateo.audit.object_ref.api_version
     go: ObjectAPIVersion
@@ -1134,6 +1213,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: Kubernetes target, check: k8s_target}
       controller: {level: conditional, when: Kubernetes target, check: k8s_target}
+      pam: {level: conditional, when: Kubernetes target, check: k8s_target}
 
   - name: krateo.audit.object_ref.resource
     go: ObjectResource
@@ -1145,6 +1225,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: Kubernetes target, check: k8s_target}
       controller: {level: conditional, when: Kubernetes target, check: k8s_target}
+      pam: {level: conditional, when: Kubernetes target, check: k8s_target}
 
   - name: krateo.audit.object_ref.subresource
     go: ObjectSubresource
@@ -1156,6 +1237,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: a subresource was addressed}
       controller: {level: conditional, when: a subresource was addressed}
+      pam: {level: conditional, when: a subresource was addressed}
 
   - name: krateo.audit.object_ref.name
     go: ObjectName
@@ -1167,6 +1249,18 @@ keys:
       gateway: not_established
       action: {level: conditional, when: the target is a named object}
       controller: {level: conditional, when: the target is a named object}
+      pam: {level: conditional, when: the target is a named object}
+
+  - name: krateo.audit.object_ref.container
+    go: ObjectContainer
+    type: string
+    semconv: none
+    description: >-
+      The container an exec or attach request targeted (the `container` query
+      parameter of the pods/exec and pods/attach subresources), when the
+      caller named one. Absent when none was named: the apiserver then picks
+      the pod's default container. pam's only (v0.18.0).
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the caller named a container}}
 
   - name: k8s.namespace.name
     go: Namespace
@@ -1178,13 +1272,14 @@ keys:
       gateway: not_established
       action: {level: conditional, when: the target is namespaced}
       controller: {level: conditional, when: the target is namespaced}
+      pam: {level: conditional, when: the target is namespaced}
 
   - name: krateo.audit.object_ref.kind
     go: ObjectKind
     type: string
     semconv: none
     description: The object's kind. Not part of objectRef; never a substitute for resource.
-    writers: {request: optional, gateway: not_established, action: optional, controller: optional}
+    writers: {request: optional, gateway: not_established, action: optional, controller: optional, pam: not_applicable}
 
   - name: krateo.audit.object_ref.uid
     go: ObjectUID
@@ -1200,6 +1295,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: "a successful, non-dry-run write"}
       controller: {level: conditional, when: the object is known}
+      pam: not_applicable
 
   - name: krateo.audit.object_ref.resource_version
     go: ObjectResourceVersion
@@ -1211,6 +1307,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: "a successful, non-dry-run write that is not a DELETE"}
       controller: optional
+      pam: not_applicable
 
   - name: krateo.audit.object_ref.generation
     go: ObjectGeneration
@@ -1222,6 +1319,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: "a successful, non-dry-run write that is not a DELETE"}
       controller: {level: conditional, when: the controller acted on a generation}
+      pam: not_applicable
 
   - name: krateo.audit.object_ref.content_sha256
     go: ObjectContentSHA256
@@ -1238,7 +1336,7 @@ keys:
       guessed offline.
     only_when: content_write
     credential_free: true
-    writers: {request: optional, gateway: not_established, action: optional, controller: optional}
+    writers: {request: optional, gateway: not_established, action: optional, controller: optional, pam: not_applicable}
 
   # --- what a controller reconciled -------------------------------------------
   # A controller row has two objects: object_ref.* is the object it WROTE (the
@@ -1256,6 +1354,7 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: {level: conditional, when: the reconciled object is outside the core group}
+      pam: not_applicable
 
   - name: krateo.audit.cause_ref.api_version
     go: CauseAPIVersion
@@ -1267,6 +1366,7 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: {level: conditional, when: the record names a reconciled object, check: caused}
+      pam: not_applicable
 
   - name: krateo.audit.cause_ref.resource
     go: CauseResource
@@ -1278,6 +1378,7 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: {level: conditional, when: the record names a reconciled object, check: caused}
+      pam: not_applicable
 
   - name: krateo.audit.cause_ref.namespace
     go: CauseNamespace
@@ -1289,6 +1390,7 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: {level: conditional, when: the reconciled object is namespaced}
+      pam: not_applicable
 
   - name: krateo.audit.cause_ref.name
     go: CauseName
@@ -1300,6 +1402,7 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: {level: conditional, when: the record names a reconciled object, check: caused}
+      pam: not_applicable
 
   - name: krateo.audit.cause_ref.uid
     go: CauseUID
@@ -1314,6 +1417,7 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: {level: conditional, when: the record names a reconciled object, check: caused}
+      pam: not_applicable
 
   - name: krateo.audit.cause_ref.generation
     go: CauseGeneration
@@ -1328,6 +1432,7 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: {level: conditional, when: the reconciled object has a generation (every custom resource has one)}
+      pam: not_applicable
 
   # --- which target: an external endpoint -----------------------------------
   - name: server.address
@@ -1340,6 +1445,7 @@ keys:
       gateway: required
       action: {level: conditional, when: the target is not a Kubernetes object}
       controller: {level: conditional, when: the controller wrote to an external endpoint}
+      pam: not_applicable
 
   # --- which target: a non-resource path (v0.12.0) ---------------------------
   - name: url.path
@@ -1351,8 +1457,11 @@ keys:
       The path of a route the writer served that names no Kubernetes object
       and no external endpoint (a non-resource path, as the apiserver calls
       it), e.g. snowplow's /debug/shadow-parity. The request writer's third
-      target form: never beside object_ref or server.address. No query.
-    writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable}
+      target form: never beside object_ref or server.address. No query. The
+      pam writer (v0.18.0) writes it on every record, as the path it served,
+      beside the object that path names: its target is at least one of the
+      two.
+    writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: required}
 
   # --- which endpointRef (v0.12.0, snowplow#1283) ----------------------------
   - name: krateo.audit.endpoint_ref.namespace
@@ -1367,7 +1476,7 @@ keys:
       dialled an external endpoint (server.address). It names the Endpoint
       reference, never credential data. Optional: whether the stage named an
       endpointRef is not visible on the record.
-    writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable}
+    writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: not_applicable}
 
   - name: krateo.audit.endpoint_ref.name
     go: EndpointRefName
@@ -1383,7 +1492,7 @@ keys:
       refuses it (format endpoint_ref_name) and Emit never writes it. A
       refusal of such a reference (per_user_credential_ref) names none.
       Optional, as for the namespace.
-    writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable}
+    writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: not_applicable}
 
   # --- the request received -------------------------------------------------
   - name: krateo.request.uri
@@ -1399,6 +1508,7 @@ keys:
       gateway: {level: conditional, when: the gateway proves no credential reaches the URI}
       action: {level: conditional, when: the action was a received request}
       controller: not_applicable
+      pam: not_applicable
 
   - name: krateo.request.source_ips
     go: SourceIPs
@@ -1413,6 +1523,7 @@ keys:
       gateway: required
       action: {level: conditional, when: the action was a received request}
       controller: not_applicable
+      pam: required
 
   - name: user_agent.original
     go: UserAgent
@@ -1424,13 +1535,14 @@ keys:
       gateway: {level: conditional, when: the header was sent}
       action: {level: conditional, when: the header was sent}
       controller: not_applicable
+      pam: {level: conditional, when: the header was sent}
 
   - name: krateo.request.received_time_unix_nano
     go: RequestReceivedTime
     type: int
     semconv: none
     description: When the request was received (Kubernetes requestReceivedTimestamp), Unix nanoseconds.
-    writers: {request: optional, gateway: optional, action: optional, controller: not_applicable}
+    writers: {request: optional, gateway: optional, action: optional, controller: not_applicable, pam: required}
 
   - name: session.id
     go: SessionID
@@ -1440,7 +1552,9 @@ keys:
     marker: session
     description: >-
       The business/session correlation id from W3C baggage. A correlation
-      key a client can set: never identity, never a policy key. Of format
+      key a client can set: never identity, never a policy key. The pam writer
+      (v0.18.0) writes it as the gateway writer does, and it is not the
+      stream id (krateo.audit.pam.session_id). Of format
       session_id (v0.11.0): a writer refuses an inbound value of any other
       shape, with audit.ValidSessionID, before writing it. Emit never writes
       an invalid one. The request writer must establish a valid id (keep a
@@ -1453,6 +1567,7 @@ keys:
       gateway: {level: conditional, when: inbound baggage carries a session_id-formatted value}
       action: {level: conditional, when: inbound baggage carries a session_id-formatted value}
       controller: not_applicable
+      pam: {level: conditional, when: inbound baggage carries a session_id-formatted value}
 
   - name: krateo.restaction.namespace
     go: RESTActionNamespace
@@ -1464,6 +1579,7 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
+      pam: not_applicable
 
   - name: krateo.restaction.name
     go: RESTActionName
@@ -1475,6 +1591,7 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
+      pam: not_applicable
 
   - name: krateo.restaction.stage
     go: RESTActionStage
@@ -1486,6 +1603,7 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
+      pam: not_applicable
 
   # --- record annotations ---------------------------------------------------
   - name: krateo.audit.incomplete
@@ -1501,6 +1619,7 @@ keys:
       gateway: {level: conditional, when: the record has a gap}
       action: {level: conditional, when: the record has a gap}
       controller: {level: conditional, when: the record has a gap}
+      pam: {level: conditional, when: the record has a gap}
 
   - name: krateo.audit.no_trace_context
     go: NoTraceContext
@@ -1513,6 +1632,7 @@ keys:
       gateway: {level: conditional, when: no span on the context}
       action: {level: conditional, when: no span on the context}
       controller: {level: conditional, when: no span on the context}
+      pam: {level: conditional, when: no span on the context}
 
   # --- gateway only ---------------------------------------------------------
   - name: krateo.audit.gateway.route
@@ -1520,7 +1640,7 @@ keys:
     type: string
     semconv: none
     description: The gateway route the request matched (gateway configuration).
-    writers: {request: not_applicable, gateway: required, action: not_applicable, controller: not_applicable}
+    writers: {request: not_applicable, gateway: required, action: not_applicable, controller: not_applicable, pam: not_applicable}
 
   - name: krateo.audit.gateway.mcp_tool
     go: GatewayMCPTool
@@ -1532,6 +1652,7 @@ keys:
       gateway: {level: conditional, when: an MCP hop}
       action: not_applicable
       controller: not_applicable
+      pam: not_applicable
 
   - name: krateo.audit.asserted.agent_host
     go: AssertedAgentHost
@@ -1546,6 +1667,7 @@ keys:
       gateway: {level: conditional, when: the header was present}
       action: not_applicable
       controller: not_applicable
+      pam: not_applicable
 
   # --- client-asserted provenance (snowplow#1333) ----------------------------
   # What the portal asserted about a write in its X-Krateo-Provenance header,
@@ -1567,6 +1689,7 @@ keys:
       gateway: not_applicable
       action: {level: conditional, when: the record carries client provenance, check: client_provenance}
       controller: not_applicable
+      pam: not_applicable
 
   - name: krateo.audit.client.agent_session_id
     go: ClientAgentSessionID
@@ -1580,7 +1703,7 @@ keys:
       it in Agentiko's own store; no prompt text is carried.
     only_when: write
     not_when: client_rejected
-    writers: {request: optional, gateway: not_applicable, action: optional, controller: not_applicable}
+    writers: {request: optional, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
 
   - name: krateo.audit.client.confirmation_id
     go: ClientConfirmationID
@@ -1593,7 +1716,7 @@ keys:
       of one confirmed set carries the same id.
     only_when: write
     not_when: client_rejected
-    writers: {request: optional, gateway: not_applicable, action: optional, controller: not_applicable}
+    writers: {request: optional, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
 
   - name: krateo.audit.client.confirmed_set.count
     go: ClientConfirmedSetCount
@@ -1609,6 +1732,7 @@ keys:
       gateway: not_applicable
       action: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
       controller: not_applicable
+      pam: not_applicable
 
   - name: krateo.audit.client.confirmed_set.irreversible
     go: ClientConfirmedSetIrreversible
@@ -1623,6 +1747,7 @@ keys:
       gateway: not_applicable
       action: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
       controller: not_applicable
+      pam: not_applicable
 
   - name: krateo.audit.client.confirmed_set.sha256
     go: ClientConfirmedSetSHA256
@@ -1640,6 +1765,7 @@ keys:
       gateway: not_applicable
       action: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
       controller: not_applicable
+      pam: not_applicable
 
   - name: krateo.audit.client.confirmed_set.op
     go: ClientConfirmedSetOp
@@ -1656,6 +1782,7 @@ keys:
       gateway: not_applicable
       action: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
       controller: not_applicable
+      pam: not_applicable
 
   - name: krateo.audit.client.requested_at
     go: ClientRequestedAt
@@ -1668,7 +1795,7 @@ keys:
       the browser's clock. Never the event time.
     only_when: write
     not_when: client_rejected
-    writers: {request: optional, gateway: not_applicable, action: optional, controller: not_applicable}
+    writers: {request: optional, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
 
   - name: krateo.audit.client.rejected
     go: ClientRejected
@@ -1682,7 +1809,164 @@ keys:
       closed schema. The write itself still ran. The record then carries no
       other client key.
     only_when: write
-    writers: {request: optional, gateway: not_applicable, action: optional, controller: not_applicable}
+    writers: {request: optional, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
+
+  # --- pam only (v0.18.0) ----------------------------------------------------
+  # What the privileged-access proxy records beyond the keys every request
+  # writer shares. A recording's bytes are never in the record: it carries an
+  # opaque object key, a hash, and the byte counts, so the audit trail names
+  # a session without holding what was typed in it.
+  - name: krateo.audit.request_id
+    go: RequestID
+    type: string
+    semconv: none
+    description: >-
+      The gateway's id of the request. It is stable across the writer's export
+      retries of the record, so a reader can drop a duplicate, and the open
+      record and the close record of one stream (or watch) share it. A
+      correlation id of the writer's own: never identity, never a policy key.
+      pam's only (v0.18.0).
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: required}
+
+  - name: krateo.audit.record_phase
+    go: RecordPhase
+    type: string
+    semconv: none
+    description: >-
+      Which record of a request this is: request, the one record of a request
+      that is not a stream; open, the first record of a watch or a stream,
+      written when it starts; close, the last, written when it ends. The
+      closed set is per krateo.action: pam.request writes request,
+      pam.stream writes open or close, pam.replay writes request. A value the
+      record's action does not declare is reported as bad-enum, and any
+      other action as not-for-action, which is also how Check refuses an
+      action pam does not declare. pam's only (v0.18.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: {level: required, actions: {pam.request: [request], pam.stream: [open, close], pam.replay: [request]}}
+
+  - name: krateo.audit.duration_ms
+    go: DurationMS
+    type: int
+    semconv: none
+    minimum: 0
+    description: >-
+      How long the request took, in milliseconds: for a request, from receipt
+      to the last byte answered; for a stream or a watch, from open to close.
+      Written on the request and the close record, never on the open record,
+      which has not ended. pam's only (v0.18.0).
+    only_when: pam_timed
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the record is a request or a close, check: pam_timed}}
+
+  - name: krateo.audit.pam.session_id
+    go: PAMSessionID
+    type: string
+    semconv: none
+    description: >-
+      The id of the exec, attach or port-forward stream. On both records of a
+      pam.stream, and on a pam.replay, where it names the session that was
+      fetched; anywhere else it is refused. Not session.id, which is the W3C
+      baggage correlation id and stays what it was. An opaque id: presenting
+      it reads nothing, as a replay is a new request that is authorised on
+      its own. pam's only (v0.18.0).
+    only_when: pam_session
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the record is a stream's or a replay's, check: pam_session}}
+
+  - name: krateo.audit.pam.grant_id
+    go: PAMGrantID
+    type: string
+    semconv: none
+    description: >-
+      The approved break-glass grant that authorises the request, when the
+      identity it came with was given by a grant. Not identity and not
+      sensitive: an opaque id, and presenting it grants nothing, because
+      access needs authn's step-up token and the client certificate is held
+      in a Secret only the proxy reads. Absent when the identity did not come
+      from a grant. pam's only (v0.18.0).
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the identity came from an approved grant}}
+
+  - name: krateo.audit.content.object_key
+    go: ContentObjectKey
+    type: string
+    semconv: none
+    description: >-
+      The opaque key of the stored recording of a session, of the form
+      sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or
+      .pfwd (a port-forward recording). It carries no principal, namespace or
+      pod name. Written on the close record of a pam.stream and on a
+      pam.replay, and absent when the capture failed and nothing was stored.
+      pam's only (v0.18.0).
+    only_when: pam_recorded
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: optional}
+
+  - name: krateo.audit.content.sha256
+    go: ContentSHA256
+    type: string
+    semconv: none
+    format: sha256_hex
+    description: >-
+      The lowercase hex SHA-256 of the final stored bytes of the session
+      recording, written only after the store's locked commit, so it is the
+      hash of what is kept. It is the recording's hash, not
+      krateo.audit.object_ref.content_sha256, which hashes the Kubernetes
+      object a write creates or replaces. Written on the close record of a
+      pam.stream, and absent when nothing was stored. pam's only (v0.18.0).
+    only_when: pam_closed
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: optional}
+
+  - name: krateo.audit.content.bytes.stdin
+    go: ContentBytesStdin
+    type: int
+    semconv: none
+    minimum: 0
+    description: The bytes the caller sent on the stream's stdin, as recorded. On the close record of a pam.stream. pam's only (v0.18.0).
+    only_when: pam_closed
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: optional}
+
+  - name: krateo.audit.content.bytes.stdout
+    go: ContentBytesStdout
+    type: int
+    semconv: none
+    minimum: 0
+    description: The bytes the stream sent on stdout, as recorded. On the close record of a pam.stream. pam's only (v0.18.0).
+    only_when: pam_closed
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: optional}
+
+  - name: krateo.audit.content.bytes.stderr
+    go: ContentBytesStderr
+    type: int
+    semconv: none
+    minimum: 0
+    description: The bytes the stream sent on stderr, as recorded. On the close record of a pam.stream. pam's only (v0.18.0).
+    only_when: pam_closed
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: optional}
+
+  - name: krateo.audit.content.bytes.forward
+    go: ContentBytesForward
+    type: int
+    semconv: none
+    minimum: 0
+    description: The bytes a port-forward stream carried, as recorded. On the close record of a pam.stream. pam's only (v0.18.0).
+    only_when: pam_closed
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: optional}
+
+  - name: krateo.audit.content.capture
+    go: ContentCapture
+    type: string
+    semconv: none
+    values: [complete, terminated_at_cap, failed]
+    description: >-
+      How the capture of the session ended: complete, the whole session was
+      recorded; terminated_at_cap, the session was TERMINATED by the proxy
+      when it reached the recording's size cap, so the recording is the
+      session up to that point and the session did not go on; failed, the
+      recording could not be stored. On the close record of a pam.stream.
+      pam's only (v0.18.0).
+    only_when: pam_closed
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the record closes a stream, check: pam_closed}}
 
   # --- v0.3 names, written side by side during W1, removed when W1 closes ----
   - name: outcome

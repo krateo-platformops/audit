@@ -1,10 +1,10 @@
 ---
 type: Usage
 title: audit — usage
-description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0 and v0.17.0, testing a writer against the schema, and checking the live table.
+description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0 and v0.18.0, testing a writer against the schema, and checking the live table.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, usage]
-timestamp: 2026-11-28T00:00:00Z
+timestamp: 2026-12-17T00:00:00Z
 ---
 
 # Usage
@@ -667,6 +667,66 @@ and every record an earlier release wrote stays valid.
   jwtutil.ErrTokenInvalid)` is also true for it. A consumer that tests
   `ErrTokenInvalid` before `ErrAudienceMismatch` sends it down the counted,
   no-row branch and never writes the row.
+
+## Adopting v0.18.0
+
+v0.18.0 is additive: a plain bump changes no record and no content hash,
+and every record an earlier release wrote stays valid. `schema_version` stays
+`"1"`.
+
+- **A new writer class, `pam`** (`audit.WriterPAM`): the privileged-access
+  proxy in front of the Kubernetes API. An administrator with an authn token
+  reaches the apiserver as a short-lived client certificate. One record is
+  written per request (`krateo.action` `pam.request`, phase `request`); a
+  watch, and an exec, attach or port-forward stream, get an `open` record and
+  a `close` record (`pam.stream`) that share `krateo.audit.request_id`; a
+  fetch of a stored session recording is `pam.replay`. The actions are
+  `audit.ActionPAMRequest`, `ActionPAMStream` and `ActionPAMReplay`.
+  `krateo.audit.record_phase` is declared per action, so `Check` reports a
+  phase an action does not declare as `bad-enum`, and a pam record of any
+  other action as `not-for-action`.
+- **What a pam record carries.** The request writer's keys, with these
+  differences. Required: `user.roles`, `url.path` (the path it served, beside
+  the object that path names: pam's target is at least one of the two, not
+  exactly one), `krateo.request.received_time_unix_nano`,
+  `krateo.request.source_ips`, `krateo.audit.request_id` and
+  `krateo.audit.record_phase`. The actor class is conditional and markable as
+  for the request writer, but never `public`. `krateo.audit.verb` keeps its
+  closed set: exec, attach and port-forward are `create` or `get` with
+  `krateo.audit.object_ref.subresource` `exec`, `attach` or `portforward`.
+  Never written: `krateo.request.uri`, `server.address`, the impersonation
+  keys and the controller's `cause_ref` keys.
+- **New keys, pam's only.** `krateo.audit.request_id` (stable across export
+  retries; the open and close records of one stream share it),
+  `krateo.audit.record_phase` (`request`, `open` or `close`),
+  `krateo.audit.duration_ms` (on `request` and `close`, refused on `open`),
+  `krateo.audit.pam.session_id` (the stream id, on `pam.stream` and
+  `pam.replay`; not `session.id`, which stays the baggage correlation id),
+  `krateo.audit.pam.grant_id` (the approved break-glass grant, when the
+  identity came from one: an opaque id, not identity, and presenting it
+  grants nothing),
+  `krateo.audit.object_ref.container` (the exec or attach target container),
+  and the recording's `krateo.audit.content.*` keys, written on the `close`
+  record of a `pam.stream` only (`object_key` also on a `pam.replay`):
+  `object_key` (opaque, no principal, namespace or pod name), `sha256` (of
+  the final stored bytes, after the locked commit; not
+  `object_ref.content_sha256`, which hashes the Kubernetes object),
+  `bytes.stdin`, `.stdout`, `.stderr`, `.forward` and `capture` (`complete`,
+  `terminated_at_cap`, `failed`). A recording's bytes are never in a record.
+- **Denial reasons.** pam's closed set is `audience_mismatch`,
+  `step_up_required` and `rbac_not_allowed`, values the request writer
+  already has with the meaning it gives them. A further reason is a new value
+  in a later minor release.
+- **Incomplete is not a violation.** A pam writer that cannot establish a
+  markable key (`user.name`, `krateo.audit.actor_class`) omits it and names
+  its marker in `krateo.audit.incomplete`: `Check` reports it `incomplete`,
+  never `missing`, so a reader can refuse a record on a violation and serve
+  and audit one that is only incomplete.
+- Check a pam writer with `audittest.AssertConformant(t, audit.WriterPAM, r)`
+  or `auditschema check -writer pam`; `auditschema sql` generates its live
+  queries for the scope `github.com/krateo-platformops/pam-hop/audit`.
+  `Event` and `Emit` have no pam fields: a pam writer builds its attributes
+  with the `Key*` constants and checks them with `CheckRecord`.
 
 ## Testing a writer
 

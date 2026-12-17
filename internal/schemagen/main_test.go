@@ -74,13 +74,13 @@ func TestParse_RefusesABrokenSchema(t *testing.T) {
 	// Each arm: the text replaced, its replacement, and the refusal it must
 	// get, so an arm cannot pass on another rule's refusal.
 	for name, m := range map[string][3]string{
-		"unknown level":        {"request: required, gateway: required, action: required, controller: required}", "request: mandatory, gateway: required, action: required, controller: required}", `unknown level "mandatory"`},
+		"unknown level":        {"request: required, gateway: required, action: required, controller: required, pam: required}", "request: mandatory, gateway: required, action: required, controller: required, pam: required}", `unknown level "mandatory"`},
 		"unknown field":        {"    semconv: deprecated\n", "    semconv: deprecated\n    colour: red\n", "colour"},
 		"unknown type":         {"type: bool\n", "type: boolean\n", `unknown type "boolean"`},
 		"unknown condition":    {"check: k8s_target}", "check: k8s_targ}", "needs a conditional level and a declared condition"},
-		"when without cond":    {"controller: optional\n\n  - name: krateo.audit.actor_class", "controller: {level: optional, when: never}\n\n  - name: krateo.audit.actor_class", "`when` goes with, and only with, conditional"},
+		"when without cond":    {"controller: optional\n      pam: required\n\n  - name: krateo.audit.actor_class", "controller: {level: optional, when: never}\n      pam: required\n\n  - name: krateo.audit.actor_class", "`when` goes with, and only with, conditional"},
 		"markable, no marker":  {"action: {level: conditional, when: the token carries groups}", "action: {level: conditional, when: the token carries groups, markable: true}", "markable needs a marker"},
-		"missing writer":       {"    writers: {request: optional, gateway: optional, action: optional, controller: not_applicable}", "    writers: {request: optional, gateway: optional, action: optional}", `no requirement for writer "controller"`},
+		"missing writer":       {"    writers: {request: optional, gateway: optional, action: optional, controller: not_applicable, pam: required}", "    writers: {request: optional, gateway: optional, action: optional, pam: required}", `no requirement for writer "controller"`},
 		"asserted outside":     {"    asserted: true\n", "    asserted: false\n", "asserted keys, and only they"},
 		"identity asserted":    {"    asserted: true\n", "    asserted: true\n    identity: true\n", "an asserted key is never identity"},
 		"dangling replacement": {"replaced_by: krateo.audit.outcome", "replaced_by: krateo.audit.result", "is not a current key"},
@@ -108,7 +108,7 @@ func TestParse_RefusesABrokenSchema(t *testing.T) {
 		"per-writer values on a writer that cannot write": {"      gateway: not_applicable\n      action: not_applicable\n      # kept", "      gateway: {level: not_applicable, values: [x]}\n      action: not_applicable\n      # kept", `writer "gateway": every writer that may write`},
 		"per-writer and key-level values":                 {"    only_when: denied\n", "    only_when: denied\n    values: [x]\n", "per-writer values and key-level values exclude each other"},
 		// Every other writer not_applicable: only the type rule can refuse it.
-		"per-writer values on a non-string": {"values: [kept_resource_policy, kept_existing_value]}", "values: [kept_resource_policy, kept_existing_value]}\n\n  - name: x.int\n    go: XInt\n    type: int\n    semconv: none\n    description: d\n    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: {level: optional, values: [one]}}", `key "x.int": per-writer values need a string key, not int`},
+		"per-writer values on a non-string": {"values: [kept_resource_policy, kept_existing_value]}\n      pam: {level: optional, values: [audience_mismatch, step_up_required, rbac_not_allowed]}", "values: [kept_resource_policy, kept_existing_value]}\n      pam: {level: optional, values: [audience_mismatch, step_up_required, rbac_not_allowed]}\n\n  - name: x.int\n    go: XInt\n    type: int\n    semconv: none\n    description: d\n    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: {level: optional, values: [one]}, pam: not_applicable}", `key "x.int": per-writer values need a string key, not int`},
 		"malformed per-writer value":        {"values: [kept_resource_policy, kept_existing_value]}", "values: [Kept-Resource-Policy]}", `value "Kept-Resource-Policy" is malformed`},
 		"duplicate per-writer value":        {"values: [kept_resource_policy, kept_existing_value]}", "values: [kept_resource_policy, kept_resource_policy, kept_existing_value]}", `value "kept_resource_policy" is malformed (lower_snake_case) or duplicate`},
 		// a_b1 and a_b_1 are both well formed, and both make DenialReasonAB1.

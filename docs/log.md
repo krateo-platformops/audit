@@ -4,11 +4,24 @@ title: audit — log
 description: Curated history of the audit package.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, log]
-timestamp: 2026-11-28T00:00:00Z
+timestamp: 2026-12-17T00:00:00Z
 ---
 
 # Log
 
+- **2026-12-17**: v0.18.0. Additive: no record of an earlier release
+  changes, and no content hash; `schema_version` stays `"1"`.
+  - A new writer class, `pam` (`audit.WriterPAM`), for the privileged-access
+    proxy in front of the Kubernetes API: `krateo.action` `pam.request`,
+    `pam.stream` (an `open` and a `close` record) and `pam.replay`.
+  - New keys, pam's only: `krateo.audit.request_id`,
+    `krateo.audit.record_phase`, `krateo.audit.duration_ms`,
+    `krateo.audit.pam.session_id`, `krateo.audit.pam.grant_id`,
+    `krateo.audit.object_ref.container` and the recording's
+    `krateo.audit.content.*` (`object_key`, `sha256`, `bytes.*`, `capture`).
+  - Four conditions the schema evaluates on the record: `pam_timed`,
+    `pam_closed`, `pam_recorded` and `pam_session`; and the population scope
+    `github.com/krateo-platformops/pam-hop/audit`.
 - **2026-11-28**: docs only; no code, record, content hash or reason value
   changes. The gateway writer's description in `schema/v1.yaml` now names the
   count the collector releases for a hop refused before verification,

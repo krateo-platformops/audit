@@ -68,7 +68,10 @@ const (
 	KeyIdentityClaim = "krateo.audit.identity.claim"
 	// KeyAction is "krateo.action". The emit site's logical action, a literal of
 	// the writer (call, export, restaction, rest.write, gateway.<backend type>).
-	// Not the verb.
+	// Not the verb. Required of every writer. The pam writer's (v0.18.0) are
+	// pam.request, pam.stream and pam.replay: the closed set is held through
+	// krateo.audit.record_phase, which a pam record must carry and which declares
+	// its phases for those three actions only.
 	KeyAction = "krateo.action"
 	// KeyVerb is "krateo.audit.verb". The verb as the apiserver derives it
 	// (RequestInfoFactory) for a Kubernetes target; for anything else the
@@ -134,7 +137,9 @@ const (
 	// a strict DNS-1123 subdomain, with an optional port (1 to 65535) and a path
 	// of unreserved characters only (no userinfo, query, fragment,
 	// percent-encoding, empty, `.` or `..` segment). Absent when no audience was
-	// requested, and on any other record.
+	// requested, and on any other record. For the pam writer (v0.18.0) it is the
+	// audience the authn token the request presented was issued for, on a record
+	// that succeeded.
 	KeyTokenAudience = "krateo.audit.token.audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// KeyHTTPStatusCode is "http.response.status_code". The status code the
 	// authority answered (Kubernetes responseStatus.code). Never on a denied
@@ -163,6 +168,12 @@ const (
 	// KeyObjectName is "krateo.audit.object_ref.name". The object's name
 	// (objectRef.name).
 	KeyObjectName = "krateo.audit.object_ref.name"
+	// KeyObjectContainer is "krateo.audit.object_ref.container". The container an
+	// exec or attach request targeted (the `container` query parameter of the
+	// pods/exec and pods/attach subresources), when the caller named one. Absent
+	// when none was named: the apiserver then picks the pod's default container.
+	// pam's only (v0.18.0).
+	KeyObjectContainer = "krateo.audit.object_ref.container"
 	// KeyNamespace is "k8s.namespace.name". The object's namespace
 	// (objectRef.namespace). sse-proxy scopes tenants by it.
 	KeyNamespace = "k8s.namespace.name"
@@ -221,7 +232,9 @@ const (
 	// no Kubernetes object and no external endpoint (a non-resource path, as the
 	// apiserver calls it), e.g. snowplow's /debug/shadow-parity. The request
 	// writer's third target form: never beside object_ref or server.address. No
-	// query.
+	// query. The pam writer (v0.18.0) writes it on every record, as the path it
+	// served, beside the object that path names: its target is at least one of the
+	// two.
 	KeyURLPath = "url.path"
 	// KeyEndpointRefNamespace is "krateo.audit.endpoint_ref.namespace". The
 	// namespace of the endpointRef a RESTAction stage named when it dialled an
@@ -252,12 +265,14 @@ const (
 	KeyRequestReceivedTime = "krateo.request.received_time_unix_nano"
 	// KeySessionID is "session.id". The business/session correlation id from W3C
 	// baggage. A correlation key a client can set: never identity, never a policy
-	// key. Of format session_id (v0.11.0): a writer refuses an inbound value of
-	// any other shape, with audit.ValidSessionID, before writing it. Emit never
-	// writes an invalid one. The request writer must establish a valid id (keep a
-	// valid inbound one or mint one): with none on ctx, Emit omits the key and
-	// marks it session. For the gateway and action writers a malformed client
-	// value is refused input, not a gap: it is omitted plainly, with no marker.
+	// key. The pam writer (v0.18.0) writes it as the gateway writer does, and it
+	// is not the stream id (krateo.audit.pam.session_id). Of format session_id
+	// (v0.11.0): a writer refuses an inbound value of any other shape, with
+	// audit.ValidSessionID, before writing it. Emit never writes an invalid one.
+	// The request writer must establish a valid id (keep a valid inbound one or
+	// mint one): with none on ctx, Emit omits the key and marks it session. For
+	// the gateway and action writers a malformed client value is refused input,
+	// not a gap: it is omitted plainly, with no marker.
 	KeySessionID = "session.id"
 	// KeyRESTActionNamespace is "krateo.restaction.namespace". The namespace of
 	// the RESTAction whose stage performed the action.
@@ -319,6 +334,78 @@ const (
 	// JSON, of another version, or broke the closed schema. The write itself still
 	// ran. The record then carries no other client key.
 	KeyClientRejected = "krateo.audit.client.rejected"
+	// KeyRequestID is "krateo.audit.request_id". The gateway's id of the request.
+	// It is stable across the writer's export retries of the record, so a reader
+	// can drop a duplicate, and the open record and the close record of one stream
+	// (or watch) share it. A correlation id of the writer's own: never identity,
+	// never a policy key. pam's only (v0.18.0).
+	KeyRequestID = "krateo.audit.request_id"
+	// KeyRecordPhase is "krateo.audit.record_phase". Which record of a request
+	// this is: request, the one record of a request that is not a stream; open,
+	// the first record of a watch or a stream, written when it starts; close, the
+	// last, written when it ends. The closed set is per krateo.action: pam.request
+	// writes request, pam.stream writes open or close, pam.replay writes request.
+	// A value the record's action does not declare is reported as bad-enum, and
+	// any other action as not-for-action, which is also how Check refuses an
+	// action pam does not declare. pam's only (v0.18.0).
+	KeyRecordPhase = "krateo.audit.record_phase"
+	// KeyDurationMS is "krateo.audit.duration_ms". How long the request took, in
+	// milliseconds: for a request, from receipt to the last byte answered; for a
+	// stream or a watch, from open to close. Written on the request and the close
+	// record, never on the open record, which has not ended. pam's only (v0.18.0).
+	KeyDurationMS = "krateo.audit.duration_ms"
+	// KeyPAMSessionID is "krateo.audit.pam.session_id". The id of the exec, attach
+	// or port-forward stream. On both records of a pam.stream, and on a
+	// pam.replay, where it names the session that was fetched; anywhere else it is
+	// refused. Not session.id, which is the W3C baggage correlation id and stays
+	// what it was. An opaque id: presenting it reads nothing, as a replay is a new
+	// request that is authorised on its own. pam's only (v0.18.0).
+	KeyPAMSessionID = "krateo.audit.pam.session_id"
+	// KeyPAMGrantID is "krateo.audit.pam.grant_id". The approved break-glass grant
+	// that authorises the request, when the identity it came with was given by a
+	// grant. Not identity and not sensitive: an opaque id, and presenting it
+	// grants nothing, because access needs authn's step-up token and the client
+	// certificate is held in a Secret only the proxy reads. Absent when the
+	// identity did not come from a grant. pam's only (v0.18.0).
+	KeyPAMGrantID = "krateo.audit.pam.grant_id"
+	// KeyContentObjectKey is "krateo.audit.content.object_key". The opaque key of
+	// the stored recording of a session, of the form
+	// sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or .pfwd (a
+	// port-forward recording). It carries no principal, namespace or pod name.
+	// Written on the close record of a pam.stream and on a pam.replay, and absent
+	// when the capture failed and nothing was stored. pam's only (v0.18.0).
+	KeyContentObjectKey = "krateo.audit.content.object_key"
+	// KeyContentSHA256 is "krateo.audit.content.sha256". The lowercase hex SHA-256
+	// of the final stored bytes of the session recording, written only after the
+	// store's locked commit, so it is the hash of what is kept. It is the
+	// recording's hash, not krateo.audit.object_ref.content_sha256, which hashes
+	// the Kubernetes object a write creates or replaces. Written on the close
+	// record of a pam.stream, and absent when nothing was stored. pam's only
+	// (v0.18.0).
+	KeyContentSHA256 = "krateo.audit.content.sha256"
+	// KeyContentBytesStdin is "krateo.audit.content.bytes.stdin". The bytes the
+	// caller sent on the stream's stdin, as recorded. On the close record of a
+	// pam.stream. pam's only (v0.18.0).
+	KeyContentBytesStdin = "krateo.audit.content.bytes.stdin"
+	// KeyContentBytesStdout is "krateo.audit.content.bytes.stdout". The bytes the
+	// stream sent on stdout, as recorded. On the close record of a pam.stream.
+	// pam's only (v0.18.0).
+	KeyContentBytesStdout = "krateo.audit.content.bytes.stdout"
+	// KeyContentBytesStderr is "krateo.audit.content.bytes.stderr". The bytes the
+	// stream sent on stderr, as recorded. On the close record of a pam.stream.
+	// pam's only (v0.18.0).
+	KeyContentBytesStderr = "krateo.audit.content.bytes.stderr"
+	// KeyContentBytesForward is "krateo.audit.content.bytes.forward". The bytes a
+	// port-forward stream carried, as recorded. On the close record of a
+	// pam.stream. pam's only (v0.18.0).
+	KeyContentBytesForward = "krateo.audit.content.bytes.forward"
+	// KeyContentCapture is "krateo.audit.content.capture". How the capture of the
+	// session ended: complete, the whole session was recorded; terminated_at_cap,
+	// the session was TERMINATED by the proxy when it reached the recording's size
+	// cap, so the recording is the session up to that point and the session did
+	// not go on; failed, the recording could not be stored. On the close record of
+	// a pam.stream. pam's only (v0.18.0).
+	KeyContentCapture = "krateo.audit.content.capture"
 	// KeyLegacyOutcome is "outcome". The v0.3 name of krateo.audit.outcome.
 	//
 	// Deprecated: the v0.3 name of krateo.audit.outcome, removed when
@@ -393,16 +480,16 @@ const (
 // list.
 const (
 	// ActorClassHuman is "human", a krateo.audit.actor_class value of writer
-	// request, gateway, action, controller.
+	// request, gateway, action, controller, pam.
 	ActorClassHuman = "human"
 	// ActorClassAgent is "agent", a krateo.audit.actor_class value of writer
-	// request, gateway, action, controller.
+	// request, gateway, action, controller, pam.
 	ActorClassAgent = "agent"
 	// ActorClassController is "controller", a krateo.audit.actor_class value of
-	// writer request, gateway, action, controller.
+	// writer request, gateway, action, controller, pam.
 	ActorClassController = "controller"
 	// ActorClassService is "service", a krateo.audit.actor_class value of writer
-	// request, gateway, action, controller.
+	// request, gateway, action, controller, pam.
 	ActorClassService = "service"
 	// ActorClassPublic is "public", a krateo.audit.actor_class value of writer
 	// request.
@@ -507,10 +594,10 @@ const (
 	// krateo.audit.denial_reason value of writer request.
 	DenialReasonSessionCredentialMissing = "session_credential_missing" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// DenialReasonStepUpRequired is "step_up_required", a
-	// krateo.audit.denial_reason value of writer request.
+	// krateo.audit.denial_reason value of writer request, pam.
 	DenialReasonStepUpRequired = "step_up_required"
 	// DenialReasonRbacNotAllowed is "rbac_not_allowed", a
-	// krateo.audit.denial_reason value of writer request.
+	// krateo.audit.denial_reason value of writer request, pam.
 	DenialReasonRbacNotAllowed = "rbac_not_allowed"
 	// DenialReasonSubjectNotSignedIn is "subject_not_signed_in", a
 	// krateo.audit.denial_reason value of writer request.
@@ -522,7 +609,7 @@ const (
 	// krateo.audit.denial_reason value of writer request.
 	DenialReasonSubjectNotAPerson = "subject_not_a_person"
 	// DenialReasonAudienceMismatch is "audience_mismatch", a
-	// krateo.audit.denial_reason value of writer request.
+	// krateo.audit.denial_reason value of writer request, pam.
 	DenialReasonAudienceMismatch = "audience_mismatch"
 	// DenialReasonKeptResourcePolicy is "kept_resource_policy", a
 	// krateo.audit.denial_reason value of writer controller.
@@ -560,6 +647,15 @@ const (
 	// krateo.audit.check_result value of action authn.username.check (writer
 	// request).
 	CheckResultNameClaimedByAnother = "name_claimed_by_another"
+	// RecordPhaseRequest is "request", a krateo.audit.record_phase value of action
+	// pam.replay, pam.request (writer pam).
+	RecordPhaseRequest = "request"
+	// RecordPhaseOpen is "open", a krateo.audit.record_phase value of action
+	// pam.stream (writer pam).
+	RecordPhaseOpen = "open"
+	// RecordPhaseClose is "close", a krateo.audit.record_phase value of action
+	// pam.stream (writer pam).
+	RecordPhaseClose = "close"
 )
 
 // The value formats a key may declare. Each has its exported validator below.
@@ -756,6 +852,14 @@ const (
 	WriterAction Writer = "action"
 	// WriterController (C): A controller reconcile.
 	WriterController Writer = "controller"
+	// WriterPAM (P): The privileged-access proxy in front of the Kubernetes API:
+	// an administrator with an authn token reaches the apiserver as a short-lived
+	// client certificate, and each request is recorded once (action pam.request),
+	// a watch or an exec, attach or port-forward stream is recorded when it opens
+	// and when it closes (pam.stream), and a fetch of a stored session recording
+	// is recorded (pam.replay). A recording's bytes are never in the record: only
+	// an opaque object key and a hash.
+	WriterPAM Writer = "pam"
 )
 
 // The conditions the checker evaluates on a record.
@@ -810,11 +914,25 @@ const (
 	// krateo.audit.denial_reason is audience_not_allowed: a token exchange that
 	// issued its token, or that refused the requested audience.
 	CondIssuedOrAudienceRefused Condition = "issued_or_audience_refused"
+	// CondPAMTimed: krateo.audit.record_phase is request or close: the record ends
+	// what it timed. An open record has not ended yet.
+	CondPAMTimed Condition = "pam_timed"
+	// CondPAMClosed: krateo.audit.record_phase is close: the record ends a stream.
+	// Only a pam.stream declares the phase, so the record is the close record of a
+	// stream: any other action with it is reported by the phase's own rule.
+	CondPAMClosed Condition = "pam_closed"
+	// CondPAMRecorded: The record names a stored session recording:
+	// krateo.audit.record_phase is close (the close record of a pam.stream), or
+	// krateo.action is pam.replay (a fetch of a recording).
+	CondPAMRecorded Condition = "pam_recorded"
+	// CondPAMSession: The record is about one stream: krateo.action is pam.stream
+	// or pam.replay.
+	CondPAMSession Condition = "pam_session"
 )
 
-var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController}
+var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondPAMTimed, CondPAMClosed, CondPAMRecorded, CondPAMSession}
 
 var schemaMarkers = []string{"actor", "actor_class", "action", "verb", "method", "preview", "session", "target"}
 
@@ -823,12 +941,14 @@ var schemaTarget = TargetRule{
 	Keys:   []string{"krateo.audit.object_ref.resource", "server.address"},
 	WriterKeys: map[Writer][]string{
 		WriterRequest: []string{"url.path"},
+		WriterPAM:     []string{"url.path"},
 	},
 	Writers: map[Writer]TargetMode{
 		WriterRequest:    TargetExactlyOne,
 		WriterGateway:    TargetExactlyOne,
 		WriterAction:     TargetExactlyOne,
 		WriterController: TargetAtLeastOne,
+		WriterPAM:        TargetAtLeastOne,
 	},
 }
 
@@ -853,6 +973,7 @@ var schemaPopulations = []Population{
 	{Scope: "rest-dynamic-controller/audit", Writer: WriterController, Who: "rest-dynamic-controller"},
 	{Scope: "github.com/krateo-platformops/composition-dynamic-controller/audit", Writer: WriterController, Who: "the composition-dynamic-controller's helm writes to a Composition's children (one record per child installed, upgraded, pruned or kept)"},
 	{Scope: "github.com/krateo-platformops/core-provider/audit", Writer: WriterController, Who: "core-provider's *.krateo.io spec writes (authn mapping, spoke mirror Compositions, hub delete) and its RBAC and credential-Secret writes"},
+	{Scope: "github.com/krateo-platformops/pam-hop/audit", Writer: WriterPAM, Who: "the privileged-access proxy's request, stream and replay records"},
 	{Scope: "github.com/krateo-platformops/oasgen-provider/audit", Writer: WriterController, Who: "oasgen-provider's RBAC (rbac.apply, rbac.delete) and admission-policy (admissionpolicy.apply) writes"},
 }
 
@@ -883,6 +1004,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired},
 			WriterAction:     {Level: LevelRequired},
 			WriterController: {Level: LevelRequired},
+			WriterPAM:        {Level: LevelRequired},
 		},
 	},
 	{
@@ -907,6 +1029,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired},
 			WriterAction:     {Level: LevelRequired},
 			WriterController: {Level: LevelRequired},
+			WriterPAM:        {Level: LevelRequired},
 		},
 	},
 	{
@@ -931,6 +1054,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired, Markable: true},
 			WriterAction:     {Level: LevelRequired, Markable: true},
 			WriterController: {Level: LevelRequired, Markable: true},
+			WriterPAM:        {Level: LevelRequired, Markable: true},
 		},
 	},
 	{
@@ -955,6 +1079,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the token carries groups"},
 			WriterAction:     {Level: LevelConditional, When: "the token carries groups"},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelRequired},
 		},
 	},
 	{
@@ -979,6 +1104,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
 			WriterAction:     {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
 			WriterController: {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
+			WriterPAM:        {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
 		},
 	},
 	{
@@ -1003,6 +1129,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterAction:     {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 		},
 	},
 	{
@@ -1027,6 +1154,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterAction:     {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 		},
 	},
 	{
@@ -1051,6 +1179,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "the writer impersonated", Check: CondImpersonated},
 			WriterController: {Level: LevelConditional, When: "the writer impersonated", Check: CondImpersonated},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1075,6 +1204,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "the writer impersonated with groups"},
 			WriterController: {Level: LevelConditional, When: "the writer impersonated with groups"},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1099,6 +1229,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelConditional, When: "the object is about a user"},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1123,6 +1254,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1141,12 +1273,13 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The emit site's logical action, a literal of the writer (call, export, restaction, rest.write, gateway.<backend type>). Not the verb.",
+		Description:    "The emit site's logical action, a literal of the writer (call, export, restaction, rest.write, gateway.<backend type>). Not the verb. Required of every writer. The pam writer's (v0.18.0) are pam.request, pam.stream and pam.replay: the closed set is held through krateo.audit.record_phase, which a pam record must carry and which declares its phases for those three actions only.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelRequired, Markable: true},
 			WriterGateway:    {Level: LevelRequired},
 			WriterAction:     {Level: LevelRequired, Markable: true},
 			WriterController: {Level: LevelRequired, Markable: true},
+			WriterPAM:        {Level: LevelRequired},
 		},
 	},
 	{
@@ -1171,6 +1304,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired, Markable: true},
 			WriterAction:     {Level: LevelRequired, Markable: true},
 			WriterController: {Level: LevelRequired, Markable: true},
+			WriterPAM:        {Level: LevelRequired},
 		},
 	},
 	{
@@ -1195,6 +1329,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired, Markable: true},
 			WriterAction:     {Level: LevelConditional, When: "the action was an HTTP request"},
 			WriterController: {Level: LevelConditional, When: "the action was an HTTP request"},
+			WriterPAM:        {Level: LevelRequired},
 		},
 	},
 	{
@@ -1219,6 +1354,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
 			WriterAction:     {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
 			WriterController: {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
+			WriterPAM:        {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
 		},
 	},
 	{
@@ -1243,6 +1379,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "the record is a write", Check: CondWrite},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1267,6 +1404,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired},
 			WriterAction:     {Level: LevelRequired},
 			WriterController: {Level: LevelRequired},
+			WriterPAM:        {Level: LevelRequired},
 		},
 	},
 	{
@@ -1291,6 +1429,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
+			WriterPAM:        {Level: LevelOptional, Values: []string{"audience_mismatch", "step_up_required", "rbac_not_allowed"}},
 		},
 	},
 	{
@@ -1315,6 +1454,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1339,6 +1479,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelConditional, When: "the denial reason is kept_existing_value", Check: CondKeptExistingValue},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1357,12 +1498,13 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The audience of the token a /delegate exchange issued (on success), or the audience it refused (krateo.audit.denial_reason audience_not_allowed): a recipient's name, never an identity, of format token_audience, so never free text: a lowercase DNS-1123 subdomain, or an https URI of at most 2048 characters whose host is a strict DNS-1123 subdomain, with an optional port (1 to 65535) and a path of unreserved characters only (no userinfo, query, fragment, percent-encoding, empty, `.` or `..` segment). Absent when no audience was requested, and on any other record.",
+		Description:    "The audience of the token a /delegate exchange issued (on success), or the audience it refused (krateo.audit.denial_reason audience_not_allowed): a recipient's name, never an identity, of format token_audience, so never free text: a lowercase DNS-1123 subdomain, or an https URI of at most 2048 characters whose host is a strict DNS-1123 subdomain, with an optional port (1 to 65535) and a path of unreserved characters only (no userinfo, query, fragment, percent-encoding, empty, `.` or `..` segment). Absent when no audience was requested, and on any other record. For the pam writer (v0.18.0) it is the audience the authn token the request presented was issued for, on a record that succeeded.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "the writer issued a token for a requested audience, or refused the requested audience (audience_not_allowed, always well formed: a malformed one is invalid_request)"},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelConditional, When: "the token the request presented was issued for an audience, on a record that succeeded", Check: CondIssuedOrAudienceRefused},
 		},
 	},
 	{
@@ -1387,6 +1529,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the backend answered"},
 			WriterAction:     {Level: LevelConditional, When: "the authority answered"},
 			WriterController: {Level: LevelConditional, When: "the action was an HTTP request that was answered"},
+			WriterPAM:        {Level: LevelConditional, When: "the apiserver answered"},
 		},
 	},
 	{
@@ -1411,6 +1554,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "the target is a Kubernetes object (false when cluster-scoped)", Check: CondK8sTarget, Markable: true},
 			WriterController: {Level: LevelConditional, When: "the target is a Kubernetes object (false when cluster-scoped)", Check: CondK8sTarget, Markable: true},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1435,6 +1579,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "Kubernetes target outside the core group"},
 			WriterController: {Level: LevelConditional, When: "Kubernetes target outside the core group"},
+			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target outside the core group"},
 		},
 	},
 	{
@@ -1459,6 +1604,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
 			WriterController: {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
+			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
 		},
 	},
 	{
@@ -1483,6 +1629,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
 			WriterController: {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
+			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
 		},
 	},
 	{
@@ -1507,6 +1654,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "a subresource was addressed"},
 			WriterController: {Level: LevelConditional, When: "a subresource was addressed"},
+			WriterPAM:        {Level: LevelConditional, When: "a subresource was addressed"},
 		},
 	},
 	{
@@ -1531,6 +1679,32 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "the target is a named object"},
 			WriterController: {Level: LevelConditional, When: "the target is a named object"},
+			WriterPAM:        {Level: LevelConditional, When: "the target is a named object"},
+		},
+	},
+	{
+		Name:           KeyObjectContainer,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The container an exec or attach request targeted (the `container` query parameter of the pods/exec and pods/attach subresources), when the caller named one. Absent when none was named: the apiserver then picks the pod's default container. pam's only (v0.18.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelConditional, When: "the caller named a container"},
 		},
 	},
 	{
@@ -1555,6 +1729,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "the target is namespaced"},
 			WriterController: {Level: LevelConditional, When: "the target is namespaced"},
+			WriterPAM:        {Level: LevelConditional, When: "the target is namespaced"},
 		},
 	},
 	{
@@ -1579,6 +1754,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1603,6 +1779,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "a successful, non-dry-run write"},
 			WriterController: {Level: LevelConditional, When: "the object is known"},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1627,6 +1804,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "a successful, non-dry-run write that is not a DELETE"},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1651,6 +1829,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "a successful, non-dry-run write that is not a DELETE"},
 			WriterController: {Level: LevelConditional, When: "the controller acted on a generation"},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1675,6 +1854,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1699,6 +1879,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelConditional, When: "the reconciled object is outside the core group"},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1723,6 +1904,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelConditional, When: "the record names a reconciled object", Check: CondCaused},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1747,6 +1929,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelConditional, When: "the record names a reconciled object", Check: CondCaused},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1771,6 +1954,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelConditional, When: "the reconciled object is namespaced"},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1795,6 +1979,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelConditional, When: "the record names a reconciled object", Check: CondCaused},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1819,6 +2004,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelConditional, When: "the record names a reconciled object", Check: CondCaused},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1843,6 +2029,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelConditional, When: "the reconciled object has a generation (every custom resource has one)"},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1867,6 +2054,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired},
 			WriterAction:     {Level: LevelConditional, When: "the target is not a Kubernetes object"},
 			WriterController: {Level: LevelConditional, When: "the controller wrote to an external endpoint"},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1885,12 +2073,13 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The path of a route the writer served that names no Kubernetes object and no external endpoint (a non-resource path, as the apiserver calls it), e.g. snowplow's /debug/shadow-parity. The request writer's third target form: never beside object_ref or server.address. No query.",
+		Description:    "The path of a route the writer served that names no Kubernetes object and no external endpoint (a non-resource path, as the apiserver calls it), e.g. snowplow's /debug/shadow-parity. The request writer's third target form: never beside object_ref or server.address. No query. The pam writer (v0.18.0) writes it on every record, as the path it served, beside the object that path names: its target is at least one of the two.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelOptional},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelRequired},
 		},
 	},
 	{
@@ -1915,6 +2104,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1939,6 +2129,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1963,6 +2154,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the gateway proves no credential reaches the URI"},
 			WriterAction:     {Level: LevelConditional, When: "the action was a received request"},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -1987,6 +2179,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired},
 			WriterAction:     {Level: LevelConditional, When: "the action was a received request"},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelRequired},
 		},
 	},
 	{
@@ -2011,6 +2204,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the header was sent"},
 			WriterAction:     {Level: LevelConditional, When: "the header was sent"},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelConditional, When: "the header was sent"},
 		},
 	},
 	{
@@ -2035,6 +2229,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelOptional},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelRequired},
 		},
 	},
 	{
@@ -2053,12 +2248,13 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The business/session correlation id from W3C baggage. A correlation key a client can set: never identity, never a policy key. Of format session_id (v0.11.0): a writer refuses an inbound value of any other shape, with audit.ValidSessionID, before writing it. Emit never writes an invalid one. The request writer must establish a valid id (keep a valid inbound one or mint one): with none on ctx, Emit omits the key and marks it session. For the gateway and action writers a malformed client value is refused input, not a gap: it is omitted plainly, with no marker.",
+		Description:    "The business/session correlation id from W3C baggage. A correlation key a client can set: never identity, never a policy key. The pam writer (v0.18.0) writes it as the gateway writer does, and it is not the stream id (krateo.audit.pam.session_id). Of format session_id (v0.11.0): a writer refuses an inbound value of any other shape, with audit.ValidSessionID, before writing it. Emit never writes an invalid one. The request writer must establish a valid id (keep a valid inbound one or mint one): with none on ctx, Emit omits the key and marks it session. For the gateway and action writers a malformed client value is refused input, not a gap: it is omitted plainly, with no marker.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelRequired, Markable: true},
 			WriterGateway:    {Level: LevelConditional, When: "inbound baggage carries a session_id-formatted value"},
 			WriterAction:     {Level: LevelConditional, When: "inbound baggage carries a session_id-formatted value"},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelConditional, When: "inbound baggage carries a session_id-formatted value"},
 		},
 	},
 	{
@@ -2083,6 +2279,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2107,6 +2304,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2131,6 +2329,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2155,6 +2354,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the record has a gap"},
 			WriterAction:     {Level: LevelConditional, When: "the record has a gap"},
 			WriterController: {Level: LevelConditional, When: "the record has a gap"},
+			WriterPAM:        {Level: LevelConditional, When: "the record has a gap"},
 		},
 	},
 	{
@@ -2179,6 +2379,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "no span on the context"},
 			WriterAction:     {Level: LevelConditional, When: "no span on the context"},
 			WriterController: {Level: LevelConditional, When: "no span on the context"},
+			WriterPAM:        {Level: LevelConditional, When: "no span on the context"},
 		},
 	},
 	{
@@ -2203,6 +2404,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2227,6 +2429,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "an MCP hop"},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2251,6 +2454,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the header was present"},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2275,6 +2479,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelConditional, When: "the record carries client provenance", Check: CondClientProvenance},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2299,6 +2504,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2323,6 +2529,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2347,6 +2554,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2371,6 +2579,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2395,6 +2604,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2419,6 +2629,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2443,6 +2654,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2467,6 +2679,307 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyRequestID,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The gateway's id of the request. It is stable across the writer's export retries of the record, so a reader can drop a duplicate, and the open record and the close record of one stream (or watch) share it. A correlation id of the writer's own: never identity, never a policy key. pam's only (v0.18.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelRequired},
+		},
+	},
+	{
+		Name:           KeyRecordPhase,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "Which record of a request this is: request, the one record of a request that is not a stream; open, the first record of a watch or a stream, written when it starts; close, the last, written when it ends. The closed set is per krateo.action: pam.request writes request, pam.stream writes open or close, pam.replay writes request. A value the record's action does not declare is reported as bad-enum, and any other action as not-for-action, which is also how Check refuses an action pam does not declare. pam's only (v0.18.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelRequired, ActionValues: map[string][]string{"pam.replay": {"request"}, "pam.request": {"request"}, "pam.stream": {"open", "close"}}},
+		},
+	},
+	{
+		Name:           KeyDurationMS,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		OnlyWhen:       CondPAMTimed,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "How long the request took, in milliseconds: for a request, from receipt to the last byte answered; for a stream or a watch, from open to close. Written on the request and the close record, never on the open record, which has not ended. pam's only (v0.18.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelConditional, When: "the record is a request or a close", Check: CondPAMTimed},
+		},
+	},
+	{
+		Name:           KeyPAMSessionID,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		OnlyWhen:       CondPAMSession,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The id of the exec, attach or port-forward stream. On both records of a pam.stream, and on a pam.replay, where it names the session that was fetched; anywhere else it is refused. Not session.id, which is the W3C baggage correlation id and stays what it was. An opaque id: presenting it reads nothing, as a replay is a new request that is authorised on its own. pam's only (v0.18.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelConditional, When: "the record is a stream's or a replay's", Check: CondPAMSession},
+		},
+	},
+	{
+		Name:           KeyPAMGrantID,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The approved break-glass grant that authorises the request, when the identity it came with was given by a grant. Not identity and not sensitive: an opaque id, and presenting it grants nothing, because access needs authn's step-up token and the client certificate is held in a Secret only the proxy reads. Absent when the identity did not come from a grant. pam's only (v0.18.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelConditional, When: "the identity came from an approved grant"},
+		},
+	},
+	{
+		Name:           KeyContentObjectKey,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		OnlyWhen:       CondPAMRecorded,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The opaque key of the stored recording of a session, of the form sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or .pfwd (a port-forward recording). It carries no principal, namespace or pod name. Written on the close record of a pam.stream and on a pam.replay, and absent when the capture failed and nothing was stored. pam's only (v0.18.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelOptional},
+		},
+	},
+	{
+		Name:           KeyContentSHA256,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "sha256_hex",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		OnlyWhen:       CondPAMClosed,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The lowercase hex SHA-256 of the final stored bytes of the session recording, written only after the store's locked commit, so it is the hash of what is kept. It is the recording's hash, not krateo.audit.object_ref.content_sha256, which hashes the Kubernetes object a write creates or replaces. Written on the close record of a pam.stream, and absent when nothing was stored. pam's only (v0.18.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelOptional},
+		},
+	},
+	{
+		Name:           KeyContentBytesStdin,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		OnlyWhen:       CondPAMClosed,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "The bytes the caller sent on the stream's stdin, as recorded. On the close record of a pam.stream. pam's only (v0.18.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelOptional},
+		},
+	},
+	{
+		Name:           KeyContentBytesStdout,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		OnlyWhen:       CondPAMClosed,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "The bytes the stream sent on stdout, as recorded. On the close record of a pam.stream. pam's only (v0.18.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelOptional},
+		},
+	},
+	{
+		Name:           KeyContentBytesStderr,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		OnlyWhen:       CondPAMClosed,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "The bytes the stream sent on stderr, as recorded. On the close record of a pam.stream. pam's only (v0.18.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelOptional},
+		},
+	},
+	{
+		Name:           KeyContentBytesForward,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		OnlyWhen:       CondPAMClosed,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "The bytes a port-forward stream carried, as recorded. On the close record of a pam.stream. pam's only (v0.18.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelOptional},
+		},
+	},
+	{
+		Name:           KeyContentCapture,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"complete", "terminated_at_cap", "failed"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		OnlyWhen:       CondPAMClosed,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "How the capture of the session ended: complete, the whole session was recorded; terminated_at_cap, the session was TERMINATED by the proxy when it reached the recording's size cap, so the recording is the session up to that point and the session did not go on; failed, the recording could not be stored. On the close record of a pam.stream. pam's only (v0.18.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelConditional, When: "the record closes a stream", Check: CondPAMClosed},
 		},
 	},
 	{
@@ -2491,6 +3004,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelOptional},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelOptional},
 		},
 	},
 	{
@@ -2515,6 +3029,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelOptional},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelOptional},
 		},
 	},
 	{
@@ -2539,6 +3054,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelOptional},
 		},
 	},
 	{
@@ -2563,6 +3079,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelOptional},
 		},
 	},
 	{
@@ -2587,6 +3104,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelOptional},
 		},
 	},
 	{
@@ -2611,6 +3129,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelOptional},
 		},
 	},
 	{
@@ -2635,6 +3154,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2659,6 +3179,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelOptional},
 		},
 	},
 	{
@@ -2683,6 +3204,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2707,6 +3229,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2731,6 +3254,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 }

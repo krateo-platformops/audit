@@ -381,6 +381,14 @@ func evalCondition(c Condition, present map[string]attribute.Value) (holds, know
 	case CondPublicActor:
 		c, ok := present[KeyActorClass]
 		return ok && c.Type() == attribute.STRING && c.AsString() == string(ClassPublic), true
+	case CondPAMTimed:
+		return phaseIs(present, RecordPhaseRequest, RecordPhaseClose), true
+	case CondPAMClosed:
+		return phaseIs(present, RecordPhaseClose), true
+	case CondPAMRecorded:
+		return phaseIs(present, RecordPhaseClose) || actionIs(present, ActionPAMReplay), true
+	case CondPAMSession:
+		return actionIs(present, ActionPAMStream, ActionPAMReplay), true
 	case CondIssuedOrAudienceRefused:
 		o, ok := present[KeyOutcome]
 		if ok && o.Type() == attribute.STRING && o.AsString() == OutcomeSuccess {

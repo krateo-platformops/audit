@@ -1,0 +1,122 @@
+package main
+
+// OTLP/JSON samples of the pam writer (v0.18.0), one per shape.
+
+// A pam.request: a get of a pod.
+const pamRequest = `{"eventName":"audit","attributes":[
+  {"key":"event.name","value":{"stringValue":"audit"}},
+  {"key":"krateo.audit.schema_version","value":{"stringValue":"1"}},
+  {"key":"user.name","value":{"stringValue":"example-admin"}},
+  {"key":"user.roles","value":{"arrayValue":{"values":[{"stringValue":"example-admins"}]}}},
+  {"key":"krateo.audit.actor_class","value":{"stringValue":"human"}},
+  {"key":"krateo.action","value":{"stringValue":"pam.request"}},
+  {"key":"krateo.audit.verb","value":{"stringValue":"get"}},
+  {"key":"http.request.method","value":{"stringValue":"GET"}},
+  {"key":"krateo.audit.outcome","value":{"stringValue":"success"}},
+  {"key":"http.response.status_code","value":{"intValue":"200"}},
+  {"key":"krateo.audit.token.audience","value":{"stringValue":"pam-hop"}},
+  {"key":"krateo.audit.request_id","value":{"stringValue":"req-0001"}},
+  {"key":"krateo.audit.record_phase","value":{"stringValue":"request"}},
+  {"key":"krateo.request.source_ips","value":{"arrayValue":{"values":[{"stringValue":"192.0.2.10"}]}}},
+  {"key":"user_agent.original","value":{"stringValue":"kubectl/v1.31"}},
+  {"key":"krateo.request.received_time_unix_nano","value":{"intValue":"1765987200000000000"}},
+  {"key":"session.id","value":{"stringValue":"example-session"}},
+  {"key":"url.path","value":{"stringValue":"/api/v1/namespaces/example-ns/pods/example-pod"}},
+  {"key":"k8s.namespace.name","value":{"stringValue":"example-ns"}},
+  {"key":"krateo.audit.object_ref.api_version","value":{"stringValue":"v1"}},
+  {"key":"krateo.audit.object_ref.resource","value":{"stringValue":"pods"}},
+  {"key":"krateo.audit.object_ref.name","value":{"stringValue":"example-pod"}},
+  {"key":"krateo.audit.duration_ms","value":{"intValue":"12"}}
+]}`
+
+// The open record of an exec stream.
+const pamStreamOpen = `{"eventName":"audit","attributes":[
+  {"key":"event.name","value":{"stringValue":"audit"}},
+  {"key":"krateo.audit.schema_version","value":{"stringValue":"1"}},
+  {"key":"user.name","value":{"stringValue":"example-admin"}},
+  {"key":"user.roles","value":{"arrayValue":{"values":[{"stringValue":"example-admins"}]}}},
+  {"key":"krateo.audit.actor_class","value":{"stringValue":"human"}},
+  {"key":"krateo.action","value":{"stringValue":"pam.stream"}},
+  {"key":"krateo.audit.verb","value":{"stringValue":"create"}},
+  {"key":"http.request.method","value":{"stringValue":"POST"}},
+  {"key":"krateo.audit.outcome","value":{"stringValue":"success"}},
+  {"key":"http.response.status_code","value":{"intValue":"101"}},
+  {"key":"krateo.audit.token.audience","value":{"stringValue":"pam-hop"}},
+  {"key":"krateo.audit.request_id","value":{"stringValue":"req-0001"}},
+  {"key":"krateo.audit.record_phase","value":{"stringValue":"open"}},
+  {"key":"krateo.request.source_ips","value":{"arrayValue":{"values":[{"stringValue":"192.0.2.10"}]}}},
+  {"key":"user_agent.original","value":{"stringValue":"kubectl/v1.31"}},
+  {"key":"krateo.request.received_time_unix_nano","value":{"intValue":"1765987200000000000"}},
+  {"key":"session.id","value":{"stringValue":"example-session"}},
+  {"key":"url.path","value":{"stringValue":"/api/v1/namespaces/example-ns/pods/example-pod/exec"}},
+  {"key":"k8s.namespace.name","value":{"stringValue":"example-ns"}},
+  {"key":"krateo.audit.object_ref.api_version","value":{"stringValue":"v1"}},
+  {"key":"krateo.audit.object_ref.resource","value":{"stringValue":"pods"}},
+  {"key":"krateo.audit.object_ref.subresource","value":{"stringValue":"exec"}},
+  {"key":"krateo.audit.object_ref.name","value":{"stringValue":"example-pod"}},
+  {"key":"krateo.audit.object_ref.container","value":{"stringValue":"app"}},
+  {"key":"krateo.audit.pam.session_id","value":{"stringValue":"stream-0001"}},
+  {"key":"krateo.audit.pam.grant_id","value":{"stringValue":"grant-0001"}}
+]}`
+
+// The close record of that stream.
+const pamStreamClose = `{"eventName":"audit","attributes":[
+  {"key":"event.name","value":{"stringValue":"audit"}},
+  {"key":"krateo.audit.schema_version","value":{"stringValue":"1"}},
+  {"key":"user.name","value":{"stringValue":"example-admin"}},
+  {"key":"user.roles","value":{"arrayValue":{"values":[{"stringValue":"example-admins"}]}}},
+  {"key":"krateo.audit.actor_class","value":{"stringValue":"human"}},
+  {"key":"krateo.action","value":{"stringValue":"pam.stream"}},
+  {"key":"krateo.audit.verb","value":{"stringValue":"create"}},
+  {"key":"http.request.method","value":{"stringValue":"POST"}},
+  {"key":"krateo.audit.outcome","value":{"stringValue":"success"}},
+  {"key":"http.response.status_code","value":{"intValue":"101"}},
+  {"key":"krateo.audit.token.audience","value":{"stringValue":"pam-hop"}},
+  {"key":"krateo.audit.request_id","value":{"stringValue":"req-0001"}},
+  {"key":"krateo.request.source_ips","value":{"arrayValue":{"values":[{"stringValue":"192.0.2.10"}]}}},
+  {"key":"user_agent.original","value":{"stringValue":"kubectl/v1.31"}},
+  {"key":"krateo.request.received_time_unix_nano","value":{"intValue":"1765987200000000000"}},
+  {"key":"session.id","value":{"stringValue":"example-session"}},
+  {"key":"url.path","value":{"stringValue":"/api/v1/namespaces/example-ns/pods/example-pod/exec"}},
+  {"key":"k8s.namespace.name","value":{"stringValue":"example-ns"}},
+  {"key":"krateo.audit.object_ref.api_version","value":{"stringValue":"v1"}},
+  {"key":"krateo.audit.object_ref.resource","value":{"stringValue":"pods"}},
+  {"key":"krateo.audit.object_ref.subresource","value":{"stringValue":"exec"}},
+  {"key":"krateo.audit.object_ref.name","value":{"stringValue":"example-pod"}},
+  {"key":"krateo.audit.object_ref.container","value":{"stringValue":"app"}},
+  {"key":"krateo.audit.pam.session_id","value":{"stringValue":"stream-0001"}},
+  {"key":"krateo.audit.pam.grant_id","value":{"stringValue":"grant-0001"}},
+  {"key":"krateo.audit.record_phase","value":{"stringValue":"close"}},
+  {"key":"krateo.audit.duration_ms","value":{"intValue":"61000"}},
+  {"key":"krateo.audit.content.object_key","value":{"stringValue":"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast"}},
+  {"key":"krateo.audit.content.sha256","value":{"stringValue":"0a08bb91090b111f15a045b6061bccc4d0b8488d85f99ba57d8632e17061c277"}},
+  {"key":"krateo.audit.content.bytes.stdin","value":{"intValue":"120"}},
+  {"key":"krateo.audit.content.bytes.stdout","value":{"intValue":"4096"}},
+  {"key":"krateo.audit.content.bytes.stderr","value":{"intValue":"0"}},
+  {"key":"krateo.audit.content.capture","value":{"stringValue":"complete"}}
+]}`
+
+// A pam.replay: a fetch of that stream's recording.
+const pamReplay = `{"eventName":"audit","attributes":[
+  {"key":"event.name","value":{"stringValue":"audit"}},
+  {"key":"krateo.audit.schema_version","value":{"stringValue":"1"}},
+  {"key":"user.name","value":{"stringValue":"example-admin"}},
+  {"key":"user.roles","value":{"arrayValue":{"values":[{"stringValue":"example-admins"}]}}},
+  {"key":"krateo.audit.actor_class","value":{"stringValue":"human"}},
+  {"key":"krateo.action","value":{"stringValue":"pam.replay"}},
+  {"key":"krateo.audit.verb","value":{"stringValue":"get"}},
+  {"key":"http.request.method","value":{"stringValue":"GET"}},
+  {"key":"krateo.audit.outcome","value":{"stringValue":"success"}},
+  {"key":"http.response.status_code","value":{"intValue":"200"}},
+  {"key":"krateo.audit.token.audience","value":{"stringValue":"pam-hop"}},
+  {"key":"krateo.audit.request_id","value":{"stringValue":"req-0001"}},
+  {"key":"krateo.audit.record_phase","value":{"stringValue":"request"}},
+  {"key":"krateo.request.source_ips","value":{"arrayValue":{"values":[{"stringValue":"192.0.2.10"}]}}},
+  {"key":"user_agent.original","value":{"stringValue":"kubectl/v1.31"}},
+  {"key":"krateo.request.received_time_unix_nano","value":{"intValue":"1765987200000000000"}},
+  {"key":"session.id","value":{"stringValue":"example-session"}},
+  {"key":"url.path","value":{"stringValue":"/sessions/stream-0001/replay"}},
+  {"key":"krateo.audit.pam.session_id","value":{"stringValue":"stream-0001"}},
+  {"key":"krateo.audit.content.object_key","value":{"stringValue":"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast"}},
+  {"key":"krateo.audit.duration_ms","value":{"intValue":"8"}}
+]}`

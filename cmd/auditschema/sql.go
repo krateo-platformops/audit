@@ -37,6 +37,10 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondSucceeded:         "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondKeptExistingValue: "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonKeptExistingValue) + ")",
 	audit.CondPublicActor:       "(" + attr(audit.KeyActorClass) + " = " + lit(string(audit.ClassPublic)) + ")",
+	audit.CondPAMTimed:          "(" + attr(audit.KeyRecordPhase) + " IN " + inList([]string{audit.RecordPhaseRequest, audit.RecordPhaseClose}) + ")",
+	audit.CondPAMClosed:         "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + ")",
+	audit.CondPAMRecorded:       "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + " OR " + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + ")",
+	audit.CondPAMSession:        "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionPAMStream, audit.ActionPAMReplay}) + ")",
 	audit.CondIssuedOrAudienceRefused: "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
 		" OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonAudienceNotAllowed) + ")",
 }

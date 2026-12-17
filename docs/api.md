@@ -93,7 +93,7 @@ Unset fields are omitted, never written empty.
 ## Schema
 
 ```go
-type Writer string // WriterRequest (H) | WriterGateway (G) | WriterAction (T) | WriterController (C)
+type Writer string // WriterRequest (H) | WriterGateway (G) | WriterAction (T) | WriterController (C) | WriterPAM (P, v0.18.0: no Event fields; build its attributes from the Key constants and check them with CheckRecord)
 type Class string  // ClassHuman | ClassAgent | ClassController | ClassService; (Class).Known(). ClassPublic (v0.15.0): not Known, the request writer's only
 type Preview uint8 // PreviewUnknown | PreviewFalse | PreviewTrue
 type Link struct{ Class Class; Subject string }
