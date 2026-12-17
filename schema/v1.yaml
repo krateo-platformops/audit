@@ -830,9 +830,10 @@ keys:
       # authn's refusals of a namespace-scoped delegation (v0.18.0 or the next
       # minor, authn#207): a trusted caller asks /delegate for a token scoped
       # to one namespace under a delegation policy, with no subject token.
-      # authn owns each meaning. The caller's HTTP answer is invalid_request
-      # for all three, so a caller cannot probe which namespaces exist: only
-      # the audit record names the reason. Denied, no status code.
+      # authn owns each meaning. authn's answer to the caller does not
+      # distinguish namespace_not_allowed from namespace_unavailable (one
+      # undifferentiated refusal), so a caller cannot probe which namespaces
+      # exist; only the audit record names the reason. Denied, no status code.
       #   namespace_not_allowed: the delegation policy does not admit the
       #   requested namespace.
       #   namespace_unavailable: the requested namespace does not exist, or is
