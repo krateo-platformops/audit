@@ -184,12 +184,6 @@ conditions:
     description: >-
       krateo.audit.denial_reason is kept_existing_value: the writer declined
       to overwrite an authorization-bearing value already present.
-  # v0.20.0 (identity-lifecycle#100).
-  - id: membership_action
-    go: CondMembershipAction
-    description: >-
-      krateo.action is membership.join or membership.leave: the record of an
-      action that adds the affected user to a group or removes them from one.
   # v0.15.0 (audit#38).
   - id: public_actor
     go: CondPublicActor
@@ -1048,31 +1042,27 @@ keys:
       action: not_applicable
       controller: {level: conditional, when: the denial reason is kept_existing_value, check: kept_existing_value}
 
-  # v0.20.0 (identity-lifecycle#100, snowplow's ruling on audit#58): the group a record's action added the
+  # Unreleased (identity-lifecycle#100): the group a record's action added the
   # affected user to, or removed them from. Generic: any writer that grants or
   # revokes group membership, whatever the system that holds the group.
   - name: krateo.audit.membership.group
     go: MembershipGroup
     type: string
     semconv: none
-    identity: true
-    only_when: membership_action
     description: >-
       The group the action added the affected user to or removed them from,
-      always the full path the group holds in the system that owns it
-      (/org-a/dev), never a bare name that two groups may share. Written only
-      on the record of a membership.join or membership.leave, so the record
-      names the group by itself: the object that asked for the change may be
-      gone when the record is read (a deleted membership). Identity-bearing
-      (a group names who has access), so it stays in the audit table and
-      never reaches a span or an ordinary log. The member is
-      krateo.audit.affected_user.name. Nothing but the path: no member list,
-      no group attributes.
+      as the full path the group holds in the system that owns it
+      (/org-a/dev), never a bare name that two groups may share. Written on
+      the record of the action that changes the membership, so the record
+      names the group by itself: the object that asked for it may be gone when
+      the record is read (a deleted membership). Not an identity: the member
+      is krateo.audit.affected_user.name. Nothing but the path: no member
+      list, no group attributes.
     writers:
       request: {level: optional}
       gateway: not_applicable
       action: {level: optional}
-      controller: {level: optional}
+      controller: {level: conditional, when: the action adds or removes the affected user to or from a group}
 
   # v0.15.0 (authn#155, the rulings on audit#37 of 2026-11-13, as amended
   # after authn's input). The issued token's audience decides where the

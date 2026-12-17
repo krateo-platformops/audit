@@ -157,7 +157,7 @@ type Event struct {
 	// per key, never a value.
 	AuthorizationKey string
 	// MembershipGroup is the group the action added the affected user to or
-	// removed them from, as its full path (krateo.audit.membership.group, v0.20.0): the record names the group itself, whether or not the object
+	// removed them from, as its full path (krateo.audit.membership.group): the record names the group itself, whether or not the object
 	// that asked for the change still exists.
 	MembershipGroup string
 	// IdentityClaim is the verified identity's claim on a sign-in record
@@ -505,10 +505,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyDenialReason, ev.DenialReason)
 	add(KeyCheckResult, ev.CheckResult)
 	add(KeyAuthorizationKey, ev.AuthorizationKey)
-	// Only on the actions it is declared for: Emit never writes a value its own Check refuses.
-	if ev.Action == ActionMembershipJoin || ev.Action == ActionMembershipLeave {
-		add(KeyMembershipGroup, ev.MembershipGroup)
-	}
+	add(KeyMembershipGroup, ev.MembershipGroup)
 	// The claim and the audience only when they are of their formats: Emit
 	// never writes a value its own Check refuses, and a malformed requested
 	// audience is recorded without the value.

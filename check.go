@@ -378,9 +378,6 @@ func evalCondition(c Condition, present map[string]attribute.Value) (holds, know
 	case CondKeptExistingValue:
 		r, ok := present[KeyDenialReason]
 		return ok && r.Type() == attribute.STRING && r.AsString() == DenialReasonKeptExistingValue, true
-	case CondMembershipAction:
-		a, ok := present[KeyAction]
-		return ok && a.Type() == attribute.STRING && (a.AsString() == ActionMembershipJoin || a.AsString() == ActionMembershipLeave), true
 	case CondPublicActor:
 		c, ok := present[KeyActorClass]
 		return ok && c.Type() == attribute.STRING && c.AsString() == string(ClassPublic), true
@@ -394,12 +391,6 @@ func evalCondition(c Condition, present map[string]attribute.Value) (holds, know
 	}
 	return false, false
 }
-
-// The actions krateo.audit.membership.group is written on (v0.20.0).
-const (
-	ActionMembershipJoin  = "membership.join"
-	ActionMembershipLeave = "membership.leave"
-)
 
 const (
 	objectRefPrefix    = "krateo.audit.object_ref."
