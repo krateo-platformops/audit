@@ -55,7 +55,7 @@ const pamStreamOpen = `{"eventName":"audit","attributes":[
   {"key":"krateo.audit.object_ref.subresource","value":{"stringValue":"exec"}},
   {"key":"krateo.audit.object_ref.name","value":{"stringValue":"example-pod"}},
   {"key":"krateo.audit.object_ref.container","value":{"stringValue":"app"}},
-  {"key":"krateo.audit.pam.session_id","value":{"stringValue":"stream-0001"}},
+  {"key":"krateo.audit.pam.session_id","value":{"stringValue":"00000000-0000-4000-8000-0000000000aa"}},
   {"key":"krateo.audit.pam.grant_id","value":{"stringValue":"grant-0001"}}
 ]}`
 
@@ -84,7 +84,7 @@ const pamStreamClose = `{"eventName":"audit","attributes":[
   {"key":"krateo.audit.object_ref.subresource","value":{"stringValue":"exec"}},
   {"key":"krateo.audit.object_ref.name","value":{"stringValue":"example-pod"}},
   {"key":"krateo.audit.object_ref.container","value":{"stringValue":"app"}},
-  {"key":"krateo.audit.pam.session_id","value":{"stringValue":"stream-0001"}},
+  {"key":"krateo.audit.pam.session_id","value":{"stringValue":"00000000-0000-4000-8000-0000000000aa"}},
   {"key":"krateo.audit.pam.grant_id","value":{"stringValue":"grant-0001"}},
   {"key":"krateo.audit.record_phase","value":{"stringValue":"close"}},
   {"key":"krateo.audit.duration_ms","value":{"intValue":"61000"}},
@@ -115,8 +115,8 @@ const pamReplay = `{"eventName":"audit","attributes":[
   {"key":"user_agent.original","value":{"stringValue":"kubectl/v1.31"}},
   {"key":"krateo.request.received_time_unix_nano","value":{"intValue":"1765987200000000000"}},
   {"key":"session.id","value":{"stringValue":"example-session"}},
-  {"key":"url.path","value":{"stringValue":"/sessions/stream-0001/replay"}},
-  {"key":"krateo.audit.pam.session_id","value":{"stringValue":"stream-0001"}},
+  {"key":"url.path","value":{"stringValue":"/sessions/00000000-0000-4000-8000-0000000000aa/replay"}},
+  {"key":"krateo.audit.pam.session_id","value":{"stringValue":"00000000-0000-4000-8000-0000000000aa"}},
   {"key":"krateo.audit.content.object_key","value":{"stringValue":"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast"}},
   {"key":"krateo.audit.duration_ms","value":{"intValue":"8"}}
 ]}`

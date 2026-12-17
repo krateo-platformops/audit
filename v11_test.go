@@ -72,6 +72,24 @@ var formatCases = map[string][]struct {
 		{"name@example.com", false},
 	},
 	// v0.12.0 (audit#22).
+	// v0.18.0: the opaque key of a stored session recording.
+	FormatPAMObjectKey: {
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast", true},
+		{"sessions/2026/01/01/00000000-0000-4000-8000-0000000000bb.pfwd", true},
+		{"sessions/2026/12/31/0a08bb91-090b-411f-95a0-45b6061bccc4.cast", true},
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.txt", false},        // another extension
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000BB.cast", false},       // an uppercase UUID
+		{"sessions/2026/13/17/00000000-0000-4000-8000-0000000000bb.cast", false},       // month 13
+		{"sessions/2026/12/32/00000000-0000-4000-8000-0000000000bb.cast", false},       // day 32
+		{"sessions/26/12/17/00000000-0000-4000-8000-0000000000bb.cast", false},         // a two-digit year
+		{"sessions/2026/12/17/alice.cast", false},                                      // a name in the key
+		{"sessions/2026/12/17/example-ns/example-pod.cast", false},                     // a namespace and a pod
+		{"sessions/alice/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast", false}, // a principal before the date
+		{"/sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast", false},
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast\n", false},
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast/x", false},
+		{"", false},
+	},
 	FormatK8sNamespace: {
 		{"example-ns", true}, {"a", true}, {strings.Repeat("a", 63), true},
 		{strings.Repeat("a", 64), false}, {"Example", false}, {"-ns", false}, {"ns-", false}, {"a.b", false}, {"", false}, {"ns\n", false},

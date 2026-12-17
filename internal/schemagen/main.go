@@ -385,8 +385,17 @@ func (s *schema) validate() error {
 			return fmt.Errorf("key %q: only_when %q is not a declared condition", k.Name, k.OnlyWhen)
 		}
 		if k.ReplacedBy != "" {
-			if len(k.Writers) != 0 {
-				return fmt.Errorf("key %q: a replaced key takes its replacement's writer levels; list none", k.Name)
+			// A replaced key takes its replacement's writer levels. It may
+			// only take a writer out: name the writer not_applicable or
+			// not_established, which then holds for the replaced key alone.
+			for _, w := range slices.Sorted(maps.Keys(k.Writers)) {
+				r := k.Writers[w]
+				if !writerIDs[w] {
+					return fmt.Errorf("key %q: a replaced key's override names unknown writer %q", k.Name, w)
+				}
+				if (r.Level != "not_applicable" && r.Level != "not_established") || r.When != "" || r.Check != "" || r.Markable || r.Values != nil || r.Actions != nil {
+					return fmt.Errorf("key %q: a replaced key takes its replacement's writer levels; it may only override a writer to not_applicable or not_established", k.Name)
+				}
 			}
 			continue
 		}
@@ -681,6 +690,10 @@ func (s *schema) requirementsOf(k key) map[string]requirement {
 	}
 	out := map[string]requirement{}
 	for w, r := range s.key(k.ReplacedBy).Writers {
+		if o, ok := k.Writers[w]; ok {
+			out[w] = requirement{Level: o.Level}
+			continue
+		}
 		switch r.Level {
 		case "not_established", "not_applicable":
 			out[w] = requirement{Level: r.Level}

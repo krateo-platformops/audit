@@ -79,6 +79,12 @@
 # replacement unless the key says `dual_write: false` (enduser.id: written
 # only where it is written today, never added).
 #
+# A replaced key may take a writer out: `writers: {<writer>: not_applicable}`
+# on it (and only that: not_applicable or not_established, nothing else) makes
+# the key not writable by that writer, whatever its replacement's level. The
+# pam writer (v0.18.0) writes no v0.3 key: it has nothing to migrate, and Emit
+# adds none to its records.
+#
 # Emit never drops a record. A record missing a key its writer must write is
 # emitted without it and names the key's marker in krateo.audit.incomplete;
 # Check reports it as incomplete.
@@ -220,26 +226,16 @@ conditions:
   # v0.18.0.
   - id: pam_timed
     go: CondPAMTimed
-    description: >-
-      krateo.audit.record_phase is request or close: the record ends what it
-      timed. An open record has not ended yet.
+    description: "krateo.audit.record_phase is request or close (the record ends what it timed; an open record has not ended)."
   - id: pam_closed
     go: CondPAMClosed
-    description: >-
-      krateo.audit.record_phase is close: the record ends a stream. Only a
-      pam.stream declares the phase, so the record is the close record of a
-      stream: any other action with it is reported by the phase's own rule.
+    description: "krateo.audit.record_phase is close, the close record of a stream (only a pam.stream declares the phase)."
   - id: pam_recorded
     go: CondPAMRecorded
-    description: >-
-      The record names a stored session recording: krateo.audit.record_phase
-      is close (the close record of a pam.stream), or krateo.action is
-      pam.replay (a fetch of a recording).
+    description: "krateo.audit.record_phase is close, or krateo.action is pam.replay: the record names a stored session recording."
   - id: pam_session
     go: CondPAMSession
-    description: >-
-      The record is about one stream: krateo.action is pam.stream or
-      pam.replay.
+    description: "krateo.action is pam.stream or pam.replay: the record is about one stream."
 
 # The value formats a key may declare (`format:` on the key). Each is one
 # exported validator, generated: audit.Valid<go>(s) (ValidOpaqueID), behind
@@ -283,6 +279,16 @@ formats:
       1 to 128 of `[A-Za-z0-9._-]`: a correlation id safe in W3C baggage and on
       a log line. The shape snowplow, the id's origin, accepts and mints
       (audit#32): its minted ids, a trace id, a UUID all fit.
+  # v0.18.0.
+  - id: pam_object_key
+    go: PAMObjectKey
+    pattern: '^sessions/[0-9]{4}/(0[1-9]|1[0-2])/(0[1-9]|[12][0-9]|3[01])/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(cast|pfwd)$'
+    description: >-
+      the opaque key of a stored session recording,
+      `sessions/YYYY/MM/DD/<uuid>.cast` or `.pfwd`: a four-digit year, a
+      month and a day, a lowercase UUID, and the extension of an exec or
+      attach recording (cast) or a port-forward recording (pfwd). Nothing
+      else, so no principal, namespace or pod name can be in it.
   - id: k8s_namespace
     go: K8sNamespace
     pattern: '^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$'
@@ -478,11 +484,10 @@ populations:
     who: >-
       core-provider's *.krateo.io spec writes (authn mapping, spoke mirror
       Compositions, hub delete) and its RBAC and credential-Secret writes
-  # v0.18.0. The scope follows the rule above (the emitting module's path plus
-  # /audit); the privileged-access proxy's owner confirms the module path.
-  - scope: github.com/krateo-platformops/pam-hop/audit
+  # v0.18.0.
+  - scope: github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit
     writer: pam
-    who: the privileged-access proxy's request, stream and replay records
+    who: pam-hop
   # v0.14.0 (oasgen-provider#543).
   - scope: github.com/krateo-platformops/oasgen-provider/audit
     writer: controller
@@ -1047,7 +1052,32 @@ keys:
       # only with exact naming on (backfill.go:157, exactUsernames.enabled,
       # off by default), so authn writes no such record on its default path.
       controller: {level: optional, values: [kept_resource_policy, kept_existing_value]}
-      pam: {level: optional, values: [audience_mismatch, step_up_required, rbac_not_allowed]}
+      # pam's refusals (v0.18.0). A denied pam record is pam-hop's OWN refusal,
+      # made before it forwarded anything, so it carries no status code. It
+      # runs no authorization check of its own (no rbac_not_allowed): an
+      # apiserver 403 that pam-hop forwards is a failure with the apiserver's
+      # status, never a denial. Two more are failures, never denials: the 503
+      # when the audit record could not be delivered, and the 500 when the
+      # record failed its own Check. Their meanings:
+      #   audience_mismatch (the request writer's value, v0.17.0): the bearer
+      #   token verified but its `aud` names other recipients.
+      #   step_up_required (the request writer's value): the caller's step-up
+      #   credential is not there.
+      #   grant_not_active: the grant's credential Secret is absent, or its
+      #   certificate is outside notBefore/notAfter (expired, revoked or
+      #   unknown).
+      #   credential_mismatch: the certificate's CN/O do not match the token's
+      #   sub and pam_grant.
+      #   delegation_refused: the token carries `act`: a delegated token may
+      #   not use the proxy.
+      #   grant_claim_invalid: the token's pam_grant claim is missing, or is
+      #   not a DNS-1123 label.
+      #   protocol_not_allowed: a non-WebSocket upgrade (SPDY) was asked for.
+      # No existing request value has exactly one of the new meanings
+      # (session_credential_missing is a person's session Secret, not a
+      # grant's; delegation_not_allowed is authn's actor-for-subject rule), so
+      # none is reused.
+      pam: {level: optional, values: [audience_mismatch, step_up_required, grant_not_active, credential_mismatch, delegation_refused, grant_claim_invalid, protocol_not_allowed]}
 
   - name: krateo.audit.check_result
     go: CheckResult
@@ -1865,6 +1895,7 @@ keys:
     go: PAMSessionID
     type: string
     semconv: none
+    format: uuid
     description: >-
       The id of the exec, attach or port-forward stream. On both records of a
       pam.stream, and on a pam.replay, where it names the session that was
@@ -1892,6 +1923,7 @@ keys:
     go: ContentObjectKey
     type: string
     semconv: none
+    format: pam_object_key
     description: >-
       The opaque key of the stored recording of a session, of the form
       sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or
@@ -1975,6 +2007,7 @@ keys:
     semconv: none
     values: [success, failure, denied]
     replaced_by: krateo.audit.outcome
+    writers: {pam: not_applicable}
     description: The v0.3 name of krateo.audit.outcome.
 
   - name: enduser.id
@@ -1983,6 +2016,7 @@ keys:
     semconv: deprecated
     identity: true
     replaced_by: user.name
+    writers: {pam: not_applicable}
     dual_write: false
     description: >-
       The v0.3 copy of user.name; deprecated in semconv. Written only by a
@@ -1994,6 +2028,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.api_group
+    writers: {pam: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.api_group.
 
   - name: k8s.resource.version
@@ -2001,6 +2036,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.api_version
+    writers: {pam: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.api_version.
 
   - name: k8s.resource.resource
@@ -2008,6 +2044,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.resource
+    writers: {pam: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.resource.
 
   - name: k8s.resource.subresource
@@ -2015,6 +2052,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.subresource
+    writers: {pam: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.subresource.
 
   - name: k8s.resource.kind
@@ -2022,6 +2060,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.kind
+    writers: {pam: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.kind.
 
   - name: k8s.resource.name
@@ -2029,6 +2068,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.name
+    writers: {pam: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.name.
 
   - name: k8s.object.uid
@@ -2036,6 +2076,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.uid
+    writers: {pam: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.uid.
 
   - name: k8s.object.generation
@@ -2043,6 +2084,7 @@ keys:
     type: int
     semconv: none
     replaced_by: krateo.audit.object_ref.generation
+    writers: {pam: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.generation.
 
   - name: k8s.object.resource_version
@@ -2050,4 +2092,5 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.resource_version
+    writers: {pam: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.resource_version.

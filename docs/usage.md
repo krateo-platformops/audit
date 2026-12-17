@@ -713,20 +713,53 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   `object_ref.content_sha256`, which hashes the Kubernetes object),
   `bytes.stdin`, `.stdout`, `.stderr`, `.forward` and `capture` (`complete`,
   `terminated_at_cap`, `failed`). A recording's bytes are never in a record.
-- **Denial reasons.** pam's closed set is `audience_mismatch`,
-  `step_up_required` and `rbac_not_allowed`, values the request writer
-  already has with the meaning it gives them. A further reason is a new value
-  in a later minor release.
+- **Denial reasons.** A `denied` pam record is pam-hop's own refusal, made
+  before it forwarded anything, with no status code. Its closed set:
+  `audience_mismatch` and `step_up_required` (the request writer's values,
+  reused), and pam's own `grant_not_active` (the grant's credential Secret is
+  absent, or its certificate is outside notBefore/notAfter), `credential_mismatch`
+  (the certificate's CN/O do not match the token's sub and pam_grant),
+  `delegation_refused` (the token carries `act`), `grant_claim_invalid`
+  (pam_grant missing, or not a DNS-1123 label) and `protocol_not_allowed` (a
+  non-WebSocket, SPDY, upgrade). There is no `rbac_not_allowed`: pam-hop runs
+  no authorization check of its own, so an apiserver 403 it forwards is
+  `outcome` failure with the apiserver's status. The 503 when the audit
+  record could not be delivered and the 500 when it failed its own `Check`
+  are failures too, never denials, and carry no `krateo.audit.token.audience`.
+- **Formats.** `krateo.audit.pam.session_id` is a UUID (format `uuid`);
+  `krateo.audit.content.object_key` is `sessions/YYYY/MM/DD/<uuid>.cast` or
+  `.pfwd` (the new format `pam_object_key`, `audit.ValidPAMObjectKey`), so a
+  principal, namespace or pod name cannot be in it. `request_id` is a plain
+  string.
+- **No v0.3 keys.** The schema now lets a replaced key take a writer out
+  (`writers: {pam: not_applicable}` on the key): pam writes none of
+  `outcome`, `enduser.id`, `k8s.resource.*` or `k8s.object.*`, `Check`
+  reports one `not-for-writer`, and `Emit` adds none for a pam Emitter. The
+  other writers' dual-write is unchanged.
 - **Incomplete is not a violation.** A pam writer that cannot establish a
   markable key (`user.name`, `krateo.audit.actor_class`) omits it and names
   its marker in `krateo.audit.incomplete`: `Check` reports it `incomplete`,
   never `missing`, so a reader can refuse a record on a violation and serve
   and audit one that is only incomplete.
-- Check a pam writer with `audittest.AssertConformant(t, audit.WriterPAM, r)`
-  or `auditschema check -writer pam`; `auditschema sql` generates its live
-  queries for the scope `github.com/krateo-platformops/pam-hop/audit`.
-  `Event` and `Emit` have no pam fields: a pam writer builds its attributes
-  with the `Key*` constants and checks them with `CheckRecord`.
+- **Write pam records with `Emit`**, from an Emitter built with
+  `audit.WithWriter(audit.WriterPAM)`. New `Event` fields: `RequestID`,
+  `RecordPhase`, `Duration` (a `*time.Duration`, written in whole
+  milliseconds; nil omits the key, as an open record must), `Container`,
+  `PAM` (`SessionID`, `GrantID`) and `Content` (`ObjectKey`, `SHA256`,
+  `Capture`, and `Bytes`, whose four counts are `*int64`: build them with
+  `audit.Int64`, and a pointer to 0 is written). Emit keeps its guarantees: it
+  never drops a record; a missing `user.name` or actor class is omitted and
+  marked in `krateo.audit.incomplete` (and counted); and it never writes a
+  value its own `Check` refuses where an opaque id belongs: a stream id that
+  is not a UUID, an object key that is not of format `pam_object_key`, or a
+  hash that is not 64 lowercase hex digits is omitted, and `Check` then
+  reports the key `missing`. Test an emit site with
+  `audittest.AssertConformant(t, audit.WriterPAM, r)`,
+  `AssertRequiredKeysDetected` and `AssertEnumsDetected`; check a record from
+  another runtime with `auditschema check -writer pam`. `auditschema sql`
+  generates the live queries for the scope
+  `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit`
+  (pam-hop).
 
 ## Testing a writer
 

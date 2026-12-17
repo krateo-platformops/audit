@@ -597,7 +597,7 @@ const (
 	// krateo.audit.denial_reason value of writer request, pam.
 	DenialReasonStepUpRequired = "step_up_required"
 	// DenialReasonRbacNotAllowed is "rbac_not_allowed", a
-	// krateo.audit.denial_reason value of writer request, pam.
+	// krateo.audit.denial_reason value of writer request.
 	DenialReasonRbacNotAllowed = "rbac_not_allowed"
 	// DenialReasonSubjectNotSignedIn is "subject_not_signed_in", a
 	// krateo.audit.denial_reason value of writer request.
@@ -617,6 +617,21 @@ const (
 	// DenialReasonKeptExistingValue is "kept_existing_value", a
 	// krateo.audit.denial_reason value of writer controller.
 	DenialReasonKeptExistingValue = "kept_existing_value"
+	// DenialReasonGrantNotActive is "grant_not_active", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonGrantNotActive = "grant_not_active"
+	// DenialReasonCredentialMismatch is "credential_mismatch", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonCredentialMismatch = "credential_mismatch" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
+	// DenialReasonDelegationRefused is "delegation_refused", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonDelegationRefused = "delegation_refused"
+	// DenialReasonGrantClaimInvalid is "grant_claim_invalid", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonGrantClaimInvalid = "grant_claim_invalid"
+	// DenialReasonProtocolNotAllowed is "protocol_not_allowed", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonProtocolNotAllowed = "protocol_not_allowed"
 	// CheckResultAvailable is "available", a krateo.audit.check_result value of
 	// action authn.username.check (writer request).
 	CheckResultAvailable = "available"
@@ -682,6 +697,12 @@ const (
 	// the id's origin, accepts and mints (audit#32): its minted ids, a trace id, a
 	// UUID all fit.
 	FormatSessionID = "session_id"
+	// FormatPAMObjectKey is the format "pam_object_key": the opaque key of a
+	// stored session recording, `sessions/YYYY/MM/DD/<uuid>.cast` or `.pfwd`: a
+	// four-digit year, a month and a day, a lowercase UUID, and the extension of
+	// an exec or attach recording (cast) or a port-forward recording (pfwd).
+	// Nothing else, so no principal, namespace or pod name can be in it.
+	FormatPAMObjectKey = "pam_object_key"
 	// FormatK8sNamespace is the format "k8s_namespace": a Kubernetes namespace
 	// name: a DNS-1123 label, 1 to 63 of `[a-z0-9-]`, starting and ending with a
 	// letter or digit.
@@ -720,7 +741,7 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatPAMObjectKey, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
@@ -729,6 +750,7 @@ var formatPatterns = map[string]*regexp.Regexp{
 	FormatUUID:         regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
 	FormatOpaqueID:     regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$"),
 	FormatSessionID:    regexp.MustCompile("^[A-Za-z0-9._-]{1,128}$"),
+	FormatPAMObjectKey: regexp.MustCompile("^sessions/[0-9]{4}/(0[1-9]|1[0-2])/(0[1-9]|[12][0-9]|3[01])/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(cast|pfwd)$"),
 	FormatK8sNamespace: regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
 	FormatURLPath:      regexp.MustCompile("^/[^?#\\s]{0,1000}$"),
 }
@@ -765,6 +787,14 @@ func ValidOpaqueID(s string) bool { return ValidFormat(FormatOpaqueID, s) }
 // log line. The shape snowplow, the id's origin, accepts and mints (audit#32):
 // its minted ids, a trace id, a UUID all fit.
 func ValidSessionID(s string) bool { return ValidFormat(FormatSessionID, s) }
+
+// ValidPAMObjectKey reports whether s is of format pam_object_key, as Check enforces it:
+// the opaque key of a stored session recording,
+// `sessions/YYYY/MM/DD/<uuid>.cast` or `.pfwd`: a four-digit year, a month and
+// a day, a lowercase UUID, and the extension of an exec or attach recording
+// (cast) or a port-forward recording (pfwd). Nothing else, so no principal,
+// namespace or pod name can be in it.
+func ValidPAMObjectKey(s string) bool { return ValidFormat(FormatPAMObjectKey, s) }
 
 // ValidK8sNamespace reports whether s is of format k8s_namespace, as Check enforces it:
 // a Kubernetes namespace name: a DNS-1123 label, 1 to 63 of `[a-z0-9-]`,
@@ -819,6 +849,7 @@ var formatValidators = map[string]func(string) bool{
 	FormatUUID:            ValidUUID,
 	FormatOpaqueID:        ValidOpaqueID,
 	FormatSessionID:       ValidSessionID,
+	FormatPAMObjectKey:    ValidPAMObjectKey,
 	FormatK8sNamespace:    ValidK8sNamespace,
 	FormatEndpointRefName: ValidEndpointRefName,
 	FormatURLPath:         ValidURLPath,
@@ -914,19 +945,17 @@ const (
 	// krateo.audit.denial_reason is audience_not_allowed: a token exchange that
 	// issued its token, or that refused the requested audience.
 	CondIssuedOrAudienceRefused Condition = "issued_or_audience_refused"
-	// CondPAMTimed: krateo.audit.record_phase is request or close: the record ends
-	// what it timed. An open record has not ended yet.
+	// CondPAMTimed: krateo.audit.record_phase is request or close (the record ends
+	// what it timed; an open record has not ended).
 	CondPAMTimed Condition = "pam_timed"
-	// CondPAMClosed: krateo.audit.record_phase is close: the record ends a stream.
-	// Only a pam.stream declares the phase, so the record is the close record of a
-	// stream: any other action with it is reported by the phase's own rule.
+	// CondPAMClosed: krateo.audit.record_phase is close, the close record of a
+	// stream (only a pam.stream declares the phase).
 	CondPAMClosed Condition = "pam_closed"
-	// CondPAMRecorded: The record names a stored session recording:
-	// krateo.audit.record_phase is close (the close record of a pam.stream), or
-	// krateo.action is pam.replay (a fetch of a recording).
+	// CondPAMRecorded: krateo.audit.record_phase is close, or krateo.action is
+	// pam.replay: the record names a stored session recording.
 	CondPAMRecorded Condition = "pam_recorded"
-	// CondPAMSession: The record is about one stream: krateo.action is pam.stream
-	// or pam.replay.
+	// CondPAMSession: krateo.action is pam.stream or pam.replay: the record is
+	// about one stream.
 	CondPAMSession Condition = "pam_session"
 )
 
@@ -973,7 +1002,7 @@ var schemaPopulations = []Population{
 	{Scope: "rest-dynamic-controller/audit", Writer: WriterController, Who: "rest-dynamic-controller"},
 	{Scope: "github.com/krateo-platformops/composition-dynamic-controller/audit", Writer: WriterController, Who: "the composition-dynamic-controller's helm writes to a Composition's children (one record per child installed, upgraded, pruned or kept)"},
 	{Scope: "github.com/krateo-platformops/core-provider/audit", Writer: WriterController, Who: "core-provider's *.krateo.io spec writes (authn mapping, spoke mirror Compositions, hub delete) and its RBAC and credential-Secret writes"},
-	{Scope: "github.com/krateo-platformops/pam-hop/audit", Writer: WriterPAM, Who: "the privileged-access proxy's request, stream and replay records"},
+	{Scope: "github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit", Writer: WriterPAM, Who: "pam-hop"},
 	{Scope: "github.com/krateo-platformops/oasgen-provider/audit", Writer: WriterController, Who: "oasgen-provider's RBAC (rbac.apply, rbac.delete) and admission-policy (admissionpolicy.apply) writes"},
 }
 
@@ -1429,7 +1458,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
-			WriterPAM:        {Level: LevelOptional, Values: []string{"audience_mismatch", "step_up_required", "rbac_not_allowed"}},
+			WriterPAM:        {Level: LevelOptional, Values: []string{"audience_mismatch", "step_up_required", "grant_not_active", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed"}},
 		},
 	},
 	{
@@ -2762,7 +2791,7 @@ var schemaKeys = []KeySpec{
 		Type:           TypeString,
 		Semconv:        "none",
 		Values:         nil,
-		Format:         "",
+		Format:         "uuid",
 		Marker:         "",
 		Identity:       false,
 		Asserted:       false,
@@ -2812,7 +2841,7 @@ var schemaKeys = []KeySpec{
 		Type:           TypeString,
 		Semconv:        "none",
 		Values:         nil,
-		Format:         "",
+		Format:         "pam_object_key",
 		Marker:         "",
 		Identity:       false,
 		Asserted:       false,
@@ -3004,7 +3033,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelOptional},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3029,7 +3058,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelOptional},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3054,7 +3083,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3079,7 +3108,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3104,7 +3133,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3129,7 +3158,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3179,7 +3208,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelOptional},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{

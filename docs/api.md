@@ -83,6 +83,7 @@ const MetricRecordedMarkerUnattached = "krateo.audit.recorded_marker.unattached"
 | `RequestURI`, `SourceIPs`, `UserAgent`, `ReceivedTime` | `krateo.request.uri`, `krateo.request.source_ips`, `user_agent.original`, `krateo.request.received_time_unix_nano` | what a request-serving writer received; the User-Agent is cut at 1024 bytes on a character |
 | `RESTActionNamespace`, `RESTActionName`, `RESTActionStage` | `krateo.restaction.{namespace,name,stage}` | |
 | `EndpointRefNamespace`, `EndpointRefName` | `krateo.audit.endpoint_ref.{namespace,name}` | v0.12.0: the endpointRef a stage dialled `ServerAddress` through, only on a record whose target is `ServerAddress`. `Emit` never writes a name of a per-user clientconfig Secret (it embeds a username), nor any name not of format `endpoint_ref_name` |
+| `RequestID`, `RecordPhase`, `Duration`, `Container`, `PAM{SessionID,GrantID}`, `Content{ObjectKey,SHA256,Capture,Bytes}` | `krateo.audit.request_id`, `record_phase`, `duration_ms`, `object_ref.container`, `pam.session_id`, `pam.grant_id`, `content.*` | v0.18.0, pam writer only (privileged-access proxy). `Duration` is a `*time.Duration` written in ms (nil omits); the byte counts are `*int64` (`audit.Int64`; a pointer to 0 is written). `PAM.SessionID` is written only when a UUID, `Content.ObjectKey` only when of format `pam_object_key`, `Content.SHA256` only when `sha256_hex` |
 | `URLPath` | `url.path` | v0.12.0: the request writer's third target, a non-resource path it served (`/debug/shadow-parity`); never beside an object or `ServerAddress`; no query |
 | read from W3C baggage on `ctx` | `session.id` | |
 | set automatically | `krateo.audit.no_trace_context` | `true` when `ctx` carries no valid span |
@@ -93,7 +94,7 @@ Unset fields are omitted, never written empty.
 ## Schema
 
 ```go
-type Writer string // WriterRequest (H) | WriterGateway (G) | WriterAction (T) | WriterController (C) | WriterPAM (P, v0.18.0: no Event fields; build its attributes from the Key constants and check them with CheckRecord)
+type Writer string // WriterRequest (H) | WriterGateway (G) | WriterAction (T) | WriterController (C) | WriterPAM (P, v0.18.0)
 type Class string  // ClassHuman | ClassAgent | ClassController | ClassService; (Class).Known(). ClassPublic (v0.15.0): not Known, the request writer's only
 type Preview uint8 // PreviewUnknown | PreviewFalse | PreviewTrue
 type Link struct{ Class Class; Subject string }

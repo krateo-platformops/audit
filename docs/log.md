@@ -21,7 +21,18 @@ timestamp: 2026-12-17T00:00:00Z
     `krateo.audit.content.*` (`object_key`, `sha256`, `bytes.*`, `capture`).
   - Four conditions the schema evaluates on the record: `pam_timed`,
     `pam_closed`, `pam_recorded` and `pam_session`; and the population scope
-    `github.com/krateo-platformops/pam-hop/audit`.
+    `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit`
+    (pam-hop).
+  - pam's denial reasons: `audience_mismatch`, `step_up_required`,
+    `grant_not_active`, `credential_mismatch`, `delegation_refused`,
+    `grant_claim_invalid`, `protocol_not_allowed`. A denial is pam-hop's own
+    refusal; a forwarded apiserver 403, the 503 and the 500 are failures.
+  - A new format, `pam_object_key`, and `krateo.audit.pam.session_id` is a
+    UUID.
+  - The schema language: a replaced (v0.3) key may take a writer out
+    (`writers: {pam: not_applicable}`); pam writes no v0.3 key.
+  - `Emit` and `Event` write the pam records: `RequestID`, `RecordPhase`,
+    `Duration`, `Container`, `PAM`, `Content`.
 - **2026-11-28**: docs only; no code, record, content hash or reason value
   changes. The gateway writer's description in `schema/v1.yaml` now names the
   count the collector releases for a hop refused before verification,

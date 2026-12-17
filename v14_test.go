@@ -214,7 +214,9 @@ func TestPopulations_OasgenProviderAndModulePathScopes(t *testing.T) {
 		t.Errorf("docs/schema.md does not call %s a historical exception", bare)
 	}
 	for scope := range scopes {
-		if scope != bare && !strings.HasPrefix(scope, "github.com/krateo-platformops/") {
+		// pam-hop (v0.18.0) emits from its own module, approved by the owner.
+		const pamHop = "github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit"
+		if scope != bare && scope != pamHop && !strings.HasPrefix(scope, "github.com/krateo-platformops/") {
 			t.Errorf("%s: a new scope is a module path (github.com/krateo-platformops/<module>/audit)", scope)
 		}
 	}

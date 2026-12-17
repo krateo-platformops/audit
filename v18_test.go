@@ -64,7 +64,7 @@ func pamStreamOpen() []attribute.KeyValue {
 		attribute.String(KeyObjectSubresource, "exec"),
 		attribute.String(KeyObjectName, "web-0"),
 		attribute.String(KeyObjectContainer, "app"),
-		attribute.String(KeyPAMSessionID, "stream-0001"),
+		attribute.String(KeyPAMSessionID, "00000000-0000-4000-8000-0000000000aa"),
 		attribute.String(KeyPAMGrantID, "grant-0001"),
 	)
 }
@@ -86,8 +86,8 @@ func pamStreamClose() []attribute.KeyValue {
 // pamReplayRecord is a fetch of that recording: a non-resource path.
 func pamReplayRecord() []attribute.KeyValue {
 	return append(pamBase(ActionPAMReplay, RecordPhaseRequest, "get", "GET"),
-		attribute.String(KeyURLPath, "/sessions/stream-0001/replay"),
-		attribute.String(KeyPAMSessionID, "stream-0001"),
+		attribute.String(KeyURLPath, "/sessions/00000000-0000-4000-8000-0000000000aa/replay"),
+		attribute.String(KeyPAMSessionID, "00000000-0000-4000-8000-0000000000aa"),
 		attribute.String(KeyContentObjectKey, pamKey),
 		attribute.Int64(KeyDurationMS, 8),
 	)
@@ -262,7 +262,7 @@ func TestPAM_ContentIsOnlyOnAClosedStreamOrAReplay(t *testing.T) {
 	if got := Check(WriterPAM, with(pamStreamOpen(), attribute.Int64(KeyDurationMS, 1))); !slices.Contains(got, un(KeyDurationMS)) {
 		t.Errorf("duration on an open record: %v", got)
 	}
-	if got := Check(WriterPAM, with(pamRequestRecord(), attribute.String(KeyPAMSessionID, "stream-0001"))); !slices.Contains(got, un(KeyPAMSessionID)) {
+	if got := Check(WriterPAM, with(pamRequestRecord(), attribute.String(KeyPAMSessionID, "00000000-0000-4000-8000-0000000000aa"))); !slices.Contains(got, un(KeyPAMSessionID)) {
 		t.Errorf("pam.session_id on a pam.request: %v", got)
 	}
 	// The grant is on any pam record the identity came from one for.
@@ -310,17 +310,39 @@ func TestPAM_ValuesAndBoundsAreChecked(t *testing.T) {
 	}
 }
 
-// k8s.resource.* are the v0.3 names, written beside their replacements. A
-// pam record never carries them; the schema language declares a replaced key
-// at the levels of its replacement, so what Check enforces is the pair rule:
-// the legacy key is never written without its replacement or with another
-// value. See the PR description of v0.18.0.
-func TestPAM_LegacyKeysAreOnlyEverTheReplacementsTwin(t *testing.T) {
-	if got := Check(WriterPAM, with(without(pamRequestRecord(), KeyObjectResource), attribute.String(KeyLegacyResourceResource, "pods"))); !slices.Contains(got, Violation{Key: KeyLegacyResourceResource, Reason: ReasonLegacyWithoutReplacement}) {
-		t.Errorf("a legacy key without its replacement: %v", got)
+// The v0.3 names (k8s.resource.*, k8s.object.*, outcome, enduser.id) are
+// not applicable to pam: a replaced key may take a writer out in the schema.
+// A pam record carrying one fails, with or without its replacement, and the
+// other writers' dual-write is unchanged.
+func TestPAM_LegacyKeysAreRefused(t *testing.T) {
+	n := 0
+	for _, k := range Keys() {
+		if k.ReplacedBy == "" {
+			continue
+		}
+		n++
+		if l := k.Writers[WriterPAM].Level; l != LevelNotApplicable {
+			t.Errorf("%s for pam = %v, want not_applicable", k.Name, l)
+		}
+		for _, w := range []Writer{WriterRequest, WriterController} {
+			if k.Name == "enduser.id" {
+				continue
+			}
+			if l := k.Writers[w].Level; l != LevelOptional && l != LevelNotApplicable && l != LevelNotEstablished {
+				t.Errorf("%s for %s = %v: a replaced key is optional or not written", k.Name, w, l)
+			}
+		}
+		rec := with(pamRequestRecord(), attribute.String(k.Name, "x"))
+		if got := Check(WriterPAM, rec); !slices.Contains(got, Violation{Key: k.Name, Reason: ReasonNotForWriter}) {
+			t.Errorf("pam writing %s is not refused: %v", k.Name, got)
+		}
 	}
-	if got := Check(WriterPAM, with(pamRequestRecord(), attribute.String(KeyLegacyResourceResource, "secrets"))); !slices.Contains(got, Violation{Key: KeyLegacyResourceResource, Reason: ReasonLegacyDisagrees}) {
-		t.Errorf("a legacy key that disagrees: %v", got)
+	if n != 11 {
+		t.Errorf("%d replaced keys, want 11", n)
+	}
+	// With its replacement and the same value, as a request writer writes it.
+	if got := Check(WriterPAM, with(pamRequestRecord(), attribute.String(KeyLegacyResourceResource, "pods"))); !slices.Contains(got, Violation{Key: KeyLegacyResourceResource, Reason: ReasonNotForWriter}) {
+		t.Errorf("k8s.resource.resource beside its replacement: %v", got)
 	}
 	for _, rec := range [][]attribute.KeyValue{pamRequestRecord(), pamStreamOpen(), pamStreamClose(), pamReplayRecord(), pamDelegated(), pamDenied()} {
 		for _, kv := range rec {
@@ -328,6 +350,99 @@ func TestPAM_LegacyKeysAreOnlyEverTheReplacementsTwin(t *testing.T) {
 				t.Errorf("the pam fixture writes the v0.3 key %s", kv.Key)
 			}
 		}
+	}
+	// The existing writers still write and accept their v0.3 keys, as before.
+	req := baseRecord(WriterRequest)
+	if got := Check(WriterRequest, with(req, attribute.String(KeyLegacyResourceGroup, "apps"), attribute.String(KeyObjectAPIGroup, "apps"))); len(got) > 0 {
+		t.Errorf("the request writer's k8s.resource.group: %v", got)
+	}
+	for _, v := range Check(WriterController, with(baseRecord(WriterController), attribute.String(KeyObjectUID, "u"), attribute.String(KeyLegacyObjectUID, "u"))) {
+		if v.Key == KeyLegacyObjectUID || v.Key == KeyObjectUID {
+			t.Errorf("the controller's k8s.object.uid: %v", v)
+		}
+	}
+	got := WithLegacyKeys([]attribute.KeyValue{attribute.String(KeyOutcome, "success"), attribute.String(KeyObjectResource, "pods")})
+	if len(got) != 4 || !carriesKey(got, KeyLegacyOutcome) || !carriesKey(got, KeyLegacyResourceResource) {
+		t.Errorf("WithLegacyKeys changed: %v", got)
+	}
+}
+
+func carriesKey(attrs []attribute.KeyValue, k string) bool {
+	return slices.ContainsFunc(attrs, func(kv attribute.KeyValue) bool { return string(kv.Key) == k })
+}
+
+// A denied pam record is pam-hop's own refusal, with no status code. An
+// apiserver 403 pam-hop forwards, the 503 of an audit delivery failure and
+// the 500 of a record that failed its own Check are failures, never denials.
+func TestPAM_DenialReasons(t *testing.T) {
+	for _, r := range []string{DenialReasonAudienceMismatch, DenialReasonStepUpRequired, DenialReasonGrantNotActive,
+		DenialReasonCredentialMismatch, DenialReasonDelegationRefused, DenialReasonGrantClaimInvalid, DenialReasonProtocolNotAllowed} {
+		if got := Check(WriterPAM, with(pamDenied(), attribute.String(KeyDenialReason, r))); len(got) > 0 {
+			t.Errorf("%s: %v", r, got)
+		}
+		// Not beside a status code, not on a failure, not for another writer.
+		if got := Check(WriterPAM, with(pamDenied(), attribute.Int(KeyHTTPStatusCode, 403))); !slices.Contains(got, Violation{Key: KeyHTTPStatusCode, Reason: ReasonUnexpected}) {
+			t.Errorf("%s with a status: %v", r, got)
+		}
+		fail := with(without(pamRequestRecord(), KeyTokenAudience), attribute.String(KeyOutcome, OutcomeFailure), attribute.Int(KeyHTTPStatusCode, 503), attribute.String(KeyDenialReason, r))
+		if got := Check(WriterPAM, fail); !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonUnexpected}) {
+			t.Errorf("%s on a failure: %v", r, got)
+		}
+		if got := Check(WriterRequest, with(deniedRecord(baseRecord(WriterRequest)), attribute.String(KeyDenialReason, r))); r != DenialReasonAudienceMismatch && r != DenialReasonStepUpRequired && !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonBadEnum}) {
+			t.Errorf("%s on the request writer: %v", r, got)
+		}
+	}
+	// Only pam writes the five new reasons, and rbac_not_allowed is not one of
+	// pam's: pam-hop runs no authorization check of its own.
+	d, _ := LookupKey(KeyDenialReason)
+	for _, r := range []string{"grant_not_active", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed"} {
+		for _, w := range []Writer{WriterRequest, WriterController} {
+			if slices.Contains(d.Writers[w].Values, r) {
+				t.Errorf("%s is a %s value", r, w)
+			}
+		}
+	}
+	if slices.Contains(d.Writers[WriterPAM].Values, "rbac_not_allowed") {
+		t.Error("rbac_not_allowed is a pam value")
+	}
+	if got := Check(WriterPAM, with(pamDenied(), attribute.String(KeyDenialReason, DenialReasonRbacNotAllowed))); !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonBadEnum}) {
+		t.Errorf("rbac_not_allowed on pam: %v", got)
+	}
+	// An apiserver 403 forwarded, a 503 and a 500: failures with their status.
+	for _, code := range []int{403, 503, 500} {
+		rec := with(without(pamRequestRecord(), KeyTokenAudience), attribute.String(KeyOutcome, OutcomeFailure), attribute.Int(KeyHTTPStatusCode, code))
+		if got := Check(WriterPAM, rec); len(got) > 0 {
+			t.Errorf("a failure with status %d: %v", code, got)
+		}
+		// Written as a denial it is wrong: a denied record has no status.
+		if got := Check(WriterPAM, with(rec, attribute.String(KeyOutcome, OutcomeDenied))); !slices.Contains(got, Violation{Key: KeyHTTPStatusCode, Reason: ReasonUnexpected}) {
+			t.Errorf("a denied record with status %d: %v", code, got)
+		}
+	}
+}
+
+// The stream id is a UUID and the object key is sessions/YYYY/MM/DD/<uuid>.
+func TestPAM_Formats(t *testing.T) {
+	for _, tc := range []struct {
+		k, v string
+		ok   bool
+	}{
+		{KeyPAMSessionID, "00000000-0000-4000-8000-0000000000aa", true},
+		{KeyPAMSessionID, "alice", false},
+		{KeyPAMSessionID, "00000000-0000-4000-8000-0000000000AA", false},
+		{KeyContentObjectKey, pamKey, true},
+		{KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.pfwd", true},
+		{KeyContentObjectKey, "sessions/2026/12/17/alice.cast", false},
+		{KeyContentObjectKey, "sessions/2026/12/17/example-ns/example-pod.cast", false},
+		{KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.json", false},
+	} {
+		if got := ValidValue(tc.k, tc.v) == nil; got != tc.ok {
+			t.Errorf("ValidValue(%s, %q) = %v, want %v", tc.k, tc.v, got, tc.ok)
+		}
+	}
+	// request_id stays a plain string: the schema has no format for the gateway's id.
+	if d, _ := LookupKey(KeyRequestID); d.Format != "" {
+		t.Errorf("request_id format %q", d.Format)
 	}
 }
 

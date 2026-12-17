@@ -97,7 +97,7 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyRequestID:           attribute.StringValue("example-request"),
 	audit.KeyRecordPhase:         attribute.StringValue("per-action"),
 	audit.KeyDurationMS:          attribute.Int64Value(12),
-	audit.KeyPAMSessionID:        attribute.StringValue("example-stream"),
+	audit.KeyPAMSessionID:        attribute.StringValue("00000000-0000-4000-8000-0000000000aa"),
 	audit.KeyPAMGrantID:          attribute.StringValue("example-grant"),
 	audit.KeyObjectContainer:     attribute.StringValue("example-container"),
 	audit.KeyContentObjectKey:    attribute.StringValue("sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast"),

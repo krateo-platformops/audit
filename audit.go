@@ -244,7 +244,75 @@ type Event struct {
 	// the request writer's third target form, e.g. "/debug/shadow-parity":
 	// never beside an object or ServerAddress. No query.
 	URLPath string
+
+	// The pam writer's keys (v0.18.0): the privileged-access proxy records one
+	// request, or the open and the close of a stream, and the recording of a
+	// session by reference. A record of any other writer leaves them unset
+	// (Check reports one that sets them: not-for-writer).
+
+	// RequestID is the gateway's id of the request -> krateo.audit.request_id.
+	// Stable across the writer's export retries; the open and the close record
+	// of one stream share it.
+	RequestID string
+	// RecordPhase is which record of a request this is ->
+	// krateo.audit.record_phase: RecordPhaseRequest, RecordPhaseOpen or
+	// RecordPhaseClose, as the Action declares.
+	RecordPhase string
+	// Duration is how long the request, or the stream from open to close, took
+	// -> krateo.audit.duration_ms (whole milliseconds). Nil omits the key,
+	// which an open record must; a zero duration is written as 0.
+	Duration *time.Duration
+	// Container is the container an exec or attach request targeted ->
+	// krateo.audit.object_ref.container, when the caller named one.
+	Container string
+	// PAM is the stream and the grant of a pam record.
+	PAM PAM
+	// Content is the stored recording of a session, by reference.
+	Content Content
 }
+
+// PAM is the stream and the break-glass grant a pam record names (v0.18.0).
+type PAM struct {
+	// SessionID is the exec, attach or port-forward stream id ->
+	// krateo.audit.pam.session_id, a UUID: on both records of a pam.stream and
+	// on a pam.replay. Not session.id, the baggage correlation id. Emit
+	// writes it only when it is of format uuid.
+	SessionID string
+	// GrantID is the approved break-glass grant that authorises the request
+	// -> krateo.audit.pam.grant_id, when the identity came from one. An opaque
+	// id, not identity.
+	GrantID string
+}
+
+// Content is a session recording's reference, never its bytes (v0.18.0): on
+// the close record of a pam.stream, and ObjectKey also on a pam.replay.
+type Content struct {
+	// ObjectKey is the opaque key of the stored recording ->
+	// krateo.audit.content.object_key, sessions/YYYY/MM/DD/<uuid>.cast or
+	// .pfwd. Emit writes it only when it is of format pam_object_key
+	// (ValidPAMObjectKey), so a name can never be written in it.
+	ObjectKey string
+	// SHA256 is the lowercase hex SHA-256 of the final stored bytes, set only
+	// after the store's locked commit -> krateo.audit.content.sha256. Written
+	// only when it is of format sha256_hex (ValidSHA256Hex).
+	SHA256 string
+	// Capture is how the capture ended -> krateo.audit.content.capture:
+	// ContentCaptureComplete, ContentCaptureTerminatedAtCap or
+	// ContentCaptureFailed.
+	Capture string
+	// Bytes are the byte counts of the recording; nil omits a count, a
+	// pointer to 0 writes 0.
+	Bytes ContentBytes
+}
+
+// ContentBytes are the recorded byte counts of a stream (v0.18.0):
+// krateo.audit.content.bytes.{stdin,stdout,stderr,forward}.
+type ContentBytes struct {
+	Stdin, Stdout, Stderr, Forward *int64
+}
+
+// Int64 returns a pointer to v, for the optional counts of ContentBytes.
+func Int64(v int64) *int64 { return &v }
 
 // CauseRef names the Kubernetes object a controller reconciled, as the
 // apiserver's objectRef names an object (Event.Cause). The zero value names
@@ -376,7 +444,7 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 	if dry, ok := e.dryRun(ev, attrs); ok {
 		attrs = append(attrs, attribute.Bool(KeyDryRun, dry))
 	}
-	attrs = WithLegacyKeys(attrs)
+	attrs = withLegacyKeysFor(e.writer, attrs)
 	if markers := missingMarkers(e.markingWriters(), attrs); len(markers) > 0 {
 		attrs = append(attrs, attribute.String(KeyIncomplete, strings.Join(markers, ",")))
 		for _, m := range markers {
@@ -554,6 +622,34 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 		add(KeyEndpointRefName, ev.EndpointRefName)
 	}
 	add(KeyURLPath, ev.URLPath)
+	add(KeyRequestID, ev.RequestID)
+	add(KeyRecordPhase, ev.RecordPhase)
+	if ev.Duration != nil {
+		attrs = append(attrs, attribute.Int64(KeyDurationMS, ev.Duration.Milliseconds()))
+	}
+	add(KeyObjectContainer, ev.Container)
+	add(KeyPAMGrantID, ev.PAM.GrantID)
+	// The stream id and the recording's reference only when they are of their
+	// formats: Emit never writes a name where an opaque id belongs.
+	if ValidUUID(ev.PAM.SessionID) {
+		add(KeyPAMSessionID, ev.PAM.SessionID)
+	}
+	if ValidPAMObjectKey(ev.Content.ObjectKey) {
+		add(KeyContentObjectKey, ev.Content.ObjectKey)
+	}
+	if ValidSHA256Hex(ev.Content.SHA256) {
+		add(KeyContentSHA256, ev.Content.SHA256)
+	}
+	add(KeyContentCapture, ev.Content.Capture)
+	for _, c := range []struct {
+		k string
+		v *int64
+	}{{KeyContentBytesStdin, ev.Content.Bytes.Stdin}, {KeyContentBytesStdout, ev.Content.Bytes.Stdout},
+		{KeyContentBytesStderr, ev.Content.Bytes.Stderr}, {KeyContentBytesForward, ev.Content.Bytes.Forward}} {
+		if c.v != nil {
+			attrs = append(attrs, attribute.Int64(c.k, *c.v))
+		}
+	}
 	attrs = append(attrs, ev.Client.attributes()...)
 
 	// TraceId/SpanId are LogRecord fields the SDK stamps from ctx, not

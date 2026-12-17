@@ -108,7 +108,7 @@ func TestParse_RefusesABrokenSchema(t *testing.T) {
 		"per-writer values on a writer that cannot write": {"      gateway: not_applicable\n      action: not_applicable\n      # kept", "      gateway: {level: not_applicable, values: [x]}\n      action: not_applicable\n      # kept", `writer "gateway": every writer that may write`},
 		"per-writer and key-level values":                 {"    only_when: denied\n", "    only_when: denied\n    values: [x]\n", "per-writer values and key-level values exclude each other"},
 		// Every other writer not_applicable: only the type rule can refuse it.
-		"per-writer values on a non-string": {"values: [kept_resource_policy, kept_existing_value]}\n      pam: {level: optional, values: [audience_mismatch, step_up_required, rbac_not_allowed]}", "values: [kept_resource_policy, kept_existing_value]}\n      pam: {level: optional, values: [audience_mismatch, step_up_required, rbac_not_allowed]}\n\n  - name: x.int\n    go: XInt\n    type: int\n    semconv: none\n    description: d\n    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: {level: optional, values: [one]}, pam: not_applicable}", `key "x.int": per-writer values need a string key, not int`},
+		"per-writer values on a non-string": {"protocol_not_allowed]}", "protocol_not_allowed]}\n\n  - name: x.int\n    go: XInt\n    type: int\n    semconv: none\n    description: d\n    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: {level: optional, values: [one]}, pam: not_applicable}", `key "x.int": per-writer values need a string key, not int`},
 		"malformed per-writer value":        {"values: [kept_resource_policy, kept_existing_value]}", "values: [Kept-Resource-Policy]}", `value "Kept-Resource-Policy" is malformed`},
 		"duplicate per-writer value":        {"values: [kept_resource_policy, kept_existing_value]}", "values: [kept_resource_policy, kept_resource_policy, kept_existing_value]}", `value "kept_resource_policy" is malformed (lower_snake_case) or duplicate`},
 		// a_b1 and a_b_1 are both well formed, and both make DenialReasonAB1.
@@ -371,6 +371,64 @@ func TestParse_AuthorizationMetadataDeclaresBothKinds(t *testing.T) {
 		_, err := parse([]byte(bad))
 		if err == nil || !strings.Contains(err.Error(), "declares no annotation or no label") {
 			t.Errorf("no %s: err = %v", kind, err)
+		}
+	}
+}
+
+// A replaced key may take a writer out, and only that: not_applicable or
+// not_established for a declared writer (v0.18.0).
+func TestParse_ReplacedKeyWriterOverrides(t *testing.T) {
+	raw, err := os.ReadFile("../../schema/v1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(raw)
+	const old = "    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable}\n"
+	if !strings.Contains(src, old) {
+		t.Fatal("precondition: k8s.resource.resource carries its pam override")
+	}
+	for name, m := range map[string]struct{ with, err string }{
+		"not_established holds":  {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_established}\n", ""},
+		"two writers hold":       {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable, gateway: not_applicable}\n", ""},
+		"a required override":    {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: required}\n", "may only override a writer to not_applicable or not_established"},
+		"an optional override":   {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: optional}\n", "may only override a writer to not_applicable or not_established"},
+		"a markable override":    {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, markable: true}}\n", "may only override a writer to not_applicable or not_established"},
+		"an unknown writer":      {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pamm: not_applicable}\n", `names unknown writer "pamm"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, err := parse([]byte(strings.Replace(src, old, m.with, 1)))
+			if m.err == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), m.err) {
+				t.Fatalf("got %v, want %q", err, m.err)
+			}
+			_ = s
+		})
+	}
+	// The override holds, and only for the named writer: the replaced key keeps
+	// its replacement's levels for every other writer.
+	s := parseSchema(t, src)
+	for _, k := range s.Keys {
+		if k.ReplacedBy == "" {
+			continue
+		}
+		got := s.requirementsOf(k)
+		for _, w := range s.Writers {
+			repl := s.key(k.ReplacedBy).Writers[w.ID].Level
+			want := "optional"
+			if repl == "not_applicable" || repl == "not_established" || w.ID == "pam" {
+				want = repl
+				if w.ID == "pam" {
+					want = "not_applicable"
+				}
+			}
+			if got[w.ID].Level != want {
+				t.Errorf("%s, writer %s: level %q, want %q", k.Name, w.ID, got[w.ID].Level, want)
+			}
 		}
 	}
 }
