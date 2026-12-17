@@ -447,7 +447,9 @@ the predicate drops, by reason.
 | identity-lifecycle | logout: revokes the account's IdP sessions | controller | as above | audited, non-conformant | [identity-lifecycle#24] | `github.com/krateo-platformops/audit` | | | |
 | identity-lifecycle | revoke: deletes the user's RoleBinding or ClusterRoleBinding (named exception) | controller | as above | audited, non-conformant | [identity-lifecycle#24] | `github.com/krateo-platformops/audit` | | | |
 | identity-lifecycle | revoke: deletes the user's downstream identity CR | controller | as above | audited, non-conformant | [identity-lifecycle#24] | `github.com/krateo-platformops/audit` | | | |
-| identity-lifecycle | group membership: adds or removes the user from an IdP group | controller | as above | audited, non-conformant | [identity-lifecycle#24] | `github.com/krateo-platformops/audit` | | | |
+| identity-lifecycle | group membership join: creates the `KeycloakUserGroupMembership` object (keycloak-config-kog >= 0.23.0) that makes the user a member of the group; the KOG's rest-dynamic-controller makes the identity-provider call and audits it in its own scope. A Kubernetes write: `object_ref` is the KOG object, `cause_ref` the `GroupMembership`, no `server.address`. The group is in `krateo.audit.membership.group` (its full path). Bodies: `membership requested`, `membership request failed`. Not recorded for a membership that already holds (counted `already_applied`) | controller | the controller's ServiceAccount | audited, conformance not yet proven | [identity-lifecycle#100] | `github.com/krateo-platformops/identity-lifecycle/audit` | `membership.join` | create | success, failure |
+| identity-lifecycle | group membership leave: deletes that object, which makes the KOG remove the user from the group (a deleted `GroupMembership`, or the leaver). The group is in `krateo.audit.membership.group`. Bodies: `membership withdrawn`, `membership withdrawal failed` | controller | as above | audited, conformance not yet proven | [identity-lifecycle#100] | `github.com/krateo-platformops/identity-lifecycle/audit` | `membership.leave` | delete | success, failure |
+| identity-lifecycle | AccessRequest tenant join: adds the new user to the tenant group with the identity provider's admin API (`PUT`). **Keeps the old shape** (`server.address`, no `object_ref`, bodies `membership added`, `membership add failed`, under the same action `membership.join`) until the follow-up PR moves it onto a `GroupMembership` | controller | as above | audited, non-conformant | [identity-lifecycle#100] | `github.com/krateo-platformops/identity-lifecycle/audit` | `membership.join` | | |
 | identity-lifecycle | status writes, unchanged reconciles and idempotent no-ops | controller | as above | out of scope ([installer#413]; counted) | [identity-lifecycle#24] | | | | |
 
 ## no writer
@@ -589,5 +591,6 @@ Each open question is asked on its owner's issue; the link goes to the comment. 
 [identity-lifecycle#24]: https://github.com/krateo-platformops/identity-lifecycle/issues/24
 [identity-lifecycle#27]: https://github.com/krateo-platformops/identity-lifecycle/pull/27
 [identity-lifecycle#28]: https://github.com/krateo-platformops/identity-lifecycle/pull/28
+[identity-lifecycle#100]: https://github.com/krateo-platformops/identity-lifecycle/pull/100
 [authn#165]: https://github.com/krateo-platformops/authn/issues/165
 [snowplow#1596]: https://github.com/krateo-platformops/snowplow/issues/1596
