@@ -127,13 +127,15 @@ const (
 	// writer would have written: they are identities.
 	KeyAuthorizationKey = "krateo.audit.authorization_key"
 	// KeyMembershipGroup is "krateo.audit.membership.group". The group the action
-	// added the affected user to or removed them from, as the full path the group
-	// holds in the system that owns it (/org-a/dev), never a bare name that two
-	// groups may share. Written on the record of the action that changes the
-	// membership, so the record names the group by itself: the object that asked
-	// for it may be gone when the record is read (a deleted membership). Not an
-	// identity: the member is krateo.audit.affected_user.name. Nothing but the
-	// path: no member list, no group attributes.
+	// added the affected user to or removed them from, always the full path the
+	// group holds in the system that owns it (/org-a/dev), never a bare name that
+	// two groups may share. Written only on the record of a membership.join or
+	// membership.leave, so the record names the group by itself: the object that
+	// asked for the change may be gone when the record is read (a deleted
+	// membership). Identity-bearing (a group names who has access), so it stays in
+	// the audit table and never reaches a span or an ordinary log. The member is
+	// krateo.audit.affected_user.name. Nothing but the path: no member list, no
+	// group attributes.
 	KeyMembershipGroup = "krateo.audit.membership.group"
 	// KeyTokenAudience is "krateo.audit.token.audience". The audience of the token
 	// a /delegate exchange issued (on success), or the audience it refused
@@ -811,6 +813,10 @@ const (
 	// the writer declined to overwrite an authorization-bearing value already
 	// present.
 	CondKeptExistingValue Condition = "kept_existing_value"
+	// CondMembershipAction: krateo.action is membership.join or membership.leave:
+	// the record of an action that adds the affected user to a group or removes
+	// them from one.
+	CondMembershipAction Condition = "membership_action"
 	// CondPublicActor: krateo.audit.actor_class is public: the request carried no
 	// credential at all, and the writer served it as its configured public
 	// identity.
@@ -823,7 +829,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondMembershipAction, CondPublicActor, CondIssuedOrAudienceRefused}
 
 var schemaMarkers = []string{"actor", "actor_class", "action", "verb", "method", "preview", "session", "target"}
 
@@ -1357,21 +1363,21 @@ var schemaKeys = []KeySpec{
 		Values:         nil,
 		Format:         "",
 		Marker:         "",
-		Identity:       false,
+		Identity:       true,
 		Asserted:       false,
 		ReplacedBy:     "",
 		DualWrite:      false,
-		OnlyWhen:       "",
+		OnlyWhen:       CondMembershipAction,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The group the action added the affected user to or removed them from, as the full path the group holds in the system that owns it (/org-a/dev), never a bare name that two groups may share. Written on the record of the action that changes the membership, so the record names the group by itself: the object that asked for it may be gone when the record is read (a deleted membership). Not an identity: the member is krateo.audit.affected_user.name. Nothing but the path: no member list, no group attributes.",
+		Description:    "The group the action added the affected user to or removed them from, always the full path the group holds in the system that owns it (/org-a/dev), never a bare name that two groups may share. Written only on the record of a membership.join or membership.leave, so the record names the group by itself: the object that asked for the change may be gone when the record is read (a deleted membership). Identity-bearing (a group names who has access), so it stays in the audit table and never reaches a span or an ordinary log. The member is krateo.audit.affected_user.name. Nothing but the path: no member list, no group attributes.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelOptional},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelConditional, When: "the action adds or removes the affected user to or from a group"},
+			WriterController: {Level: LevelOptional},
 		},
 	},
 	{

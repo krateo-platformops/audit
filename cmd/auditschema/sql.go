@@ -36,6 +36,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondEndpointTarget:    "(" + attr(audit.KeyServerAddress) + " != '')",
 	audit.CondSucceeded:         "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondKeptExistingValue: "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonKeptExistingValue) + ")",
+	audit.CondMembershipAction:  "(" + attr(audit.KeyAction) + " IN (" + lit(audit.ActionMembershipJoin) + ", " + lit(audit.ActionMembershipLeave) + "))",
 	audit.CondPublicActor:       "(" + attr(audit.KeyActorClass) + " = " + lit(string(audit.ClassPublic)) + ")",
 	audit.CondIssuedOrAudienceRefused: "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
 		" OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonAudienceNotAllowed) + ")",

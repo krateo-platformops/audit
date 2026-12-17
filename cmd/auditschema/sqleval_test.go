@@ -320,6 +320,10 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 		{s(audit.KeyActorClass, string(audit.ClassHuman))},
 		{s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonAudienceNotAllowed)},
 		{s(audit.KeyDenialReason, audit.DenialReasonAudienceNotAllowed)},
+		// v0.20.0: the two membership actions, and another.
+		{s(audit.KeyAction, audit.ActionMembershipJoin)},
+		{s(audit.KeyAction, audit.ActionMembershipLeave)},
+		{s(audit.KeyAction, "deactivate.user")},
 		{s(audit.KeyVerb, "delete")},
 		{s(audit.KeyVerb, "get")},
 		{s(audit.KeyVerb, "post")},

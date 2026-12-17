@@ -170,7 +170,8 @@ func TestSchema_IdentityAndAssertion(t *testing.T) {
 	want := []string{"user.name", "user.roles", "krateo.audit.on_behalf_of.user.name", "krateo.audit.delegation",
 		"krateo.audit.impersonated_user.name", "krateo.audit.impersonated_user.roles",
 		"krateo.audit.affected_user.name", "krateo.request.uri", "krateo.request.source_ips", "enduser.id",
-		"krateo.audit.identity.claim"} // v0.15.0, audit#37
+		"krateo.audit.identity.claim",   // v0.15.0, audit#37
+		"krateo.audit.membership.group"} // v0.20.0, identity-lifecycle#100
 	slices.Sort(identity)
 	slices.Sort(want)
 	if !slices.Equal(identity, want) {
