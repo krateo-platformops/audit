@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -205,7 +206,7 @@ func TestSQL_IsGeneratedFromTheSchema(t *testing.T) {
 	// each writer that has a population and may write the key.
 	onlyWhen := 0
 	for _, k := range audit.Keys() {
-		if k.OnlyWhen == "" {
+		if k.OnlyWhen == "" && !slices.ContainsFunc(audit.Writers(), func(w audit.Writer) bool { return k.Writers[w].OnlyWhen != "" }) {
 			continue
 		}
 		onlyWhen++

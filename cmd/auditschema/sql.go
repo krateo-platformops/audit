@@ -41,6 +41,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPAMRecordedStream:  "(" + pamRecordedStreamSQL + ")",
 	audit.CondPAMRecorded:        "(" + pamRecordedStreamSQL + " OR " + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + ")",
 	audit.CondPAMSession:         "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + "))",
+	audit.CondPAMStreamTarget:    "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyVerb) + " NOT IN ('', 'watch'))",
 	audit.CondPAMCaptureStored:   "(" + pamCaptureStoredSQL + ")",
 	audit.CondPAMObjectStored:    "(" + pamCaptureStoredSQL + " OR " + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + ")",
 	audit.CondPAMContainerTarget: "(" + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach', 'log'))",
@@ -212,6 +213,13 @@ func rulesSQL(w audit.Writer) string {
 		}
 		if r.Level == audit.LevelConditional && r.Check != "" {
 			pred := conditionSQL[r.Check] + " AND " + attr(k.Name) + " = ''"
+			// Check does not report a key missing where it forbids it.
+			if k.OnlyWhen != "" {
+				pred += " AND " + conditionSQL[k.OnlyWhen]
+			}
+			if r.OnlyWhen != "" {
+				pred += " AND " + conditionSQL[r.OnlyWhen]
+			}
 			if r.Markable {
 				pred += " AND NOT " + marked(k.Marker)
 			}

@@ -269,7 +269,14 @@ func recordOf(t *testing.T, ev audit.Event) sdklog.Record {
 
 // The falsifier through Emit: dropping any key pam must write is detected.
 func TestEmitPAM_Falsifier(t *testing.T) {
-	for name, ev := range map[string]audit.Event{"request": requestEvent(), "close": closeEvent(), "open": streamEvent(audit.RecordPhaseOpen), "replay": replayEvent()} {
+	delegated := deniedEvent()
+	delegated.DenialReason = audit.DenialReasonDelegationRefused
+	delegated.ActorClass = audit.ClassAgent
+	delegated.OnBehalfOf = "bob"
+	delegated.Delegation = []audit.Link{{Class: audit.ClassAgent, Subject: "alice"}, {Class: audit.ClassHuman, Subject: "bob"}}
+	// N1: a denied, delegated record: on_behalf_of and delegation exist only
+	// on a denial, so removing outcome=denied also turns them unexpected.
+	for name, ev := range map[string]audit.Event{"request": requestEvent(), "close": closeEvent(), "open": streamEvent(audit.RecordPhaseOpen), "replay": replayEvent(), "denied and delegated": delegated} {
 		rec := audittest.NewRecorder(t)
 		audit.New(rec.Logger("test/audit"), audit.WithWriter(audit.WriterPAM)).Emit(emitCtx(t), ev)
 		r := rec.Only(t)

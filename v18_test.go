@@ -701,6 +701,55 @@ func TestPAM_DeniedNamesItsReasonAndDelegationOnlyOnADenial(t *testing.T) {
 	}
 }
 
+// N3: a key the record may not carry is not also reported missing. A served
+// pam record with a delegation chain and no on_behalf_of reports the chain
+// unexpected and nothing missing; the other writers' result is unchanged.
+func TestPAM_AForbiddenKeyIsNotAlsoMissing(t *testing.T) {
+	served := with(pamRequestRecord(), attribute.StringSlice(KeyDelegation, []string{"agent:alice", "human:bob"}))
+	got := Check(WriterPAM, served)
+	if !slices.Contains(got, Violation{Key: KeyDelegation, Reason: ReasonUnexpected}) {
+		t.Errorf("delegation on a served record: %v", got)
+	}
+	for _, v := range got {
+		if v.Reason == ReasonMissing || v.Reason == ReasonIncomplete {
+			t.Errorf("a key the record may not carry reported %v: %v", v, got)
+		}
+	}
+	// Denied, the same record does owe on_behalf_of.
+	denied := with(pamDenied(), attribute.StringSlice(KeyDelegation, []string{"agent:alice", "human:bob"}))
+	if got := Check(WriterPAM, denied); !slices.Contains(got, Violation{Key: KeyOnBehalfOf, Reason: ReasonMissing}) {
+		t.Errorf("a denied delegated record with no on_behalf_of: %v", got)
+	}
+	// The request writer, which has no only_when there, still owes it.
+	rq := with(baseRecord(WriterRequest), attribute.StringSlice(KeyDelegation, []string{"agent:alice", "human:bob"}))
+	if got := Check(WriterRequest, rq); !slices.Contains(got, Violation{Key: KeyOnBehalfOf, Reason: ReasonMissing}) {
+		t.Errorf("request writer: %v", got)
+	}
+}
+
+// N4: a pam.stream that is not a watch names its subresource, or marks it. An
+// exec close without it reports that gap, not eight unexpected keys.
+func TestPAM_StreamNamesItsSubresource(t *testing.T) {
+	for name, rec := range map[string][]attribute.KeyValue{"open": pamStreamOpen(), "close": pamStreamClose()} {
+		bare := without(rec, KeyObjectSubresource)
+		got := Check(WriterPAM, bare)
+		if !slices.Contains(got, Violation{Key: KeyObjectSubresource, Reason: ReasonMissing}) {
+			t.Errorf("%s with no subresource: %v", name, got)
+		}
+		marked := with(bare, attribute.String(KeyIncomplete, "subresource"))
+		if got := Check(WriterPAM, marked); !slices.Contains(got, Violation{Key: KeyObjectSubresource, Reason: ReasonIncomplete}) {
+			t.Errorf("%s marked: %v", name, got)
+		}
+	}
+	// A watch has none.
+	watch := without(with(pamStreamOpen(), attribute.String(KeyVerb, "watch")), KeyObjectSubresource)
+	for _, v := range Check(WriterPAM, watch) {
+		if v.Key == KeyObjectSubresource {
+			t.Errorf("a watch with no subresource: %v", v)
+		}
+	}
+}
+
 // L2: a writer outside the W1 set (the four that wrote v0.3 keys) must be
 // taken out of every replaced key, so no new writer inherits one.
 func TestSchema_NewWritersWriteNoV03Key(t *testing.T) {

@@ -178,7 +178,7 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 	}
 	for i := range schemaKeys {
 		spec := &schemaKeys[i]
-		if _, here := present[spec.Name]; here || !mustWrite(spec.Writers[w], present) {
+		if _, here := present[spec.Name]; here || !mustWriteKey(spec, w, present) {
 			continue
 		}
 		if spec.Writers[w].Markable && marked[spec.Marker] {
@@ -308,11 +308,28 @@ func RequiredKeys(w Writer, attrs []attribute.KeyValue) []string {
 	}
 	var out []string
 	for i := range schemaKeys {
-		if mustWrite(schemaKeys[i].Writers[w], present) {
+		if mustWriteKey(&schemaKeys[i], w, present) {
 			out = append(out, schemaKeys[i].Name)
 		}
 	}
 	return out
+}
+
+// mustWriteKey is mustWrite for writer w's requirement of spec, except that a
+// key the record may not carry (outside the key's only_when, or the writer's
+// own) is not reported as missing: Check names it unexpected when it is
+// present, and a key cannot be both required and forbidden here.
+func mustWriteKey(spec *KeySpec, w Writer, present map[string]attribute.Value) bool {
+	r := spec.Writers[w]
+	if !mustWrite(r, present) {
+		return false
+	}
+	if spec.OnlyWhen != "" {
+		if holds, _ := evalCondition(spec.OnlyWhen, present); !holds {
+			return false
+		}
+	}
+	return !unexpectedFor(r, present)
 }
 
 // mustWrite reports whether a key with requirement r must be on a record that
@@ -399,6 +416,9 @@ func evalCondition(c Condition, present map[string]attribute.Value) (holds, know
 		return phaseIs(present, RecordPhaseClose) && subresourceIs(present, recordedSubresources...) || actionIs(present, ActionPAMReplay), true
 	case CondPAMSession:
 		return actionIs(present, ActionPAMReplay) || actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...), true
+	case CondPAMStreamTarget:
+		v, ok := present[KeyVerb]
+		return actionIs(present, ActionPAMStream) && ok && v.Type() == attribute.STRING && v.AsString() != "" && v.AsString() != "watch", true
 	case CondPAMCaptureStored:
 		return captureStored(present), true
 	case CondPAMObjectStored:
@@ -518,7 +538,7 @@ func missingMarkers(ws []Writer, attrs []attribute.KeyValue) []string {
 				continue
 			}
 			writable = true
-			if !mustWrite(r, present) {
+			if !mustWriteKey(spec, w, present) {
 				gap = false
 				break
 			}

@@ -212,6 +212,10 @@ func relatedTo(w audit.Writer, key string, attrs, mutated []attribute.KeyValue) 
 		if k.OnlyWhen != "" && audit.Holds(k.OnlyWhen, attrs) && !audit.Holds(k.OnlyWhen, mutated) {
 			related[k.Name] = true
 		}
+		// A writer's own only_when (v0.18.0), as the key's.
+		if c := k.Writers[w].OnlyWhen; c != "" && audit.Holds(c, attrs) && !audit.Holds(c, mutated) {
+			related[k.Name] = true
+		}
 	}
 	return related
 }

@@ -236,6 +236,9 @@ conditions:
   - id: pam_session
     go: CondPAMSession
     description: "krateo.action is pam.replay, or pam.stream with krateo.audit.object_ref.subresource exec, attach or portforward: the record is about one recorded stream (any phase)."
+  - id: pam_stream_target
+    go: CondPAMStreamTarget
+    description: "krateo.action is pam.stream and krateo.audit.verb is present and not watch: a stream of a subresource (exec, attach, port-forward or log)."
   - id: pam_capture_stored
     go: CondPAMCaptureStored
     description: "krateo.audit.content.capture is complete or terminated_at_cap: a recording was stored."
@@ -1313,13 +1316,17 @@ keys:
     go: ObjectSubresource
     type: string
     semconv: none
-    description: The addressed subresource (objectRef.subresource), e.g. status.
+    marker: subresource
+    description: >-
+      The addressed subresource (objectRef.subresource), e.g. status. On a pam.stream
+      that is not a watch (v0.18.0) it is required: an exec, attach, port-forward
+      or log names its subresource, or marks it subresource when it cannot.
     writers:
       request: {level: conditional, when: a subresource was addressed}
       gateway: not_established
       action: {level: conditional, when: a subresource was addressed}
       controller: {level: conditional, when: a subresource was addressed}
-      pam: {level: conditional, when: a subresource was addressed}
+      pam: {level: conditional, when: the record is a pam.stream that is not a watch, check: pam_stream_target, markable: true}
 
   - name: krateo.audit.object_ref.name
     go: ObjectName
@@ -2011,7 +2018,7 @@ keys:
       object a write creates or replaces. Written on the close record of a
       recorded stream, and absent when nothing was stored. A writer that
       stored a recording and cannot give its hash omits the key and names
-      content_sha256 in krateo.audit.incomplete. pam's only (v0.18.0).
+      content_hash in krateo.audit.incomplete. pam's only (v0.18.0).
     only_when: pam_recorded_stream
     writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: a recording was stored (content.capture complete or terminated_at_cap), check: pam_capture_stored, markable: true}}
 

@@ -353,6 +353,10 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyRecordPhase, v)})
 	}
 	rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyRecordPhase, audit.RecordPhaseOpen)})
+	// pam_stream_target decides on the verb of a pam.stream.
+	for _, v := range []string{"watch", "create", "get"} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyVerb, v)})
+	}
 	for _, sr := range []string{"exec", "attach", "portforward", "log", "status"} {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyObjectSubresource, sr)},
 			[]attribute.KeyValue{s(audit.KeyObjectSubresource, sr), s(audit.KeyRecordPhase, audit.RecordPhaseClose)},

@@ -407,7 +407,7 @@ func (s *schema) validate() error {
 				if !writerIDs[w] {
 					return fmt.Errorf("key %q: a replaced key's override names unknown writer %q", k.Name, w)
 				}
-				if (r.Level != "not_applicable" && r.Level != "not_established") || r.When != "" || r.Check != "" || r.Markable || r.Values != nil || r.Actions != nil {
+				if (r.Level != "not_applicable" && r.Level != "not_established") || r.When != "" || r.Check != "" || r.Markable || r.Values != nil || r.Actions != nil || r.OnlyWhen != "" {
 					return fmt.Errorf("key %q: a replaced key takes its replacement's writer levels; it may only override a writer to not_applicable or not_established", k.Name)
 				}
 			}

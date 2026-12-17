@@ -168,7 +168,9 @@ const (
 	// resource, the plural (objectRef.resource). Every Kubernetes target names it.
 	KeyObjectResource = "krateo.audit.object_ref.resource"
 	// KeyObjectSubresource is "krateo.audit.object_ref.subresource". The addressed
-	// subresource (objectRef.subresource), e.g. status.
+	// subresource (objectRef.subresource), e.g. status. On a pam.stream that is
+	// not a watch (v0.18.0) it is required: an exec, attach, port-forward or log
+	// names its subresource, or marks it subresource when it cannot.
 	KeyObjectSubresource = "krateo.audit.object_ref.subresource"
 	// KeyObjectName is "krateo.audit.object_ref.name". The object's name
 	// (objectRef.name).
@@ -392,7 +394,7 @@ const (
 	// the Kubernetes object a write creates or replaces. Written on the close
 	// record of a recorded stream, and absent when nothing was stored. A writer
 	// that stored a recording and cannot give its hash omits the key and names
-	// content_sha256 in krateo.audit.incomplete. pam's only (v0.18.0).
+	// content_hash in krateo.audit.incomplete. pam's only (v0.18.0).
 	KeyContentSHA256 = "krateo.audit.content.sha256"
 	// KeyContentBytesStdin is "krateo.audit.content.bytes.stdin". The bytes the
 	// caller sent on the stream's stdin, as recorded. On the close record of a
@@ -993,6 +995,10 @@ const (
 	// krateo.audit.object_ref.subresource exec, attach or portforward: the record
 	// is about one recorded stream (any phase).
 	CondPAMSession Condition = "pam_session"
+	// CondPAMStreamTarget: krateo.action is pam.stream and krateo.audit.verb is
+	// present and not watch: a stream of a subresource (exec, attach, port-forward
+	// or log).
+	CondPAMStreamTarget Condition = "pam_stream_target"
 	// CondPAMCaptureStored: krateo.audit.content.capture is complete or
 	// terminated_at_cap: a recording was stored.
 	CondPAMCaptureStored Condition = "pam_capture_stored"
@@ -1007,9 +1013,9 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondPAMTimed, CondPAMRecordedStream, CondPAMRecorded, CondPAMSession, CondPAMCaptureStored, CondPAMObjectStored, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondPAMTimed, CondPAMRecordedStream, CondPAMRecorded, CondPAMSession, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMContainerTarget}
 
-var schemaMarkers = []string{"actor", "actor_class", "action", "verb", "method", "preview", "session", "content_object_key", "content_hash", "writer", "target"}
+var schemaMarkers = []string{"actor", "actor_class", "action", "verb", "method", "preview", "subresource", "session", "content_object_key", "content_hash", "writer", "target"}
 
 var schemaTarget = TargetRule{
 	Marker: "target",
@@ -1739,7 +1745,7 @@ var schemaKeys = []KeySpec{
 		Semconv:        "none",
 		Values:         nil,
 		Format:         "",
-		Marker:         "",
+		Marker:         "subresource",
 		Identity:       false,
 		Asserted:       false,
 		ReplacedBy:     "",
@@ -1750,13 +1756,13 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The addressed subresource (objectRef.subresource), e.g. status.",
+		Description:    "The addressed subresource (objectRef.subresource), e.g. status. On a pam.stream that is not a watch (v0.18.0) it is required: an exec, attach, port-forward or log names its subresource, or marks it subresource when it cannot.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "a subresource was addressed"},
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "a subresource was addressed"},
 			WriterController: {Level: LevelConditional, When: "a subresource was addressed"},
-			WriterPAM:        {Level: LevelConditional, When: "a subresource was addressed"},
+			WriterPAM:        {Level: LevelConditional, When: "the record is a pam.stream that is not a watch", Check: CondPAMStreamTarget, Markable: true},
 		},
 	},
 	{
@@ -2998,7 +3004,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The lowercase hex SHA-256 of the final stored bytes of the session recording, written only after the store's locked commit, so it is the hash of what is kept. It is the recording's hash, not krateo.audit.object_ref.content_sha256, which hashes the Kubernetes object a write creates or replaces. Written on the close record of a recorded stream, and absent when nothing was stored. A writer that stored a recording and cannot give its hash omits the key and names content_sha256 in krateo.audit.incomplete. pam's only (v0.18.0).",
+		Description:    "The lowercase hex SHA-256 of the final stored bytes of the session recording, written only after the store's locked commit, so it is the hash of what is kept. It is the recording's hash, not krateo.audit.object_ref.content_sha256, which hashes the Kubernetes object a write creates or replaces. Written on the close record of a recorded stream, and absent when nothing was stored. A writer that stored a recording and cannot give its hash omits the key and names content_hash in krateo.audit.incomplete. pam's only (v0.18.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},

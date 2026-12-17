@@ -356,6 +356,38 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			}
 		}
 	}
+	// A checked key with an only_when its row does not meet: made inside the
+	// only_when, with the key missing (the unmet_ column counts it there; Check
+	// does not report a key missing outside the only_when).
+	for _, d := range audit.Keys() {
+		r := d.Writers[w]
+		if r.Check == "" || !slices.ContainsFunc(rich, func(kv attribute.KeyValue) bool { return string(kv.Key) == d.Name }) {
+			continue
+		}
+		for _, o := range []audit.Condition{d.OnlyWhen, r.OnlyWhen} {
+			if o == "" || audit.Holds(o, rich) {
+				continue
+			}
+		again:
+			for _, spec := range audit.Keys() {
+				if spec.Type != audit.TypeString {
+					continue
+				}
+				values := slices.Clone(spec.Values)
+				for _, other := range audit.Writers() {
+					values = append(values, spec.Writers[other].Values...)
+				}
+				for _, v := range values {
+					if audit.Holds(o, []attribute.KeyValue{attribute.String(spec.Name, v)}) {
+						made := withValue(rich, spec.Name, v)
+						rows = append(rows, fixtureRow{"made " + string(o) + ", " + d.Name + " kept", made},
+							fixtureRow{"made " + string(o) + ", without " + d.Name, dropKeys(made, func(x string) bool { return x == d.Name })})
+						break again
+					}
+				}
+			}
+		}
+	}
 	for _, c := range audit.Conditions() {
 		if !audit.Holds(c, rich) {
 			continue // a condition this writer's rows never meet (caused, off the controller)
@@ -367,7 +399,7 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		rows = append(rows, fixtureRow{"not " + string(c) + ", dependent keys kept", f})
 		dependent := map[string]bool{}
 		for _, k := range audit.Keys() {
-			if k.Writers[w].Check == c || k.OnlyWhen == c {
+			if k.Writers[w].Check == c || k.OnlyWhen == c || k.Writers[w].OnlyWhen == c {
 				dependent[k.Name] = true
 			}
 		}
