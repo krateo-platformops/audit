@@ -4,7 +4,7 @@ title: audit — coverage
 description: The cross-component audit inventory (AUDIT-4, installer#410). Every mutating path of every Krateo component, per writer class, with its identity source, status, owner issue, and the scope, action, verb and outcomes its records carry.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, coverage, inventory]
-timestamp: 2026-11-28T00:00:00Z
+timestamp: 2026-12-17T00:00:00Z
 ---
 
 # Coverage
@@ -298,6 +298,10 @@ audit v0.16.0 adds one more `/delegate` denial reason authn will write,
 `subject_not_a_person` ([authn#165]): a verified identity-provider subject
 token that carries no user session (a service account's). It changes no
 row's status until authn writes it.
+audit v0.18.0 adds three more denial reasons authn will write on the
+namespace-scoped `/delegate` refusals, `namespace_not_allowed`,
+`namespace_unavailable` and `ttl_exceeds_policy` ([authn#207]). It changes no
+row's status until authn writes them.
 
 | component | path (what changes) | writer class | identity source | status | owner issue | scope | krateo.action | verb | outcomes |
 |---|---|---|---|---|---|---|---|---|---|
@@ -591,3 +595,4 @@ Each open question is asked on its owner's issue; the link goes to the comment. 
 [identity-lifecycle#28]: https://github.com/krateo-platformops/identity-lifecycle/pull/28
 [authn#165]: https://github.com/krateo-platformops/authn/issues/165
 [snowplow#1596]: https://github.com/krateo-platformops/snowplow/issues/1596
+[authn#207]: https://github.com/krateo-platformops/authn/issues/207

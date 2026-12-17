@@ -4,11 +4,21 @@ title: audit — log
 description: Curated history of the audit package.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, log]
-timestamp: 2026-11-28T00:00:00Z
+timestamp: 2026-12-17T00:00:00Z
 ---
 
 # Log
 
+- **2026-12-17**: v0.18.0. Additive: no record of an earlier release
+  changes, and no content hash.
+  - Three new request denial reasons for authn's refusals of a
+    namespace-scoped `/delegate` (authn#207), each on a denied record with no
+    status code:
+    `namespace_not_allowed` (`audit.DenialReasonNamespaceNotAllowed`),
+    `namespace_unavailable` (`audit.DenialReasonNamespaceUnavailable`) and
+    `ttl_exceeds_policy` (`audit.DenialReasonTtlExceedsPolicy`). authn's
+    answer to the caller does not tell the first two apart, so only the
+    record names the reason.
 - **2026-11-28**: docs only; no code, record, content hash or reason value
   changes. The gateway writer's description in `schema/v1.yaml` now names the
   count the collector releases for a hop refused before verification,
