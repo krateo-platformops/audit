@@ -1,7 +1,7 @@
 ---
 type: Usage
 title: audit — usage
-description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0 and v0.18.0, testing a writer against the schema, and checking the live table.
+description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0, v0.18.0 and v0.19.0, testing a writer against the schema, and checking the live table.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, usage]
 timestamp: 2026-12-17T00:00:00Z
@@ -671,6 +671,22 @@ and every record an earlier release wrote stays valid.
 ## Adopting v0.18.0
 
 v0.18.0 is additive: a plain bump changes no record and no content hash,
+and every record an earlier release wrote stays valid.
+
+- **authn refusing a namespace-scoped delegation** (authn#207).
+  `audit.DenialReasonNamespaceNotAllowed`, `audit.DenialReasonNamespaceUnavailable`
+  and `audit.DenialReasonTtlExceedsPolicy`, the request writer's only, each on
+  a denied record with no status code. Write `namespace_not_allowed` when the
+  delegation policy does not admit the requested namespace,
+  `namespace_unavailable` when that namespace does not exist or is
+  terminating, and `ttl_exceeds_policy` when the requested token ttl is
+  greater than the policy's maximum. authn's answer to the caller does not
+  tell the first two apart, so a caller cannot probe which namespaces exist;
+  only the record names the reason.
+
+## Adopting v0.19.0
+
+v0.19.0 is additive: a plain bump changes no record and no content hash,
 and every record an earlier release wrote stays valid. `schema_version` stays
 `"1"`.
 

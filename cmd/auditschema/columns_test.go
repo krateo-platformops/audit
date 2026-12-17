@@ -92,7 +92,7 @@ var fixtureValue = map[string]attribute.Value{
 	// another reason).
 	audit.KeyIdentityClaim: attribute.StringValue(`["oidc","https://idp.example.com/realms/krateo","00000000-0000-4000-8000-000000000001"]`),
 	audit.KeyTokenAudience: attribute.StringValue("agentiko"),
-	// v0.18.0: the pam writer's keys. The phase is per action (richRow sets
+	// v0.19.0: the pam writer's keys. The phase is per action (richRow sets
 	// it and krateo.action, for pam, to a stream's close).
 	audit.KeyRequestID:           attribute.StringValue("example-request"),
 	audit.KeyRecordPhase:         attribute.StringValue("per-action"),

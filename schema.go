@@ -152,7 +152,7 @@ type KeySpec struct {
 	// for a v0.3 key written only where it is written today (enduser.id).
 	DualWrite bool
 	// NoDualWrite lists the writers a replaced key is not written for, as the
-	// schema declares (a replaced key's override, v0.18.0: pam). Emit adds it
+	// schema declares (a replaced key's override, v0.19.0: pam). Emit adds it
 	// beside its replacement for every other writer.
 	NoDualWrite []Writer
 	// OnlyWhen, when set, is the condition the key may be written under, and

@@ -14,7 +14,7 @@ import (
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 )
 
-// v0.18.0: the pam writer's records written through Emit, recorded through
+// v0.19.0: the pam writer's records written through Emit, recorded through
 // the real SDK, each shape.
 
 const (

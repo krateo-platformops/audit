@@ -376,7 +376,7 @@ func TestParse_AuthorizationMetadataDeclaresBothKinds(t *testing.T) {
 }
 
 // A replaced key may take a writer out, and only that: not_applicable or
-// not_established for a declared writer (v0.18.0).
+// not_established for a declared writer (v0.19.0).
 func TestParse_ReplacedKeyWriterOverrides(t *testing.T) {
 	raw, err := os.ReadFile("../../schema/v1.yaml")
 	if err != nil {
@@ -434,7 +434,7 @@ func TestParse_ReplacedKeyWriterOverrides(t *testing.T) {
 	}
 }
 
-// A writer's own only_when (v0.18.0) and the standalone markers.
+// A writer's own only_when (v0.19.0) and the standalone markers.
 func TestParse_WriterOnlyWhenAndStandaloneMarkers(t *testing.T) {
 	raw, err := os.ReadFile("../../schema/v1.yaml")
 	if err != nil {

@@ -72,7 +72,7 @@ var formatCases = map[string][]struct {
 		{"name@example.com", false},
 	},
 	// v0.12.0 (audit#22).
-	// v0.18.0: the opaque key of a stored session recording.
+	// v0.19.0: the opaque key of a stored session recording.
 	FormatPAMObjectKey: {
 		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast", true},
 		{"sessions/2026/01/01/00000000-0000-4000-8000-0000000000bb.pfwd", true},
@@ -90,7 +90,7 @@ var formatCases = map[string][]struct {
 		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast/x", false},
 		{"", false},
 	},
-	// v0.18.0: a container name.
+	// v0.19.0: a container name.
 	FormatDNSLabel: {
 		{"app", true}, {"sidecar-1", true}, {"a", true}, {strings.Repeat("a", 63), true},
 		{strings.Repeat("a", 64), false}, {"App", false}, {"a_b", false}, {"-a", false}, {"a-", false}, {"a.b", false}, {"", false}, {"a\n", false}, {"alice@example.com", false},

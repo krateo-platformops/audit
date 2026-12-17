@@ -85,7 +85,7 @@ type schema struct {
 	// labels: content, as the AUDIT-4 ruling counts it.
 	AuthorizationMetadata []authorizationKey `yaml:"authorization_metadata"`
 	// StandaloneMarkers are markers no key owns: a gap of the record as a
-	// whole (v0.18.0: a pam record written without the pam writer).
+	// whole (v0.19.0: a pam record written without the pam writer).
 	StandaloneMarkers []standaloneMarker `yaml:"standalone_markers"`
 	Populations       []population       `yaml:"populations"`
 	LegacyControls    []population       `yaml:"legacy_controls"`
@@ -223,7 +223,7 @@ type requirement struct {
 	Markable bool     `yaml:"markable"`
 	Values   []string `yaml:"values"`
 	// OnlyWhen is a condition this writer may write the key under, and only
-	// under (v0.18.0): the key's own only_when holds for every writer, this
+	// under (v0.19.0): the key's own only_when holds for every writer, this
 	// one for this writer alone. Check reports the key anywhere else as
 	// unexpected.
 	OnlyWhen string `yaml:"only_when"`

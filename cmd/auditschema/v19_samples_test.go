@@ -1,6 +1,6 @@
 package main
 
-// OTLP/JSON samples of the pam writer (v0.18.0), one per shape.
+// OTLP/JSON samples of the pam writer (v0.19.0), one per shape.
 
 // A pam.request: a get of a pod.
 const pamRequest = `{"eventName":"audit","attributes":[

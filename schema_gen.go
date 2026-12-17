@@ -40,14 +40,14 @@ const (
 	// KeyOnBehalfOf is "krateo.audit.on_behalf_of.user.name". On a delegated
 	// token, the person the actor acts for (the token's sub). Read only from a
 	// signed act chain, never from baggage. Never on a public actor's record
-	// (v0.15.0): it names a person. On the pam writer (v0.18.0) only on a denied
+	// (v0.15.0): it names a person. On the pam writer (v0.19.0) only on a denied
 	// record: pam-hop refuses a delegated token (delegation_refused), and a served
 	// record carries none.
 	KeyOnBehalfOf = "krateo.audit.on_behalf_of.user.name"
 	// KeyDelegation is "krateo.audit.delegation". The signed act chain, outermost
 	// actor first and ending with the subject, each entry <class>:<subject>. A
 	// link whose class is unknown is written :<subject>. Never on a public actor's
-	// record (v0.15.0): it names people. On the pam writer (v0.18.0) only on a
+	// record (v0.15.0): it names people. On the pam writer (v0.19.0) only on a
 	// denied record, as on_behalf_of.
 	KeyDelegation = "krateo.audit.delegation"
 	// KeyImpersonatedUser is "krateo.audit.impersonated_user.name". The user the
@@ -71,7 +71,7 @@ const (
 	KeyIdentityClaim = "krateo.audit.identity.claim"
 	// KeyAction is "krateo.action". The emit site's logical action, a literal of
 	// the writer (call, export, restaction, rest.write, gateway.<backend type>).
-	// Not the verb. Required of every writer. The pam writer's (v0.18.0) are
+	// Not the verb. Required of every writer. The pam writer's (v0.19.0) are
 	// pam.request, pam.stream and pam.replay: the closed set is held through
 	// krateo.audit.record_phase, which a pam record must carry and which declares
 	// its phases for those three actions only.
@@ -140,7 +140,7 @@ const (
 	// a strict DNS-1123 subdomain, with an optional port (1 to 65535) and a path
 	// of unreserved characters only (no userinfo, query, fragment,
 	// percent-encoding, empty, `.` or `..` segment). Absent when no audience was
-	// requested, and on any other record. For the pam writer (v0.18.0) it is the
+	// requested, and on any other record. For the pam writer (v0.19.0) it is the
 	// audience the authn token the request presented was issued for, on a record
 	// that succeeded: the presented token's `aud` (which must be pam's own), never
 	// an audience pam issued. A token with no `aud` is refused (audience_missing),
@@ -169,7 +169,7 @@ const (
 	KeyObjectResource = "krateo.audit.object_ref.resource"
 	// KeyObjectSubresource is "krateo.audit.object_ref.subresource". The addressed
 	// subresource (objectRef.subresource), e.g. status. On a pam.stream that is
-	// not a watch (v0.18.0) it is required: an exec, attach, port-forward or log
+	// not a watch (v0.19.0) it is required: an exec, attach, port-forward or log
 	// names its subresource, or marks it subresource when it cannot.
 	KeyObjectSubresource = "krateo.audit.object_ref.subresource"
 	// KeyObjectName is "krateo.audit.object_ref.name". The object's name
@@ -179,7 +179,7 @@ const (
 	// exec, attach or log request targeted (the `container` query parameter), when
 	// the caller named one: a DNS-1123 label, which is what a container name is.
 	// Written only on those subresources. Absent when none was named: the
-	// apiserver then picks the pod's default container. pam's only (v0.18.0).
+	// apiserver then picks the pod's default container. pam's only (v0.19.0).
 	KeyObjectContainer = "krateo.audit.object_ref.container"
 	// KeyNamespace is "k8s.namespace.name". The object's namespace
 	// (objectRef.namespace). sse-proxy scopes tenants by it.
@@ -239,7 +239,7 @@ const (
 	// no Kubernetes object and no external endpoint (a non-resource path, as the
 	// apiserver calls it), e.g. snowplow's /debug/shadow-parity. The request
 	// writer's third target form: never beside object_ref or server.address. No
-	// query. The pam writer (v0.18.0) writes it on every record, as the path it
+	// query. The pam writer (v0.19.0) writes it on every record, as the path it
 	// served, beside the object that path names: its target is at least one of the
 	// two.
 	KeyURLPath = "url.path"
@@ -272,7 +272,7 @@ const (
 	KeyRequestReceivedTime = "krateo.request.received_time_unix_nano"
 	// KeySessionID is "session.id". The business/session correlation id from W3C
 	// baggage. A correlation key a client can set: never identity, never a policy
-	// key. The pam writer (v0.18.0) writes it as the gateway writer does, and it
+	// key. The pam writer (v0.19.0) writes it as the gateway writer does, and it
 	// is not the stream id (krateo.audit.pam.session_id). Of format session_id
 	// (v0.11.0): a writer refuses an inbound value of any other shape, with
 	// audit.ValidSessionID, before writing it. Emit never writes an invalid one.
@@ -347,7 +347,7 @@ const (
 	// collide and make a reader drop a real record). It is stable across the
 	// writer's export retries of the record, so a reader can drop a duplicate, and
 	// the open record and the close record of one stream (or watch) share it. Of
-	// format opaque_id. Never identity, never a policy key. pam's only (v0.18.0).
+	// format opaque_id. Never identity, never a policy key. pam's only (v0.19.0).
 	KeyRequestID = "krateo.audit.request_id"
 	// KeyRecordPhase is "krateo.audit.record_phase". Which record of a request
 	// this is: request, the one record of a request that is not a stream; open,
@@ -356,19 +356,19 @@ const (
 	// writes request, pam.stream writes open or close, pam.replay writes request.
 	// A value the record's action does not declare is reported as bad-enum, and
 	// any other action as not-for-action, which is also how Check refuses an
-	// action pam does not declare. pam's only (v0.18.0).
+	// action pam does not declare. pam's only (v0.19.0).
 	KeyRecordPhase = "krateo.audit.record_phase"
 	// KeyDurationMS is "krateo.audit.duration_ms". How long the request took, in
 	// milliseconds: for a request, from receipt to the last byte answered; for a
 	// stream or a watch, from open to close. Written on the request and the close
-	// record, never on the open record, which has not ended. pam's only (v0.18.0).
+	// record, never on the open record, which has not ended. pam's only (v0.19.0).
 	KeyDurationMS = "krateo.audit.duration_ms"
 	// KeyPAMSessionID is "krateo.audit.pam.session_id". The id of the exec, attach
 	// or port-forward stream. On both records of a pam.stream, and on a
 	// pam.replay, where it names the session that was fetched; anywhere else it is
 	// refused. Not session.id, which is the W3C baggage correlation id and stays
 	// what it was. An opaque id: presenting it reads nothing, as a replay is a new
-	// request that is authorised on its own. pam's only (v0.18.0).
+	// request that is authorised on its own. pam's only (v0.19.0).
 	KeyPAMSessionID = "krateo.audit.pam.session_id"
 	// KeyPAMGrantID is "krateo.audit.pam.grant_id". The approved break-glass grant
 	// that authorises the request, when the identity it came with was given by a
@@ -376,7 +376,7 @@ const (
 	// name, so it stays out of spans and ordinary log lines. Presenting it grants
 	// nothing, because access needs authn's step-up token and the client
 	// certificate is held in a Secret only the proxy reads. Absent when the
-	// identity did not come from a grant. pam's only (v0.18.0).
+	// identity did not come from a grant. pam's only (v0.19.0).
 	KeyPAMGrantID = "krateo.audit.pam.grant_id"
 	// KeyContentObjectKey is "krateo.audit.content.object_key". The opaque key of
 	// the stored recording of a session, of the form
@@ -385,7 +385,7 @@ const (
 	// Written on the close record of a recorded stream and on a pam.replay; absent
 	// when the capture failed and nothing was stored. A writer that stored a
 	// recording and cannot name it omits the key and names content_object_key in
-	// krateo.audit.incomplete. pam's only (v0.18.0).
+	// krateo.audit.incomplete. pam's only (v0.19.0).
 	KeyContentObjectKey = "krateo.audit.content.object_key"
 	// KeyContentSHA256 is "krateo.audit.content.sha256". The lowercase hex SHA-256
 	// of the final stored bytes of the session recording, written only after the
@@ -394,30 +394,30 @@ const (
 	// the Kubernetes object a write creates or replaces. Written on the close
 	// record of a recorded stream, and absent when nothing was stored. A writer
 	// that stored a recording and cannot give its hash omits the key and names
-	// content_hash in krateo.audit.incomplete. pam's only (v0.18.0).
+	// content_hash in krateo.audit.incomplete. pam's only (v0.19.0).
 	KeyContentSHA256 = "krateo.audit.content.sha256"
 	// KeyContentBytesStdin is "krateo.audit.content.bytes.stdin". The bytes the
 	// caller sent on the stream's stdin, as recorded. On the close record of a
-	// pam.stream. pam's only (v0.18.0).
+	// pam.stream. pam's only (v0.19.0).
 	KeyContentBytesStdin = "krateo.audit.content.bytes.stdin"
 	// KeyContentBytesStdout is "krateo.audit.content.bytes.stdout". The bytes the
 	// stream sent on stdout, as recorded. On the close record of a pam.stream.
-	// pam's only (v0.18.0).
+	// pam's only (v0.19.0).
 	KeyContentBytesStdout = "krateo.audit.content.bytes.stdout"
 	// KeyContentBytesStderr is "krateo.audit.content.bytes.stderr". The bytes the
 	// stream sent on stderr, as recorded. On the close record of a pam.stream.
-	// pam's only (v0.18.0).
+	// pam's only (v0.19.0).
 	KeyContentBytesStderr = "krateo.audit.content.bytes.stderr"
 	// KeyContentBytesForward is "krateo.audit.content.bytes.forward". The bytes a
 	// port-forward stream carried, as recorded. On the close record of a
-	// pam.stream. pam's only (v0.18.0).
+	// pam.stream. pam's only (v0.19.0).
 	KeyContentBytesForward = "krateo.audit.content.bytes.forward"
 	// KeyContentCapture is "krateo.audit.content.capture". How the capture of the
 	// session ended: complete, the whole session was recorded; terminated_at_cap,
 	// the session was TERMINATED by the proxy when it reached the recording's size
 	// cap, so the recording is the session up to that point and the session did
 	// not go on; failed, the recording could not be stored. On the close record of
-	// a pam.stream. pam's only (v0.18.0).
+	// a pam.stream. pam's only (v0.19.0).
 	KeyContentCapture = "krateo.audit.content.capture"
 	// KeyLegacyOutcome is "outcome". The v0.3 name of krateo.audit.outcome.
 	//
@@ -624,6 +624,15 @@ const (
 	// DenialReasonAudienceMismatch is "audience_mismatch", a
 	// krateo.audit.denial_reason value of writer request, pam.
 	DenialReasonAudienceMismatch = "audience_mismatch"
+	// DenialReasonNamespaceNotAllowed is "namespace_not_allowed", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonNamespaceNotAllowed = "namespace_not_allowed"
+	// DenialReasonNamespaceUnavailable is "namespace_unavailable", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonNamespaceUnavailable = "namespace_unavailable"
+	// DenialReasonTtlExceedsPolicy is "ttl_exceeds_policy", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonTtlExceedsPolicy = "ttl_exceeds_policy"
 	// DenialReasonKeptResourcePolicy is "kept_resource_policy", a
 	// krateo.audit.denial_reason value of writer controller.
 	DenialReasonKeptResourcePolicy = "kept_resource_policy"
@@ -1216,7 +1225,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "On a delegated token, the person the actor acts for (the token's sub). Read only from a signed act chain, never from baggage. Never on a public actor's record (v0.15.0): it names a person. On the pam writer (v0.18.0) only on a denied record: pam-hop refuses a delegated token (delegation_refused), and a served record carries none.",
+		Description:    "On a delegated token, the person the actor acts for (the token's sub). Read only from a signed act chain, never from baggage. Never on a public actor's record (v0.15.0): it names a person. On the pam writer (v0.19.0) only on a denied record: pam-hop refuses a delegated token (delegation_refused), and a served record carries none.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
@@ -1242,7 +1251,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The signed act chain, outermost actor first and ending with the subject, each entry <class>:<subject>. A link whose class is unknown is written :<subject>. Never on a public actor's record (v0.15.0): it names people. On the pam writer (v0.18.0) only on a denied record, as on_behalf_of.",
+		Description:    "The signed act chain, outermost actor first and ending with the subject, each entry <class>:<subject>. A link whose class is unknown is written :<subject>. Never on a public actor's record (v0.15.0): it names people. On the pam writer (v0.19.0) only on a denied record, as on_behalf_of.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
@@ -1372,7 +1381,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The emit site's logical action, a literal of the writer (call, export, restaction, rest.write, gateway.<backend type>). Not the verb. Required of every writer. The pam writer's (v0.18.0) are pam.request, pam.stream and pam.replay: the closed set is held through krateo.audit.record_phase, which a pam record must carry and which declares its phases for those three actions only.",
+		Description:    "The emit site's logical action, a literal of the writer (call, export, restaction, rest.write, gateway.<backend type>). Not the verb. Required of every writer. The pam writer's (v0.19.0) are pam.request, pam.stream and pam.replay: the closed set is held through krateo.audit.record_phase, which a pam record must carry and which declares its phases for those three actions only.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelRequired, Markable: true},
 			WriterGateway:    {Level: LevelRequired},
@@ -1530,7 +1539,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "Why the writer itself refused, on a denied record only: one of the closed values its writer class declares, never free text. The caller's answer can stay opaque while the audit reader gets the reason. Optional: a denied record without it conforms. A writer class with no declared value cannot write it.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch"}},
+			WriterRequest:    {Level: LevelOptional, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy"}},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
@@ -1606,7 +1615,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The audience of the token a /delegate exchange issued (on success), or the audience it refused (krateo.audit.denial_reason audience_not_allowed): a recipient's name, never an identity, of format token_audience, so never free text: a lowercase DNS-1123 subdomain, or an https URI of at most 2048 characters whose host is a strict DNS-1123 subdomain, with an optional port (1 to 65535) and a path of unreserved characters only (no userinfo, query, fragment, percent-encoding, empty, `.` or `..` segment). Absent when no audience was requested, and on any other record. For the pam writer (v0.18.0) it is the audience the authn token the request presented was issued for, on a record that succeeded: the presented token's `aud` (which must be pam's own), never an audience pam issued. A token with no `aud` is refused (audience_missing), not recorded here.",
+		Description:    "The audience of the token a /delegate exchange issued (on success), or the audience it refused (krateo.audit.denial_reason audience_not_allowed): a recipient's name, never an identity, of format token_audience, so never free text: a lowercase DNS-1123 subdomain, or an https URI of at most 2048 characters whose host is a strict DNS-1123 subdomain, with an optional port (1 to 65535) and a path of unreserved characters only (no userinfo, query, fragment, percent-encoding, empty, `.` or `..` segment). Absent when no audience was requested, and on any other record. For the pam writer (v0.19.0) it is the audience the authn token the request presented was issued for, on a record that succeeded: the presented token's `aud` (which must be pam's own), never an audience pam issued. A token with no `aud` is refused (audience_missing), not recorded here.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "the writer issued a token for a requested audience, or refused the requested audience (audience_not_allowed, always well formed: a malformed one is invalid_request)"},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -1762,7 +1771,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The addressed subresource (objectRef.subresource), e.g. status. On a pam.stream that is not a watch (v0.18.0) it is required: an exec, attach, port-forward or log names its subresource, or marks it subresource when it cannot.",
+		Description:    "The addressed subresource (objectRef.subresource), e.g. status. On a pam.stream that is not a watch (v0.19.0) it is required: an exec, attach, port-forward or log names its subresource, or marks it subresource when it cannot.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "a subresource was addressed"},
 			WriterGateway:    {Level: LevelNotEstablished},
@@ -1814,7 +1823,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The container an exec, attach or log request targeted (the `container` query parameter), when the caller named one: a DNS-1123 label, which is what a container name is. Written only on those subresources. Absent when none was named: the apiserver then picks the pod's default container. pam's only (v0.18.0).",
+		Description:    "The container an exec, attach or log request targeted (the `container` query parameter), when the caller named one: a DNS-1123 label, which is what a container name is. Written only on those subresources. Absent when none was named: the apiserver then picks the pod's default container. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -2204,7 +2213,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The path of a route the writer served that names no Kubernetes object and no external endpoint (a non-resource path, as the apiserver calls it), e.g. snowplow's /debug/shadow-parity. The request writer's third target form: never beside object_ref or server.address. No query. The pam writer (v0.18.0) writes it on every record, as the path it served, beside the object that path names: its target is at least one of the two.",
+		Description:    "The path of a route the writer served that names no Kubernetes object and no external endpoint (a non-resource path, as the apiserver calls it), e.g. snowplow's /debug/shadow-parity. The request writer's third target form: never beside object_ref or server.address. No query. The pam writer (v0.19.0) writes it on every record, as the path it served, beside the object that path names: its target is at least one of the two.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelOptional},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -2386,7 +2395,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The business/session correlation id from W3C baggage. A correlation key a client can set: never identity, never a policy key. The pam writer (v0.18.0) writes it as the gateway writer does, and it is not the stream id (krateo.audit.pam.session_id). Of format session_id (v0.11.0): a writer refuses an inbound value of any other shape, with audit.ValidSessionID, before writing it. Emit never writes an invalid one. The request writer must establish a valid id (keep a valid inbound one or mint one): with none on ctx, Emit omits the key and marks it session. For the gateway and action writers a malformed client value is refused input, not a gap: it is omitted plainly, with no marker.",
+		Description:    "The business/session correlation id from W3C baggage. A correlation key a client can set: never identity, never a policy key. The pam writer (v0.19.0) writes it as the gateway writer does, and it is not the stream id (krateo.audit.pam.session_id). Of format session_id (v0.11.0): a writer refuses an inbound value of any other shape, with audit.ValidSessionID, before writing it. Emit never writes an invalid one. The request writer must establish a valid id (keep a valid inbound one or mint one): with none on ctx, Emit omits the key and marks it session. For the gateway and action writers a malformed client value is refused input, not a gap: it is omitted plainly, with no marker.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelRequired, Markable: true},
 			WriterGateway:    {Level: LevelConditional, When: "inbound baggage carries a session_id-formatted value"},
@@ -2854,7 +2863,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The id the writer minted for the request, one per request (not the gateway's own request id: gateway correlation goes through trace context, and a client-settable value could collide and make a reader drop a real record). It is stable across the writer's export retries of the record, so a reader can drop a duplicate, and the open record and the close record of one stream (or watch) share it. Of format opaque_id. Never identity, never a policy key. pam's only (v0.18.0).",
+		Description:    "The id the writer minted for the request, one per request (not the gateway's own request id: gateway correlation goes through trace context, and a client-settable value could collide and make a reader drop a real record). It is stable across the writer's export retries of the record, so a reader can drop a duplicate, and the open record and the close record of one stream (or watch) share it. Of format opaque_id. Never identity, never a policy key. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -2880,7 +2889,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "Which record of a request this is: request, the one record of a request that is not a stream; open, the first record of a watch or a stream, written when it starts; close, the last, written when it ends. The closed set is per krateo.action: pam.request writes request, pam.stream writes open or close, pam.replay writes request. A value the record's action does not declare is reported as bad-enum, and any other action as not-for-action, which is also how Check refuses an action pam does not declare. pam's only (v0.18.0).",
+		Description:    "Which record of a request this is: request, the one record of a request that is not a stream; open, the first record of a watch or a stream, written when it starts; close, the last, written when it ends. The closed set is per krateo.action: pam.request writes request, pam.stream writes open or close, pam.replay writes request. A value the record's action does not declare is reported as bad-enum, and any other action as not-for-action, which is also how Check refuses an action pam does not declare. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -2906,7 +2915,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            minOf(0),
 		LessThan:       "",
-		Description:    "How long the request took, in milliseconds: for a request, from receipt to the last byte answered; for a stream or a watch, from open to close. Written on the request and the close record, never on the open record, which has not ended. pam's only (v0.18.0).",
+		Description:    "How long the request took, in milliseconds: for a request, from receipt to the last byte answered; for a stream or a watch, from open to close. Written on the request and the close record, never on the open record, which has not ended. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -2932,7 +2941,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The id of the exec, attach or port-forward stream. On both records of a pam.stream, and on a pam.replay, where it names the session that was fetched; anywhere else it is refused. Not session.id, which is the W3C baggage correlation id and stays what it was. An opaque id: presenting it reads nothing, as a replay is a new request that is authorised on its own. pam's only (v0.18.0).",
+		Description:    "The id of the exec, attach or port-forward stream. On both records of a pam.stream, and on a pam.replay, where it names the session that was fetched; anywhere else it is refused. Not session.id, which is the W3C baggage correlation id and stays what it was. An opaque id: presenting it reads nothing, as a replay is a new request that is authorised on its own. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -2958,7 +2967,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The approved break-glass grant that authorises the request, when the identity it came with was given by a grant. Identity: a grant's name is chosen by people and can carry a person's name, so it stays out of spans and ordinary log lines. Presenting it grants nothing, because access needs authn's step-up token and the client certificate is held in a Secret only the proxy reads. Absent when the identity did not come from a grant. pam's only (v0.18.0).",
+		Description:    "The approved break-glass grant that authorises the request, when the identity it came with was given by a grant. Identity: a grant's name is chosen by people and can carry a person's name, so it stays out of spans and ordinary log lines. Presenting it grants nothing, because access needs authn's step-up token and the client certificate is held in a Secret only the proxy reads. Absent when the identity did not come from a grant. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -2984,7 +2993,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The opaque key of the stored recording of a session, of the form sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or .pfwd (a port-forward recording). It carries no principal, namespace or pod name. Written on the close record of a recorded stream and on a pam.replay; absent when the capture failed and nothing was stored. A writer that stored a recording and cannot name it omits the key and names content_object_key in krateo.audit.incomplete. pam's only (v0.18.0).",
+		Description:    "The opaque key of the stored recording of a session, of the form sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or .pfwd (a port-forward recording). It carries no principal, namespace or pod name. Written on the close record of a recorded stream and on a pam.replay; absent when the capture failed and nothing was stored. A writer that stored a recording and cannot name it omits the key and names content_object_key in krateo.audit.incomplete. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -3010,7 +3019,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The lowercase hex SHA-256 of the final stored bytes of the session recording, written only after the store's locked commit, so it is the hash of what is kept. It is the recording's hash, not krateo.audit.object_ref.content_sha256, which hashes the Kubernetes object a write creates or replaces. Written on the close record of a recorded stream, and absent when nothing was stored. A writer that stored a recording and cannot give its hash omits the key and names content_hash in krateo.audit.incomplete. pam's only (v0.18.0).",
+		Description:    "The lowercase hex SHA-256 of the final stored bytes of the session recording, written only after the store's locked commit, so it is the hash of what is kept. It is the recording's hash, not krateo.audit.object_ref.content_sha256, which hashes the Kubernetes object a write creates or replaces. Written on the close record of a recorded stream, and absent when nothing was stored. A writer that stored a recording and cannot give its hash omits the key and names content_hash in krateo.audit.incomplete. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -3036,7 +3045,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            minOf(0),
 		LessThan:       "",
-		Description:    "The bytes the caller sent on the stream's stdin, as recorded. On the close record of a pam.stream. pam's only (v0.18.0).",
+		Description:    "The bytes the caller sent on the stream's stdin, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -3062,7 +3071,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            minOf(0),
 		LessThan:       "",
-		Description:    "The bytes the stream sent on stdout, as recorded. On the close record of a pam.stream. pam's only (v0.18.0).",
+		Description:    "The bytes the stream sent on stdout, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -3088,7 +3097,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            minOf(0),
 		LessThan:       "",
-		Description:    "The bytes the stream sent on stderr, as recorded. On the close record of a pam.stream. pam's only (v0.18.0).",
+		Description:    "The bytes the stream sent on stderr, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -3114,7 +3123,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            minOf(0),
 		LessThan:       "",
-		Description:    "The bytes a port-forward stream carried, as recorded. On the close record of a pam.stream. pam's only (v0.18.0).",
+		Description:    "The bytes a port-forward stream carried, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
@@ -3140,7 +3149,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "How the capture of the session ended: complete, the whole session was recorded; terminated_at_cap, the session was TERMINATED by the proxy when it reached the recording's size cap, so the recording is the session up to that point and the session did not go on; failed, the recording could not be stored. On the close record of a pam.stream. pam's only (v0.18.0).",
+		Description:    "How the capture of the session ended: complete, the whole session was recorded; terminated_at_cap, the session was TERMINATED by the proxy when it reached the recording's size cap, so the recording is the session up to that point and the session did not go on; failed, the recording could not be stored. On the close record of a pam.stream. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
