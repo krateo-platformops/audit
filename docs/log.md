@@ -47,14 +47,22 @@ timestamp: 2026-12-17T00:00:00Z
     `krateo.audit.approver.user.name`, and a `token.exchange` success without
     `krateo.audit.token.audience` (each unless marked `approver` or `audience`).
     An exchange success always has an approver and an audience; they are
-    required so the record proves who approved and for whom the token is. It
-    breaks nothing in practice: the only writer is authn, whose grant exchange
-    (0.74.0, released 2026-12-19) writes records only when its privileged-access
-    setting is on, which no cluster has, and whose token exchange is not
-    released.
+    required so the record proves who approved and for whom the token is. The
+    exception applies only where no released writer has records that fail it:
+    `grant.exchange` first appears in authn 0.74.0 (tagged 2026-12-19), which
+    writes it only when its privileged-access credentials namespace is set; no
+    earlier release carries it, and the only running cluster has no such
+    setting. `token.exchange` is written by authn 0.75.0 (tagged 2026-12-19),
+    off by default and set nowhere, and every success it writes carries the one
+    issued audience (a denial sets it only for `audience_not_allowed`), so the
+    audience requirement fails none of its records. The approver requirement is
+    the one authn adopts in its next release.
+  - The markers `approver` and `audience` are valid only on the request writer
+    (any other writer that lists one gets `bad-format` on the marker list).
   - Compatibility: for a generated corpus, `Check`, `RequiredKeys` and the gap
     markers of every record that does not use a new value, key or action, and `Emit`'s
-    output for each writer and for a writer-less `Emitter`, are identical to
+    output for each writer and for a writer-less `Emitter` (for events that do
+    not use the two new literals), are identical to
     v0.19.0's (`testdata/v0.19.0/differential.txt`); records authn writes today,
     with `invalid_request` as the reason, stay valid.
 - **2026-12-17**: v0.19.0. Additive: no record of an earlier release

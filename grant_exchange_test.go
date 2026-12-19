@@ -577,3 +577,40 @@ func TestDifferential_DetectsAChange(t *testing.T) {
 		t.Errorf("%d of %d request records are outside the differential", skipped, len(wantReq)/8)
 	}
 }
+
+// The markers approver and audience are the request writer's: a record of any
+// other writer that lists one is refused (bad-format on the list). Control: the
+// request writer's record lists them and conforms on the list.
+func TestGrantExchange_MarkersAreTheRequestWriters(t *testing.T) {
+	for _, m := range []string{MarkerApprover, MarkerAudience} {
+		for _, w := range []Writer{WriterGateway, WriterAction, WriterController, WriterPAM} {
+			rec := with(baseRecord(w), attribute.String(KeyIncomplete, m))
+			if vs := Check(w, rec); !slices.Contains(vs, v15v(KeyIncomplete, ReasonBadFormat)) {
+				t.Errorf("marker %s on %s: %v", m, w, vs)
+			}
+		}
+		rec := with(baseRecord(WriterRequest), attribute.String(KeyIncomplete, m))
+		if vs := Check(WriterRequest, rec); slices.Contains(vs, v15v(KeyIncomplete, ReasonBadFormat)) {
+			t.Errorf("control: marker %s on the request writer is refused: %v", m, vs)
+		}
+	}
+}
+
+// A malformed approver is marked only on a grant.exchange record; on another
+// action the value is just not written. Control: on grant.exchange it is marked.
+func TestApprover_MarkedOnlyOnAGrantExchange(t *testing.T) {
+	for _, tc := range []struct {
+		action string
+		marked bool
+	}{{ActionGrantExchange, true}, {ActionTokenExchange, false}, {"authn.delegate", false}, {"call", false}} {
+		e, rec := newEmitter(t, WithWriter(WriterRequest))
+		e.Emit(context.Background(), Event{UserName: "requester", Action: tc.action, Outcome: OutcomeSuccess, ApproverUserName: "app\x00rover"})
+		a := attrs(only(t, rec))
+		if _, ok := a[KeyApproverUserName]; ok {
+			t.Errorf("%s: a malformed approver was written", tc.action)
+		}
+		if got := strings.Contains(a[KeyIncomplete].AsString(), MarkerApprover); got != tc.marked {
+			t.Errorf("%s: approver marked = %v, want %v", tc.action, got, tc.marked)
+		}
+	}
+}

@@ -509,9 +509,10 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		attrs, refused = strictAttributes(e.writer, attrs)
 	}
 	markers := missingMarkers(e.markingWriters(attrs), attrs)
-	if ev.ApproverUserName != "" && !ValidPrintableText(ev.ApproverUserName) && (e.writer == "" || MarkerAllowed(MarkerApprover, e.writer)) {
-		// The approver is not a gap the schema can find (it is optional where
-		// it may be written), so the Emitter names it when it left a value out.
+	if ev.Action == ActionGrantExchange && ev.ApproverUserName != "" && !ValidPrintableText(ev.ApproverUserName) && (e.writer == "" || MarkerAllowed(MarkerApprover, e.writer)) {
+		// A malformed approver is left out; the gap is named only where the key
+		// could be required (a grant.exchange record). On any other action the
+		// value is simply not written.
 		markers = insertMarker(markers, MarkerApprover)
 	}
 	if e.writer != WriterPAM && ev.hasPAMFields() {

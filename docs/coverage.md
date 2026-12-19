@@ -309,7 +309,8 @@ The release after v0.19.0 adds the grant exchange and the token exchange
 `grant_expired`, `grant_revoked`, `grant_not_active`, `grant_not_approved`,
 `requester_mismatch`, `credential_grant_mismatch`) and one key,
 `krateo.audit.approver.user.name`. Until authn writes the reasons it records
-each as `invalid_request`, which stays valid. The grant exchange's key sets are
+each as `invalid_request`, which stays valid. authn's printed 31-key success set conforms except for the approver, which
+authn adds in its next release. The grant exchange's key sets are
 as authn printed them from its own emitter, each run through
 `audit.CheckRecord` for the request writer with no violation (no trace
 context; verb `create`; object `breakglass.krateo.io/v1alpha1` `grants`,
