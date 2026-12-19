@@ -1027,7 +1027,8 @@ the token exchange of authn (authn#226).
   `audit.DenialReasonGrantNotFound`, `GrantExpired`, `GrantRevoked`,
   `GrantNotActive`, `GrantNotApproved`, `RequesterMismatch` and
   `CredentialGrantMismatch`. The last four are pam's too, with the same names
-  and meanings. At a grant exchange the four reasons grant_not_found,
+  and meanings; they were `bad-enum` on the request writer and are now valid
+  there: one vocabulary for both writers. At a grant exchange the four reasons grant_not_found,
   grant_revoked, grant_expired and grant_not_active do not overlap, and the
   checks run in the order requester, revocation, expiry, state, approval, so a
   grant that fails several reports the first; the full sentence is in
@@ -1044,12 +1045,20 @@ the token exchange of authn (authn#226).
   requester), and leave it out when nobody approved. `Emit` omits a value that
   is not of its format and names the marker `approver` in
   `krateo.audit.incomplete`; the request writer is not strict, so nothing else
-  about the record changes. The key is optional where it may be written: a
-  record without it conforms.
+  about the record changes. **Required on a `grant.exchange` success** (an
+  exchanged grant was approved, so its approver is known), or omitted and
+  marked `approver`; optional on a `grant_not_approved` refusal. This is the
+  one point where a record authn writes today stops conforming: authn's
+  printed success set (31 keys) has no approver, so `Check` reports it
+  `missing` until authn adopts this release and writes the key.
 - **The token exchange's audience.** On a `token.exchange` record that issued
   its token, `krateo.audit.token.audience` is the one audience issued, as
   v0.15.0 already holds it for a delegated token: a single value of format
-  `token_audience`, never a list, and only on a success. No new rule.
+  `token_audience`, never a list, and only on a success. **Required on a
+  `token.exchange` success**, or omitted and marked `audience`
+  (`audit.MarkerAudience`); every other action's rule is as before. No
+  existing record carries `token.exchange`, so this tightens nothing that
+  exists.
 
 ## Testing a writer
 

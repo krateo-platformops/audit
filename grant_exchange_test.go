@@ -62,6 +62,12 @@ func grantExchangeSuccess() []attribute.KeyValue {
 	}
 }
 
+// grantSuccessApproved is the success set with the approver, as authn writes
+// it once it adopts this release.
+func grantSuccessApproved() []attribute.KeyValue {
+	return with(grantExchangeSuccess(), attribute.String(KeyApproverUserName, "approver"))
+}
+
 func keyNames(attrs []attribute.KeyValue) []string {
 	var out []string
 	for _, kv := range attrs {
@@ -112,7 +118,7 @@ func TestGrantExchange_AuthnPrintedKeySetsConform(t *testing.T) {
 		attrs []attribute.KeyValue
 		keys  int
 	}{
-		{"success", grantExchangeSuccess(), 31},
+		{"success once it writes the approver", grantSuccessApproved(), 32},
 		{"the earlier literal authn.pam.exchange, success", with(grantExchangeSuccess(), attribute.String(KeyAction, "authn.pam.exchange")), 31},
 		{"the earlier literal authn.pam.exchange, denied", with(grantDeniedAfterRead(DenialReasonInvalidRequest), attribute.String(KeyAction, "authn.pam.exchange")), 32},
 		{"denied after the grant was read (today invalid_request)", grantDeniedAfterRead(DenialReasonInvalidRequest), 32},
@@ -131,6 +137,15 @@ func TestGrantExchange_AuthnPrintedKeySetsConform(t *testing.T) {
 				t.Errorf("Check(request) = %v", vs)
 			}
 		})
+	}
+	// The printed success set has no approver key: it stops conforming on
+	// that one point, and conforms once authn writes the approver or marks it.
+	printed := grantExchangeSuccess()
+	if len(printed) != 31 {
+		t.Fatalf("the printed success set has %d keys", len(printed))
+	}
+	if vs := Check(WriterRequest, printed); !slices.Equal(vs, []Violation{v15v(KeyApproverUserName, ReasonMissing)}) {
+		t.Errorf("authn's printed success set: %v, want only the approver missing", vs)
 	}
 	// Control: the set is not accepted by accident. A status code beside the
 	// denial, or the success set with a key missing, is refused.
@@ -171,7 +186,7 @@ func TestGrantExchange_DenialReasons(t *testing.T) {
 				{"denied request record", WriterRequest, denied, nil},
 				{"before the grant was read", WriterRequest, grantDeniedBeforeRead(r), nil},
 				{"with a status code", WriterRequest, with(denied, attribute.Int(KeyHTTPStatusCode, 403)), []Violation{v15v(KeyHTTPStatusCode, ReasonUnexpected)}},
-				{"on a success", WriterRequest, with(grantExchangeSuccess(), attribute.String(KeyDenialReason, r)), []Violation{v15v(KeyDenialReason, ReasonUnexpected)}},
+				{"on a success", WriterRequest, with(grantSuccessApproved(), attribute.String(KeyDenialReason, r)), []Violation{v15v(KeyDenialReason, ReasonUnexpected)}},
 				{"on a failure", WriterRequest, with(grantFailedAfterRead(), attribute.String(KeyDenialReason, r)), []Violation{v15v(KeyDenialReason, ReasonUnexpected)}},
 				{"on a controller", WriterController, with(deniedRecord(baseRecord(WriterController)), attribute.String(KeyDenialReason, r)), []Violation{v15v(KeyDenialReason, ReasonBadEnum)}},
 				{"on the gateway", WriterGateway, with(deniedRecord(baseRecord(WriterGateway)), attribute.String(KeyDenialReason, r)), []Violation{v15v(KeyDenialReason, ReasonNotForWriter)}},
@@ -299,6 +314,11 @@ func TestTokenExchange_AudienceIsTheOneIssued(t *testing.T) {
 		t.Error("the description does not say what token.exchange records carry")
 	}
 	runV15(t, []v15Case{
+		{"success without the audience", WriterRequest, without(ok, KeyTokenAudience), []Violation{v15v(KeyTokenAudience, ReasonMissing)}},
+		{"success, audience marked", WriterRequest, with(without(ok, KeyTokenAudience), attribute.String(KeyIncomplete, MarkerAudience)), []Violation{v15v(KeyTokenAudience, ReasonIncomplete)}},
+		{"success with the audience", WriterRequest, ok, nil},
+		{"another action's success, no audience", WriterRequest, with(without(ok, KeyTokenAudience), attribute.String(KeyAction, "authn.delegate")), nil},
+		{"a /delegate success, no audience", WriterRequest, delegateRecord(), nil},
 		{"a list of audiences", WriterRequest, with(ok, attribute.StringSlice(KeyTokenAudience, []string{"agentiko", "other"})), []Violation{v15v(KeyTokenAudience, ReasonBadType)}},
 		{"a malformed audience", WriterRequest, with(ok, attribute.String(KeyTokenAudience, "Not An Audience")), []Violation{v15v(KeyTokenAudience, ReasonBadFormat)}},
 		{"on a failure", WriterRequest, with(asOutcome(ok, OutcomeFailure), attribute.String(KeyTokenAudience, "agentiko")), []Violation{v15v(KeyTokenAudience, ReasonUnexpected)}},
@@ -317,7 +337,7 @@ func TestApprover_Conditions(t *testing.T) {
 		t.Errorf("key: %+v", d)
 	}
 	r := d.Writers[WriterRequest]
-	if r.Level != LevelConditional || r.Format != FormatPrintableText || r.OnlyWhen != CondGrantExchangeApprover || r.Markable || r.Check != "" {
+	if r.Level != LevelConditional || r.Format != FormatPrintableText || r.OnlyWhen != CondGrantExchangeApprover || !r.Markable || r.Check != CondGrantExchangeApproved {
 		t.Errorf("request requirement: %+v", r)
 	}
 	for _, w := range []Writer{WriterGateway, WriterAction, WriterController, WriterPAM} {
@@ -327,9 +347,10 @@ func TestApprover_Conditions(t *testing.T) {
 	}
 	runV15(t, []v15Case{
 		{"success", WriterRequest, with(grantExchangeSuccess(), appr), nil},
+		{"success, approver marked", WriterRequest, with(grantExchangeSuccess(), attribute.String(KeyIncomplete, MarkerApprover)), []Violation{v15v(KeyApproverUserName, ReasonIncomplete)}},
 		{"grant_not_approved, a self-approval", WriterRequest, with(grantDeniedAfterRead(DenialReasonGrantNotApproved), appr), nil},
 		{"grant_not_approved, nobody approved", WriterRequest, grantDeniedAfterRead(DenialReasonGrantNotApproved), nil},
-		{"success, no approver", WriterRequest, grantExchangeSuccess(), nil},
+		{"success, no approver", WriterRequest, grantExchangeSuccess(), []Violation{v15v(KeyApproverUserName, ReasonMissing)}},
 		{"another denial reason", WriterRequest, with(grantDeniedAfterRead(DenialReasonGrantNotActive), appr), []Violation{v15v(KeyApproverUserName, ReasonUnexpected)}},
 		{"requester_mismatch", WriterRequest, with(grantDeniedAfterRead(DenialReasonRequesterMismatch), appr), []Violation{v15v(KeyApproverUserName, ReasonUnexpected)}},
 		{"a failure", WriterRequest, with(grantFailedAfterRead(), appr), []Violation{v15v(KeyApproverUserName, ReasonUnexpected)}},
@@ -417,23 +438,45 @@ func TestApprover_Emit(t *testing.T) {
 			}
 		}
 	}
-	// An event with no approver is marked for none, and the marker is the
-	// request writer's: no other writer may list it.
+	// A success with no approver is marked approver (the key is required
+	// there); a grant_not_approved refusal with none is not (it is optional).
 	e, rec := newEmitter(t, WithWriter(WriterRequest))
 	ev := good
 	ev.ApproverUserName = ""
 	e.Emit(context.Background(), ev)
+	if inc, ok := attrs(only(t, rec))[KeyIncomplete]; !ok || !slices.Contains(strings.Split(inc.AsString(), ","), MarkerApprover) {
+		t.Errorf("a success with no approver is not marked: %v", inc)
+	}
+	e, rec = newEmitter(t, WithWriter(WriterRequest))
+	ev.Outcome, ev.DenialReason = OutcomeDenied, DenialReasonGrantNotApproved
+	e.Emit(context.Background(), ev)
 	if inc, ok := attrs(only(t, rec))[KeyIncomplete]; ok && strings.Contains(inc.AsString(), MarkerApprover) {
-		t.Errorf("no approver given and one is marked: %s", inc.AsString())
+		t.Errorf("a grant_not_approved refusal with no approver is marked: %s", inc.AsString())
+	}
+	// token.exchange: the audience is required on a success, marked when absent.
+	e, rec = newEmitter(t, WithWriter(WriterRequest))
+	e.Emit(context.Background(), Event{UserName: "requester", Action: ActionTokenExchange, Outcome: OutcomeSuccess})
+	if inc, ok := attrs(only(t, rec))[KeyIncomplete]; !ok || !slices.Contains(strings.Split(inc.AsString(), ","), MarkerAudience) {
+		t.Errorf("a token.exchange success with no audience is not marked: %v", inc)
+	}
+	e, rec = newEmitter(t, WithWriter(WriterRequest))
+	e.Emit(context.Background(), Event{UserName: "requester", Action: ActionTokenExchange, Outcome: OutcomeSuccess, TokenAudience: "agentiko"})
+	if a := attrs(only(t, rec)); a[KeyTokenAudience].AsString() != "agentiko" || strings.Contains(a[KeyIncomplete].AsString(), MarkerAudience) {
+		t.Errorf("a token.exchange success with its audience: %v", a)
+	}
+	e, rec = newEmitter(t, WithWriter(WriterRequest))
+	e.Emit(context.Background(), Event{UserName: "requester", Action: "authn.delegate", Outcome: OutcomeSuccess})
+	if inc := attrs(only(t, rec))[KeyIncomplete]; strings.Contains(inc.AsString(), MarkerAudience) {
+		t.Errorf("a /delegate success is marked audience: %s", inc.AsString())
 	}
 	for _, w := range Writers() {
-		if got := MarkerAllowed(MarkerApprover, w); got != (w == WriterRequest) {
-			t.Errorf("MarkerAllowed(approver, %s) = %v", w, got)
+		if got := MarkerAllowed(MarkerApprover, w) && MarkerAllowed(MarkerAudience, w); got != (w == WriterRequest) {
+			t.Errorf("MarkerAllowed(approver and audience, %s) = %v", w, got)
 		}
 	}
-	// A marked, omitted approver is a record that conforms: the gap is named, not a violation.
+	// A marked, omitted approver is reported as incomplete: the gap is named.
 	withMarker := with(grantExchangeSuccess(), attribute.String(KeyIncomplete, MarkerApprover))
-	if vs := Check(WriterRequest, withMarker); len(vs) != 0 {
+	if vs := Check(WriterRequest, withMarker); !slices.Equal(vs, []Violation{v15v(KeyApproverUserName, ReasonIncomplete)}) {
 		t.Errorf("a record that names the approver gap: %v", vs)
 	}
 	// The marker beside the value it says is missing is refused.
@@ -474,16 +517,26 @@ func TestDifferential_V0190(t *testing.T) {
 	}
 	for k, w := range want {
 		g := got[k]
-		if g == w {
+		if len(g) != len(w) {
+			t.Errorf("%s: %d records here, %d in the file", k, len(g)/8, len(w)/8)
 			continue
 		}
-		n := 0
-		for i := 0; i+8 <= len(w) && i+8 <= len(g); i += 8 {
+		n, compared := 0, 0
+		for i := 0; i+8 <= len(w); i += 8 {
+			if g[i:i+8] == "--------" {
+				continue // a record that uses a new value or action: outside the differential
+			}
+			compared++
 			if w[i:i+8] != g[i:i+8] {
 				n++
 			}
 		}
-		t.Errorf("%s: %d of %d records differ from v0.19.0", k, n, len(w)/8)
+		if n > 0 {
+			t.Errorf("%s: %d of %d records differ from v0.19.0", k, n, compared)
+		}
+		if compared < len(w)/8*3/4 {
+			t.Errorf("%s: only %d of %d records compared", k, compared, len(w)/8)
+		}
 	}
 }
 

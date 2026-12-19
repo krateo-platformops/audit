@@ -472,6 +472,10 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return subresourceIs(present, "exec", "attach") && strings.HasSuffix(k, ".pfwd") || subresourceIs(present, "portforward") && strings.HasSuffix(k, ".cast"), true
 	case CondPAMContainerTarget:
 		return subresourceIs(present, "exec", "attach", "log"), true
+	case CondGrantExchangeApproved:
+		return actionIs(present, ActionGrantExchange) && strOf(present, KeyOutcome) == OutcomeSuccess, true
+	case CondAudienceExchangeIssued:
+		return actionIs(present, ActionTokenExchange) && strOf(present, KeyOutcome) == OutcomeSuccess, true
 	case CondGrantExchangeApprover:
 		if !actionIs(present, ActionGrantExchange) {
 			return false, true

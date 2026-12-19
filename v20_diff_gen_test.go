@@ -44,8 +44,17 @@ var diffNewReasons = []string{"grant_not_found", "grant_expired", "grant_revoked
 
 const diffApproverKey = "krateo.audit.approver.user.name"
 
+// diffUsesNewAction reports whether the record is one of the two exchanges,
+// whose success the release makes stricter (the audience, the approver).
+func diffUsesNewAction(action string) bool {
+	return action == "grant.exchange" || action == "token.exchange"
+}
+
 func diffUsesNewReason(attrs []attribute.KeyValue) bool {
 	for _, kv := range attrs {
+		if string(kv.Key) == "krateo.action" && diffUsesNewAction(kv.Value.Emit()) {
+			return true
+		}
 		if string(kv.Key) == "krateo.audit.denial_reason" && slices.Contains(diffNewReasons, kv.Value.Emit()) {
 			return true
 		}
@@ -150,7 +159,7 @@ func diffCorpus(t *testing.T, records, events int, mutate func([]attribute.KeyVa
 		var b strings.Builder
 		for i := 0; i < records; i++ {
 			attrs := diffRecord(rnd, w)
-			if w == WriterRequest && diffUsesNewReason(attrs) {
+			if diffUsesNewReason(attrs) {
 				b.WriteString("--------")
 				continue
 			}
@@ -175,6 +184,10 @@ func diffCorpus(t *testing.T, records, events int, mutate func([]attribute.KeyVa
 		var b strings.Builder
 		for i := 0; i < events; i++ {
 			ev := diffEvent(er)
+			if diffUsesNewAction(ev.Action) {
+				b.WriteString("--------")
+				continue
+			}
 			e.Emit(context.Background(), ev)
 			r := rec.records[len(rec.records)-1]
 			var lines []string

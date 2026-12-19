@@ -419,6 +419,20 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 	if w == audit.WriterPAM {
 		rows = append(rows, pamRows(rich)...)
 	}
+	s := attribute.String
+	if w == audit.WriterRequest {
+		// The two exchanges: the audience and the approver are required on a success.
+		ok := setKey(rich, s(audit.KeyAction, audit.ActionGrantExchange), s(audit.KeyOutcome, audit.OutcomeSuccess))
+		tok := setKey(rich, s(audit.KeyAction, audit.ActionTokenExchange), s(audit.KeyOutcome, audit.OutcomeSuccess))
+		rows = append(rows,
+			fixtureRow{"grant exchange success with its approver", ok},
+			fixtureRow{"grant exchange success, no approver", dropKeys(ok, func(k string) bool { return k == audit.KeyApproverUserName })},
+			fixtureRow{"grant exchange success, approver marked", setKey(dropKeys(ok, func(k string) bool { return k == audit.KeyApproverUserName }), s(audit.KeyIncomplete, audit.MarkerApprover))},
+			fixtureRow{"token exchange success with its audience", tok},
+			fixtureRow{"token exchange success, no audience", dropKeys(tok, func(k string) bool { return k == audit.KeyTokenAudience })},
+			fixtureRow{"another action's success, no audience", dropKeys(rich, func(k string) bool { return k == audit.KeyTokenAudience })},
+		)
+	}
 	return rows
 }
 

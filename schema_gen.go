@@ -56,11 +56,12 @@ const (
 	// (format printable_text, the rule pam's user.name has). Only on a
 	// grant.exchange record that succeeded, or that was refused as
 	// grant_not_approved; on any other action or outcome it is refused as
-	// unexpected. On grant_not_approved it is present only for a self-approval
-	// (the approver is the requester) and absent when nobody approved. A writer
-	// that cannot write a well formed value omits it and names the marker approver
-	// in krateo.audit.incomplete. Optional where it may be written: a record
-	// without it conforms.
+	// unexpected. Required on a grant.exchange success (an exchanged grant was
+	// approved, so its approver is known), or omitted and marked approver. On
+	// grant_not_approved it is optional: present only for a self-approval (the
+	// approver is the requester) and absent when nobody approved. A writer that
+	// cannot write a well formed value omits it and names the marker approver in
+	// krateo.audit.incomplete.
 	KeyApproverUserName = "krateo.audit.approver.user.name"
 	// KeyImpersonatedUser is "krateo.audit.impersonated_user.name". The user the
 	// writer impersonated (Kubernetes impersonatedUser.username).
@@ -159,12 +160,13 @@ const (
 	// of unreserved characters only (no userinfo, query, fragment,
 	// percent-encoding, empty, `.` or `..` segment). Absent when no audience was
 	// requested, and on any other record. On a token.exchange record that issued
-	// its token (the release after v0.19.0) it is the one audience the token was
-	// issued for: a single value, never a list. For the pam writer (v0.19.0) it is
-	// the audience the authn token the request presented was issued for, on a
-	// record that succeeded: the presented token's `aud` (which must be pam's
-	// own), never an audience pam issued. A token with no `aud` is refused
-	// (audience_missing), not recorded here.
+	// its token (the release after v0.19.0) it is required, or omitted and marked
+	// audience, and is the one audience the token was issued for: a single value,
+	// never a list. For the pam writer (v0.19.0) it is the audience the authn
+	// token the request presented was issued for, on a record that succeeded: the
+	// presented token's `aud` (which must be pam's own), never an audience pam
+	// issued. A token with no `aud` is refused (audience_missing), not recorded
+	// here.
 	KeyTokenAudience = "krateo.audit.token.audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// KeyHTTPStatusCode is "http.response.status_code". The status code the
 	// authority answered (Kubernetes responseStatus.code). Never on a denied
@@ -1140,6 +1142,14 @@ const (
 	// krateo.audit.denial_reason is audience_not_allowed: a token exchange that
 	// issued its token, or that refused the requested audience.
 	CondIssuedOrAudienceRefused Condition = "issued_or_audience_refused"
+	// CondGrantExchangeApproved: krateo.action is grant.exchange and
+	// krateo.audit.outcome is success: a credential bound to a grant was issued,
+	// so the grant was approved and its approver is known.
+	CondGrantExchangeApproved Condition = "grant_exchange_approved"
+	// CondAudienceExchangeIssued: krateo.action is token.exchange and
+	// krateo.audit.outcome is success: a short token bound to one audience was
+	// issued.
+	CondAudienceExchangeIssued Condition = "audience_exchange_issued"
 	// CondGrantExchangeApprover: krateo.action is grant.exchange, and
 	// krateo.audit.outcome is success or krateo.audit.denial_reason is
 	// grant_not_approved: an exchange that issued a credential bound to a grant,
@@ -1273,9 +1283,9 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApprover, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
-var schemaMarkers = []string{"actor", "actor_class", "approver", "action", "verb", "method", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
+var schemaMarkers = []string{"actor", "actor_class", "approver", "action", "verb", "method", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
 var schemaTarget = TargetRule{
 	Marker: "target",
@@ -1336,6 +1346,7 @@ var schemaActionScoped = map[Writer]bool{
 // writers that may.
 var schemaMarkerWriters = map[string][]Writer{
 	"approver":           {WriterRequest},
+	"audience":           {WriterRequest},
 	"subresource":        {WriterPAM},
 	"source_ips":         {WriterPAM},
 	"received_time":      {WriterPAM},
@@ -1551,9 +1562,9 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The username of the person who approved the grant a grant.exchange record is about, never a display name: 1 to 1000 characters with no control or format character (format printable_text, the rule pam's user.name has). Only on a grant.exchange record that succeeded, or that was refused as grant_not_approved; on any other action or outcome it is refused as unexpected. On grant_not_approved it is present only for a self-approval (the approver is the requester) and absent when nobody approved. A writer that cannot write a well formed value omits it and names the marker approver in krateo.audit.incomplete. Optional where it may be written: a record without it conforms.",
+		Description:    "The username of the person who approved the grant a grant.exchange record is about, never a display name: 1 to 1000 characters with no control or format character (format printable_text, the rule pam's user.name has). Only on a grant.exchange record that succeeded, or that was refused as grant_not_approved; on any other action or outcome it is refused as unexpected. Required on a grant.exchange success (an exchanged grant was approved, so its approver is known), or omitted and marked approver. On grant_not_approved it is optional: present only for a self-approval (the approver is the requester) and absent when nobody approved. A writer that cannot write a well formed value omits it and names the marker approver in krateo.audit.incomplete.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the grant the exchange is about has an approver", OnlyWhen: CondGrantExchangeApprover, Format: "printable_text"},
+			WriterRequest:    {Level: LevelConditional, When: "the action is grant.exchange and it succeeded (required, or marked approver); on a grant_not_approved refusal optional", Check: CondGrantExchangeApproved, Markable: true, OnlyWhen: CondGrantExchangeApprover, Format: "printable_text"},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
@@ -1904,7 +1915,7 @@ var schemaKeys = []KeySpec{
 		Semconv:        "none",
 		Values:         nil,
 		Format:         "token_audience",
-		Marker:         "",
+		Marker:         "audience",
 		Identity:       false,
 		Asserted:       false,
 		ReplacedBy:     "",
@@ -1915,9 +1926,9 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The audience of the token a /delegate exchange issued (on success), or the audience it refused (krateo.audit.denial_reason audience_not_allowed): a recipient's name, never an identity, of format token_audience, so never free text: a lowercase DNS-1123 subdomain, or an https URI of at most 2048 characters whose host is a strict DNS-1123 subdomain, with an optional port (1 to 65535) and a path of unreserved characters only (no userinfo, query, fragment, percent-encoding, empty, `.` or `..` segment). Absent when no audience was requested, and on any other record. On a token.exchange record that issued its token (the release after v0.19.0) it is the one audience the token was issued for: a single value, never a list. For the pam writer (v0.19.0) it is the audience the authn token the request presented was issued for, on a record that succeeded: the presented token's `aud` (which must be pam's own), never an audience pam issued. A token with no `aud` is refused (audience_missing), not recorded here.",
+		Description:    "The audience of the token a /delegate exchange issued (on success), or the audience it refused (krateo.audit.denial_reason audience_not_allowed): a recipient's name, never an identity, of format token_audience, so never free text: a lowercase DNS-1123 subdomain, or an https URI of at most 2048 characters whose host is a strict DNS-1123 subdomain, with an optional port (1 to 65535) and a path of unreserved characters only (no userinfo, query, fragment, percent-encoding, empty, `.` or `..` segment). Absent when no audience was requested, and on any other record. On a token.exchange record that issued its token (the release after v0.19.0) it is required, or omitted and marked audience, and is the one audience the token was issued for: a single value, never a list. For the pam writer (v0.19.0) it is the audience the authn token the request presented was issued for, on a record that succeeded: the presented token's `aud` (which must be pam's own), never an audience pam issued. A token with no `aud` is refused (audience_missing), not recorded here.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the writer issued a token for a requested audience, or refused the requested audience (audience_not_allowed, always well formed: a malformed one is invalid_request)"},
+			WriterRequest:    {Level: LevelConditional, When: "the action is token.exchange and it issued its token (required, or marked audience); otherwise the writer issued a token for a requested audience, or refused the requested audience (audience_not_allowed, always well formed: a malformed one is invalid_request)", Check: CondAudienceExchangeIssued, Markable: true},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},

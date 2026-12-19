@@ -23,16 +23,24 @@ timestamp: 2026-12-17T00:00:00Z
     `token.exchange`, each its own literal, so a reader tells them apart from
     each other and from `/delegate` records, which keep theirs. They are
     registered in `docs/schema.md`.
+  - The four reasons shared with pam (`grant_not_active`, `grant_not_approved`,
+    `requester_mismatch`, `credential_grant_mismatch`) were `bad-enum` on the
+    request writer and are now valid there: one vocabulary for both writers.
   - A new key, `krateo.audit.approver.user.name` (`Event.ApproverUserName`,
     identity): the approver's username, of format `printable_text`, the
     request writer's only, and only on a `grant.exchange` that succeeded or was
-    refused as `grant_not_approved` (the new condition
-    `grant_exchange_approver`). `Emit` omits a malformed value and names the
-    new marker `approver`.
-  - `krateo.audit.token.audience` is, on a `token.exchange` that issued its
-    token, the one audience issued. The rule is v0.15.0's; only its text says so.
+    refused as `grant_not_approved` (the condition `grant_exchange_approver`).
+    It is required on a `grant.exchange` success (condition
+    `grant_exchange_approved`), or omitted and marked `approver`; optional on
+    `grant_not_approved`. `Emit` omits a malformed value and names the marker.
+    authn's printed success set has no approver, so it stops conforming on that
+    one point until authn writes it.
+  - `krateo.audit.token.audience` is required (or omitted and marked the new
+    marker `audience`) on a `token.exchange` success (condition
+    `audience_exchange_issued`): the one audience issued. Every other action's
+    rule is as before; no existing record carries `token.exchange`.
   - Compatibility: for a generated corpus, `Check`, `RequiredKeys` and the gap
-    markers of every record that does not use a new value or key, and `Emit`'s
+    markers of every record that does not use a new value, key or action, and `Emit`'s
     output for each writer and for a writer-less `Emitter`, are identical to
     v0.19.0's (`testdata/v0.19.0/differential.txt`); records authn writes today,
     with `invalid_request` as the reason, stay valid.

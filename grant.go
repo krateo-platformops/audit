@@ -15,4 +15,7 @@ const (
 	// when its writer left krateo.audit.approver.user.name out because the
 	// value was not of its format.
 	MarkerApprover = "approver"
+	// MarkerAudience is the marker of a token.exchange success whose record
+	// lacks krateo.audit.token.audience.
+	MarkerAudience = "audience"
 )
