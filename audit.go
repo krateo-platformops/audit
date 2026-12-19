@@ -546,8 +546,9 @@ func (e *Emitter) markingWriters(attrs []attribute.KeyValue) []Writer {
 		return []Writer{e.writer}
 	}
 	// A writer-less Emitter marks what every writer that may have written
-	// the record would find a gap. A writer that declares its actions (pam)
-	// is one of them only when the record's action is one of its own.
+	// the record would find a gap. A writer scoped to its own actions (pam,
+	// schema: action_scoped) is one of them only when the record's action is
+	// one of its own; every other writer always is, as before v0.19.0.
 	action := ""
 	for _, kv := range attrs {
 		if string(kv.Key) == KeyAction && kv.Value.Type() == attribute.STRING {
@@ -556,7 +557,7 @@ func (e *Emitter) markingWriters(attrs []attribute.KeyValue) []Writer {
 	}
 	var ws []Writer
 	for _, w := range schemaWriters {
-		if d := declaredActions(w); len(d) == 0 || slices.Contains(d, action) {
+		if !ActionScoped(w) || slices.Contains(declaredActions(w), action) {
 			ws = append(ws, w)
 		}
 	}

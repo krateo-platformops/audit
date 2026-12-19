@@ -1236,6 +1236,12 @@ var schemaStrictEmit = map[Writer]bool{
 	WriterPAM: true,
 }
 
+// schemaActionScoped holds the writers whose records carry only the actions
+// they declare.
+var schemaActionScoped = map[Writer]bool{
+	WriterPAM: true,
+}
+
 // schemaMarkerWriters holds, for each marker only some writers may raise, the
 // writers that may.
 var schemaMarkerWriters = map[string][]Writer{

@@ -279,6 +279,11 @@ func MarkerAllowed(m string, w Writer) bool {
 // and builds the LogRecord body from the record, never from Event.Message.
 func StrictEmit(w Writer) bool { return schemaStrictEmit[w] }
 
+// ActionScoped reports whether writer w writes only the krateo.action literals
+// it declares (v0.19.0): an Emitter without a writer marks the gaps of w on a
+// record whose action w declares, and never on another.
+func ActionScoped(w Writer) bool { return schemaActionScoped[w] }
+
 // ScopeOrgs returns the organisations whose module paths may declare a
 // population scope: a scope is <org>/<module>/audit, except a Historical one.
 func ScopeOrgs() []string { return slices.Clone(schemaScopeOrgs) }

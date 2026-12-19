@@ -155,6 +155,11 @@ type writer struct {
 	// for this writer (v0.19.0): it omits the value and marks the gap, and
 	// builds the LogRecord body from the record instead of Event.Message.
 	StrictEmit bool `yaml:"strict_emit"`
+	// ActionScoped says the writer's records carry only the krateo.action
+	// literals it declares in per-action closed sets (v0.19.0): an Emitter
+	// that names no writer does not count it among the writers a record of
+	// another action may belong to.
+	ActionScoped bool `yaml:"action_scoped"`
 }
 
 type condition struct {
@@ -1041,6 +1046,14 @@ var schemaScopeOrgs = {{strs .ScopeOrgs}}
 // Check refuses.
 var schemaStrictEmit = map[Writer]bool{
 {{- range .Writers}}{{if .StrictEmit}}
+	{{.Go}}: true,
+{{- end}}{{end}}
+}
+
+// schemaActionScoped holds the writers whose records carry only the actions
+// they declare.
+var schemaActionScoped = map[Writer]bool{
+{{- range .Writers}}{{if .ActionScoped}}
 	{{.Go}}: true,
 {{- end}}{{end}}
 }

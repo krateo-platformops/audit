@@ -131,6 +131,7 @@ writers:
     code: P
     go: WriterPAM
     strict_emit: true
+    action_scoped: true
     description: >-
       The privileged-access proxy in front of the Kubernetes API: an
       administrator with an authn token reaches the apiserver as a short-lived
