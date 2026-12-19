@@ -997,7 +997,9 @@ func strictAttributes(w Writer, attrs []attribute.KeyValue) (kept []attribute.Ke
 		// Otherwise every reported key is forbidden by another doubtful key. A
 		// key kept only on the chance that an omitted key would have allowed it
 		// goes if its presence is all that forbids a reported key; a reported
-		// key goes only when no such key explains it.
+		// key goes only when no such key explains it. A pure cycle (A forbidden
+		// only by B, B only by A) is left with neither: both are omitted, the
+		// safe direction, and the record says so.
 		if len(omitNow) == 0 {
 			for _, e := range excused {
 				if slices.ContainsFunc(reported, func(k string) bool { return !stillForbidden(w, withoutKey(kept, e), k, reported, omitted) }) {
@@ -1006,6 +1008,7 @@ func strictAttributes(w Writer, attrs []attribute.KeyValue) (kept []attribute.Ke
 			}
 		}
 		if len(omitNow) == 0 {
+			fixedPointCycles.Add(1)
 			for _, k := range reported {
 				omitNow[k] = true
 			}
@@ -1174,6 +1177,9 @@ var (
 	jointProbeCap      = maxJointProbes
 	jointProbesLargest atomic.Int64
 	jointProbesCapped  atomic.Int64
+	// fixedPointCycles counts the rounds of strictAttributes that found no key
+	// to omit by the finer rules and omitted every reported key (a cycle).
+	fixedPointCycles atomic.Int64
 )
 
 func noteJointProbes(n int) {

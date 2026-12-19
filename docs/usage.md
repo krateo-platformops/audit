@@ -945,7 +945,16 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   omitted key allowed it never forbids a key that is valid without it), and
   if there is none either, every reported key; the next round judges what is
   left again, and the rule stops when nothing is reported. Each round only
-  removes a key, so it ends. Nothing else is omitted and nothing is altered, so no recording
+  removes a key, so it ends. The result does not depend on the order of the
+  attributes (a test shuffles them). In a pure cycle, key A forbidden only by
+  B and B only by A, neither key is valid without the other and no finer rule
+  can choose, so both are omitted (the safe direction: no value is written that
+  the record itself forbids), both are named, the record is marked and
+  `EmitChecked` returns an error. The schema as shipped produces no such pair
+  that the tests found (none in the counted corpus and the hostile fuzz, which
+  count the rounds that reach this fallback and assert it is zero), so there
+  is no row for it; the rule is stated so that one added later behaves as
+  here. Nothing else is omitted and nothing is altered, so no recording
   reference (stream id, object key, hash, capture) whose own value is valid is
   lost to another key's fault: a refusal reason on an answered stream open is
   forbidden by the outcome and forbids a stream id in turn; the reason goes
