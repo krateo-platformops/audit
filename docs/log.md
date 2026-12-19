@@ -9,6 +9,62 @@ timestamp: 2026-12-17T00:00:00Z
 
 # Log
 
+- **2026-12-19**: v0.20.0. The grant exchange and the token exchange of authn
+  (authn#226). Additive: no record of an earlier release changes, and no
+  content hash; `schema_version` stays `"1"`.
+  - The request writer gains seven denial reasons, denied records only and
+    never beside a status code: `grant_not_found`, `grant_expired`,
+    `grant_revoked`, `grant_not_active`, `grant_not_approved`,
+    `requester_mismatch` and `credential_grant_mismatch` (four are pam's too,
+    with the same names and meanings). A grant is an approval object that
+    authorises privileged access; the schema states how the first four are told
+    apart and in which order the checks run.
+  - Two `krateo.action` literals, the request writer's: `grant.exchange` and
+    `token.exchange`, each its own literal, so a reader tells them apart from
+    each other and from `/delegate` records, which keep theirs. They are
+    registered in `docs/schema.md`.
+  - The four reasons shared with pam (`grant_not_active`, `grant_not_approved`,
+    `requester_mismatch`, `credential_grant_mismatch`) were `bad-enum` on the
+    request writer and are now valid there: one vocabulary for both writers.
+  - A new key, `krateo.audit.approver.user.name` (`Event.ApproverUserName`,
+    identity): the approver's username, of format `printable_text`, the
+    request writer's only, and only on a `grant.exchange` that succeeded or was
+    refused as `grant_not_approved` (the condition `grant_exchange_approver`).
+    It is required on a `grant.exchange` success (condition
+    `grant_exchange_approved`), or omitted and marked `approver`; optional on
+    `grant_not_approved`. `Emit` omits a malformed value and names the marker.
+    authn's printed success set has no approver, so it stops conforming on that
+    one point until authn writes it.
+  - `krateo.audit.token.audience` is required (or omitted and marked the new
+    marker `audience`) on a `token.exchange` success (condition
+    `audience_exchange_issued`): the one audience issued. Every other action's
+    rule is as before; no existing record carries `token.exchange`.
+  - A deliberate, narrow exception to the rule that a minor release never makes
+    a previously valid record invalid. Under v0.18.0 and v0.19.0 the action
+    literal of a request record was free, so a record with action
+    `grant.exchange` or `token.exchange` was valid without the approver or the
+    audience. Now two shapes are not: a `grant.exchange` success without
+    `krateo.audit.approver.user.name`, and a `token.exchange` success without
+    `krateo.audit.token.audience` (each unless marked `approver` or `audience`).
+    An exchange success always has an approver and an audience; they are
+    required so the record proves who approved and for whom the token is. The
+    exception applies only where no released writer has records that fail it:
+    `grant.exchange` first appears in authn 0.74.0 (tagged 2026-12-19), which
+    writes it only when its privileged-access credentials namespace is set; no
+    earlier release carries it, and the only running cluster has no such
+    setting. `token.exchange` is written by authn 0.75.0 (tagged 2026-12-19),
+    off by default and set nowhere, and every success it writes carries the one
+    issued audience (a denial sets it only for `audience_not_allowed`), so the
+    audience requirement fails none of its records. The approver requirement is
+    the one authn adopts in its next release.
+  - The markers `approver` and `audience` are valid only on the request writer
+    (any other writer that lists one gets `bad-format` on the marker list).
+  - Compatibility: for a generated corpus, `Check`, `RequiredKeys` and the gap
+    markers of every record that does not use a new value, key or action, and `Emit`'s
+    output for each writer and for a writer-less `Emitter` (for events that do
+    not use the two new literals), are identical to
+    v0.19.0's (`testdata/v0.19.0/differential.txt`); records authn writes today,
+    with `invalid_request` as the reason, stay valid.
 - **2026-12-17**: v0.19.0. Additive: no record of an earlier release
   changes, and no content hash; `schema_version` stays `"1"`.
   - A new writer class, `pam` (`audit.WriterPAM`), for the privileged-access
