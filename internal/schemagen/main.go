@@ -633,9 +633,10 @@ func (s *schema) validate() error {
 }
 
 // validateWriterValues checks the per-writer and per-action closed sets of
-// k: a string key with no key-level values, whose sets are all per writer or
-// all per action, declared by every writer that may write the key, and by no
-// other.
+// k: a string key with no key-level values, whose sets are declared by every
+// writer that may write the key, and by no other. Each writer's sets are
+// either per writer or per action, never both; different writers of one key
+// may differ.
 func (k *key) validateWriterValues(writers []writer) error {
 	perWriter, perAction := false, false
 	for _, r := range k.Writers {
