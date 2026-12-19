@@ -1,7 +1,7 @@
 ---
 type: Usage
 title: audit — usage
-description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0, v0.18.0 and v0.19.0, testing a writer against the schema, and checking the live table.
+description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0, v0.18.0, v0.19.0 and v0.20.0, testing a writer against the schema, and checking the live table.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, usage]
 timestamp: 2026-12-17T00:00:00Z
@@ -1005,9 +1005,9 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   `github.com/krateo-agentiko`) and ends in `/audit`; only a population
   marked historical (`audit.Population.Historical`) is outside that rule.
 
-## Adopting the next release
+## Adopting v0.20.0
 
-The next release is additive: a plain bump changes no record and no content
+v0.20.0 is additive: a plain bump changes no record and no content
 hash, and every record an earlier release wrote stays valid, `invalid_request`
 records included. `schema_version` stays `"1"`. It is the grant exchange and
 the token exchange of authn (authn#226).

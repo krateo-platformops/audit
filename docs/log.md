@@ -9,7 +9,7 @@ timestamp: 2026-12-17T00:00:00Z
 
 # Log
 
-- **next release**: the grant exchange and the token exchange of authn
+- **2026-12-19**: v0.20.0. The grant exchange and the token exchange of authn
   (authn#226). Additive: no record of an earlier release changes, and no
   content hash; `schema_version` stays `"1"`.
   - The request writer gains seven denial reasons, denied records only and

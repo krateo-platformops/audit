@@ -1275,9 +1275,9 @@ keys:
       #   is the requester or is empty: a separation-of-duties failure. Only
       #   a self-approval names the approver (krateo.audit.approver.user.name).
       #   requester_mismatch: the grant's requester is not the caller.
-      #   credential_grant_mismatch: the credential presented belongs to
-      #   another grant than the one named (by UID), for example an earlier
-      #   grant of the same name.
+      #   credential_grant_mismatch: a credential already stored under the
+      #   grant's name belongs to another grant (by UID), for example an
+      #   earlier grant of the same name; an administrator must remove it.
       # pam's refusals (v0.19.0). A denied pam record is the proxy's OWN refusal,
       # made before it forwarded anything, so it carries no status code. It
       # runs no authorization check of its own (no rbac_not_allowed): an
