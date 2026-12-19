@@ -38,6 +38,16 @@ through the generated `+"`audit.Key*`"+` constants and test their records with
 	for _, w := range s.Writers {
 		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", w.ID, w.Code, cell(w.Description))
 	}
+	for _, w := range s.Writers {
+		if w.StrictEmit {
+			fmt.Fprintf(&b, "\nThe `%s` writer is **strict**: `Emit` omits a key whose own value this schema refuses for it (its type, enum, format or bounds, the writer's own format or bounds, a key it may not write, an action it declares no set for), then a key refused only for the shape of the record, but never a key refused only because a key it omitted governs it. It names each omitted key's marker in `krateo.audit.incomplete` (or the standalone marker `refused_value` for a key with no marker of its own), never strips or alters a value, and builds the LogRecord body from the record itself: `Event.Message` is not used.\n", w.ID)
+		}
+	}
+	for _, w := range s.Writers {
+		if w.ActionScoped {
+			fmt.Fprintf(&b, "\nThe `%s` writer is **action scoped**: its records carry only the `krateo.action` literals it declares in per-action closed sets. An `Emitter` that names no writer counts it among the writers that may have written a record only when the record's action is one of them.\n", w.ID)
+		}
+	}
 
 	b.WriteString(`
 ## Levels
@@ -461,8 +471,25 @@ actor: ` + "`actor`" + `). Each marker is counted under
 ` + "`krateo.audit.records.incomplete{marker}`" + `. ` + "`Check`" + ` reports such a key as
 ` + "`incomplete`" + `.
 `)
+	if len(s.StandaloneMarkers) > 0 {
+		b.WriteString("\nSome markers belong to no key: a gap of the record as a whole, which `Check` does not report as a violation.\n\n")
+		for _, m := range s.StandaloneMarkers {
+			only := ""
+			if len(m.Only) > 0 {
+				only = " (only on a `" + strings.Join(m.Only, "`, `") + "` record)"
+			}
+			fmt.Fprintf(&b, "- `%s`%s: %s\n", m.ID, only, m.Description)
+		}
+	}
 
-	b.WriteString("\n## Where each writer's records land\n\n| instrumentation scope | writer | who |\n|---|---|---|\n")
+	b.WriteString("\n## Where each writer's records land\n\nA scope is a module path under one of ")
+	for i, o := range s.ScopeOrgs {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString("`" + o + "`")
+	}
+	b.WriteString(", followed by the module and `/audit`; only a historical population is outside that rule.\n\n| instrumentation scope | writer | who |\n|---|---|---|\n")
 	for _, p := range s.Populations {
 		fmt.Fprintf(&b, "| `%s` | `%s` | %s |\n", p.Scope, p.Writer, cell(p.Who))
 	}
@@ -521,6 +548,10 @@ var actionLiterals = []actionLiteral{
 	{"controller", "composition.migrate", "core-provider moves a Composition to a CompositionDefinition's new version, relabelled and written through the new version's endpoint (core-provider@b1f9b5f, `controllers/compositiondefinitions/helpers/getters/getters.go:381`, `UpdateCompositionsVersion` through `updateCompositionWithRetry`)"},
 	{"request", "authn.username.check", "authn's `POST /usernames/check`, whether a username is free; its result is `krateo.audit.check_result`"},
 	{"request", "debug.shadowParity", "snowplow's `POST /debug/shadow-parity`, which toggles a per-process dark parity measurement; its target is the non-resource path, `url.path` (v0.12.0)"},
+	// The privileged-access proxy's actions (v0.19.0). krateo.audit.record_phase declares them, per action.
+	{"pam", "pam.request", "a request the privileged-access proxy served, one record (phase request); a Kubernetes API request, authorised by the caller's authn token and made as a short-lived client certificate"},
+	{"pam", "pam.stream", "a watch or an exec, attach or port-forward stream the proxy served: an open record and a close record (phases open and close) that share krateo.audit.request_id; the close record of an exec, attach or port-forward carries the recording's object key, hash, byte counts and capture result"},
+	{"pam", "pam.replay", "a fetch of a stored session recording, one record (phase request); krateo.audit.pam.session_id names the session and krateo.audit.content.object_key its recording"},
 }
 
 // actionReaders is the sentence naming the rules that read krateo.action,
@@ -623,6 +654,40 @@ func keyNotes(k key) string {
 	}
 	if k.OnlyWhen != "" {
 		notes = append(notes, "**Only when** `"+k.OnlyWhen+"` holds; anywhere else `Check` reports it `unexpected`.")
+	}
+	for _, w := range slices.Sorted(maps.Keys(k.Writers)) {
+		if r := k.Writers[w]; r.OnlyWhen != "" && k.ReplacedBy == "" {
+			notes = append(notes, "For the `"+w+"` writer, **only when** `"+r.OnlyWhen+"` holds; anywhere else `Check` reports it `unexpected`.")
+		}
+	}
+	for _, w := range slices.Sorted(maps.Keys(k.Writers)) {
+		if r := k.Writers[w]; r.NotWhen != "" && k.ReplacedBy == "" {
+			notes = append(notes, "For the `"+w+"` writer, **never when** `"+r.NotWhen+"` holds; there `Check` reports it `unexpected`.")
+		}
+	}
+	for _, w := range slices.Sorted(maps.Keys(k.Writers)) {
+		r := k.Writers[w]
+		if k.ReplacedBy != "" {
+			continue
+		}
+		if r.Format != "" {
+			notes = append(notes, "For the `"+w+"` writer, also of format `"+r.Format+"`.")
+		}
+		if r.Minimum != nil || r.Maximum != nil {
+			bound := ""
+			switch {
+			case r.Minimum != nil && r.Maximum != nil:
+				bound = fmt.Sprintf("from %d to %d", *r.Minimum, *r.Maximum)
+			case r.Minimum != nil:
+				bound = fmt.Sprintf("at least %d", *r.Minimum)
+			default:
+				bound = fmt.Sprintf("at most %d", *r.Maximum)
+			}
+			notes = append(notes, "For the `"+w+"` writer, "+bound+".")
+		}
+	}
+	if len(k.MarkerOnly) > 0 {
+		notes = append(notes, "Its marker `"+k.Marker+"` is only valid on a `"+strings.Join(k.MarkerOnly, "`, `")+"` record; on any other writer's, `krateo.audit.incomplete` is `bad-format`.")
 	}
 	if k.NotWhen != "" {
 		notes = append(notes, "**Never when** `"+k.NotWhen+"` holds; there `Check` reports it `unexpected`.")

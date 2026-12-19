@@ -110,6 +110,23 @@ type Requirement struct {
 	// whose values depend on the writer (krateo.audit.denial_reason). Such a
 	// key has no KeySpec.Values; Check reports any other value as bad-enum.
 	Values []string
+	// OnlyWhen, when set, is the condition this writer may write the key
+	// under, and only under: Check reports the key anywhere else on this
+	// writer's record (ReasonUnexpected). The key's own OnlyWhen holds for
+	// every writer.
+	OnlyWhen Condition
+	// NotWhen, when set, is the condition this writer never writes the key
+	// under (v0.19.0: a contradiction of the record's own keys): Check reports
+	// the key on this writer's record where it holds (ReasonUnexpected). The
+	// key's own NotWhen holds for every writer.
+	NotWhen Condition
+	// Format, when set, is a format this writer's value must also be of,
+	// beside the key's own (v0.19.0: pam's free text has no control
+	// character). Min and Max bound an int key for this writer alone; Check
+	// reports a value outside them (ReasonOutOfRange).
+	Format string
+	Min    *int64
+	Max    *int64
 	// ActionValues is the closed set per krateo.action, for a key whose
 	// values depend on the record's action (krateo.audit.check_result): the
 	// values this writer may write on a record of that action. Such a key has
@@ -146,6 +163,10 @@ type KeySpec struct {
 	// DualWrite says Emit adds this v0.3 key beside its replacement. False
 	// for a v0.3 key written only where it is written today (enduser.id).
 	DualWrite bool
+	// NoDualWrite lists the writers a replaced key is not written for, as the
+	// schema declares (a replaced key's override, v0.19.0: pam). Emit adds it
+	// beside its replacement for every other writer.
+	NoDualWrite []Writer
 	// OnlyWhen, when set, is the condition the key may be written under, and
 	// only under: Check reports the key anywhere else (ReasonUnexpected).
 	OnlyWhen Condition
@@ -199,6 +220,9 @@ type Population struct {
 	Scope  string
 	Writer Writer
 	Who    string
+	// Historical marks a scope outside the module-path rule (ScopeOrgs),
+	// kept so its rows stay selectable.
+	Historical bool
 }
 
 // CredentialTarget is a Kubernetes target that carries a credential, as a
@@ -241,6 +265,28 @@ func Writers() []Writer { return slices.Clone(schemaWriters) }
 // Markers returns every name krateo.audit.incomplete may list, in the order a
 // record lists them.
 func Markers() []string { return slices.Clone(schemaMarkers) }
+
+// MarkerAllowed reports whether a record of writer w may list marker m in
+// krateo.audit.incomplete: every marker may be listed, except one the schema
+// restricts to some writers (v0.19.0: the markers of pam's own keys).
+func MarkerAllowed(m string, w Writer) bool {
+	ws, restricted := schemaMarkerWriters[m]
+	return !restricted || slices.Contains(ws, w)
+}
+
+// StrictEmit reports whether writer w is a strict writer: Emit never writes
+// a value its own Check refuses for w, omits it and marks the gap instead,
+// and builds the LogRecord body from the record, never from Event.Message.
+func StrictEmit(w Writer) bool { return schemaStrictEmit[w] }
+
+// ActionScoped reports whether writer w writes only the krateo.action literals
+// it declares (v0.19.0): an Emitter without a writer marks the gaps of w on a
+// record whose action w declares, and never on another.
+func ActionScoped(w Writer) bool { return schemaActionScoped[w] }
+
+// ScopeOrgs returns the organisations whose module paths may declare a
+// population scope: a scope is <org>/<module>/audit, except a Historical one.
+func ScopeOrgs() []string { return slices.Clone(schemaScopeOrgs) }
 
 // Target returns the target rule.
 func Target() TargetRule {

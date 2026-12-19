@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -169,7 +170,7 @@ func TestSQL_IsGeneratedFromTheSchema(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	// One required-keys and one rules query per writer with a population.
-	for _, w := range []audit.Writer{audit.WriterRequest, audit.WriterGateway, audit.WriterController} {
+	for _, w := range []audit.Writer{audit.WriterRequest, audit.WriterGateway, audit.WriterController, audit.WriterPAM} {
 		for _, h := range []string{"-- Required keys, writer " + string(w) + ".", "-- Conditional keys, enums, closed set, target rule and W1 pairs, writer " + string(w) + "."} {
 			if !strings.Contains(sql, h) {
 				t.Errorf("no query %q", h)
@@ -184,8 +185,8 @@ func TestSQL_IsGeneratedFromTheSchema(t *testing.T) {
 	}
 	// ARRAY JOIN needs the key and marker arrays to be the same length.
 	keys := regexp.MustCompile(`WITH (\[[^\]]*\]) AS required_keys,\n\s+(\[[^\]]*\]) AS required_markers`).FindAllStringSubmatch(sql, -1)
-	if len(keys) != 3 {
-		t.Fatalf("%d required-keys queries, want 3", len(keys))
+	if len(keys) != 4 {
+		t.Fatalf("%d required-keys queries, want 4", len(keys))
 	}
 	for _, m := range keys {
 		if strings.Count(m[1], "', '") != strings.Count(m[2], "', '") {
@@ -205,13 +206,13 @@ func TestSQL_IsGeneratedFromTheSchema(t *testing.T) {
 	// each writer that has a population and may write the key.
 	onlyWhen := 0
 	for _, k := range audit.Keys() {
-		if k.OnlyWhen == "" {
+		if k.OnlyWhen == "" && !slices.ContainsFunc(audit.Writers(), func(w audit.Writer) bool { return k.Writers[w].OnlyWhen != "" }) {
 			continue
 		}
 		onlyWhen++
 		want := 0
 		for _, w := range audit.Writers() {
-			if len(scopesOf(w, false)) > 0 && k.Writers[w].Level > audit.LevelNotEstablished {
+			if len(scopesOf(w, false)) > 0 && k.Writers[w].Level > audit.LevelNotEstablished && (k.OnlyWhen != "" || k.NotWhen != "" || k.Writers[w].OnlyWhen != "") {
 				want++
 			}
 		}

@@ -1,7 +1,7 @@
 ---
 type: Usage
 title: audit — usage
-description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0 and v0.18.0, testing a writer against the schema, and checking the live table.
+description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0, v0.18.0 and v0.19.0, testing a writer against the schema, and checking the live table.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, usage]
 timestamp: 2026-12-17T00:00:00Z
@@ -683,6 +683,316 @@ and every record an earlier release wrote stays valid.
   greater than the policy's maximum. authn's answer to the caller does not
   tell the first two apart, so a caller cannot probe which namespaces exist;
   only the record names the reason.
+
+## Adopting v0.19.0
+
+v0.19.0 is additive: a plain bump changes no record and no content hash,
+and every record an earlier release wrote stays valid. `schema_version` stays
+`"1"`.
+
+- **A new writer class, `pam`** (`audit.WriterPAM`): the privileged-access
+  proxy in front of the Kubernetes API. An administrator with an authn token
+  reaches the apiserver as a short-lived client certificate. One record is
+  written per request (`krateo.action` `pam.request`, phase `request`); a
+  watch, and an exec, attach or port-forward stream, get an `open` record and
+  a `close` record (`pam.stream`) that share `krateo.audit.request_id`; a
+  fetch of a stored session recording is `pam.replay`. The actions are
+  `audit.ActionPAMRequest`, `ActionPAMStream` and `ActionPAMReplay`.
+  `krateo.audit.record_phase` is declared per action, so `Check` reports a
+  phase an action does not declare as `bad-enum`, and a pam record of any
+  other action as `not-for-action`.
+- **What a pam record carries.** The request writer's keys, with these
+  differences. Required: `user.roles`, `url.path` (the path it served, beside
+  the object that path names: pam's target is at least one of the two, not
+  exactly one), `krateo.request.received_time_unix_nano`,
+  `krateo.request.source_ips`, `krateo.audit.request_id` and
+  `krateo.audit.record_phase`; and a status code of 100 to 599 on every
+  answered record (outcome `success` or `failure`), none on a denied one. The
+  actor class is conditional and markable as for the request writer, but
+  never `public`. `krateo.audit.verb` keeps its closed set: exec, attach and
+  port-forward are `create` or `get` with `krateo.audit.object_ref.subresource`
+  `exec`, `attach` or `portforward`, which a plain `pam.request` never
+  addresses. Never written: `krateo.request.uri`, `server.address`, the
+  impersonation keys and the controller's `cause_ref` keys. pam's
+  `user.name`, `user_agent.original` and `url.path` are 1 to 1000 characters
+  with no control character; that holds for pam alone, and every other
+  writer's text is as before.
+- **Rules between keys.** The stream subresources are the Kubernetes API's
+  session-carrying stream subresources (exec, attach, portforward) plus log:
+  exec, attach, portforward and log. The set is the library's, taken from
+  Kubernetes; which of them a proxy serves is in [coverage.md](./coverage.md),
+  and serving another needs no schema release.
+  - *What the path check is for.* A pam writer records the path it sends to
+    the Kubernetes API server: a proxy served under a prefix removes its own
+    prefix before recording. The checker's tolerance of a leading prefix is a
+    courtesy for consistency checking, not a control, and a prefix that itself
+    contains an `api` or `apis` segment defeats it (the path is read from the
+    first such segment: `/api/gw/api/v1/namespaces/a/pods/p/exec` is not
+    judged as the exec of pod `p`, and the library pins that as a known
+    non-detection). The checker refuses records that contradict THEMSELVES; it
+    cannot know what really happened, and a writer that records a false path
+    is outside what a schema can catch: that is what a consumer's own tests
+    against `audit.Check` and the recording store are for.
+  - *`log` is a request or a stream.* A path that derives `log` must name
+    `log` on the record, as a `pam.request` (a plain GET) or as a `pam.stream`
+    (a followed log), and never as a watch or a replay. A `log` stream's open
+    may answer 200 or 101; an exec, attach or portforward open answers 101.
+  - *`url.path` is read as the Kubernetes API server reads it* (the schema's
+    condition `pam_path_contradicts_record`, not a match on how the path
+    ends). The object is derived from the path (`requestinfo.go` of
+    kubernetes/kubernetes at v1.31.0): the first `api` or `apis` segment
+    starts it, so a prefix is tolerated; the path is percent-decoded once,
+    slashes are collapsed and the trailing ones trimmed; core or named group,
+    then the version; an optional `namespaces/<ns>` (`status` and `finalize`
+    after it are the namespace's own subresources); the resource, name and
+    subresource; the deprecated `/watch/` and `/proxy/` forms before the
+    resource (a proxy has no subresource); whatever follows the subresource is
+    a tail (`pods/p/proxy/x/y` is the `proxy` subresource of pod `p`). A path
+    that is not a resource path (too few segments, a session path) claims
+    nothing. Then: when the derived subresource is one of the four, the
+    record must be a stream record that names it, whether or not it names any
+    object (a `pam.stream` that is not a watch whose `object_ref.subresource`
+    is that one, or marked missing; for `log` only, a `pam.request` naming
+    `log` is also allowed, as a log that is not followed is no stream), and a
+    `pam.request`, a `pam.replay` or a watch on such a path is refused; and
+    when the record names a namespace, resource, name or subresource, they
+    must equal what the path derives. There are two exceptions: the namespace
+    of a namespace object, and a name a list or watch took from a field
+    selector. The apiserver sets that name only when the verb came from the
+    method and the query (a GET or HEAD with no name, which is a list, or
+    `?watch=true`) and the selector is one `metadata.name`, so the record's
+    verb is `list` or `watch`, the path ends at the collection, and the path
+    has no deprecated `/watch/` or `/proxy/` form (those forms do not parse
+    selectors). A path with an `api` segment inside its prefix is read from
+    the first one, as the apiserver is behind the prefix.
+  - *Text and names.* A pam text key and every element of a list key are 1 to
+    1000 characters with no control or format character (C0, DEL, C1, U+2028
+    and U+2029, bidirectional and zero-width characters), and the namespace,
+    object name, resource, API group and version, the `on_behalf_of` name, the
+    `user.roles` elements and the `source_ips` have their own formats
+    (Kubernetes names, an IP address). `user.roles` is conditional on the
+    token carrying groups (a pam token has no groups claim), so a record
+    without it is valid; `source_ips` and the received time are markable.
+  - *Status.* A `success` record has a status of 100 to 399 and a `failure`
+    one 400 to 599; 101 only on a stream; and the open record of an exec,
+    attach or portforward stream that succeeded has status 101, the protocol
+    switch that opened it. The table is in Go (`audit.StatusRanges`) and the
+    schema's text is tested against it.
+  - *Verb and method.* A record keeps the verb and the method in agreement,
+    by this one table: GET is get, list or watch; HEAD is get or head; POST is
+    create or post; PUT is update or put; PATCH is patch; DELETE is delete or
+    deletecollection; OPTIONS is options; any other method constrains no
+    verb. Beside it, a `pam.request` never has the verb `watch` (a watch is a
+    `pam.stream`), and a `pam.replay` is a read: the verb `get` and the method
+    `GET`; where its path carries a UUID, it is the record's own session id and
+    no other. The table is in Go (`audit.VerbsOfMethod`) and the schema's
+    text is tested against it.
+  - *Grant, delegation, recordings.* A `success` or `failure` record names
+    its grant (markable as `grant_id`), and a `delegation_refused` denial
+    names its delegation keys. A complete capture counts its bytes; a denied
+    stream close is refused; the nil UUID, year 0000 in the object key, and
+    the all-zero or empty-input hash of a recording that counted bytes are
+    refused.
+- **New keys, pam's only.** `krateo.audit.request_id` (stable across export
+  retries; the open and close records of one stream share it),
+  `krateo.audit.record_phase` (`request`, `open` or `close`),
+  `krateo.audit.duration_ms` (on `request` and `close`, refused on `open`),
+  `krateo.audit.pam.session_id` (the stream id, required on both records of a
+  recorded stream and on a served `pam.replay`, optional on a refused or
+  failed one; marker `stream_id`; not `session.id`, which stays the baggage
+  correlation id), `krateo.audit.pam.grant_id` (the approved break-glass
+  grant, a Kubernetes object name; **identity**, because a grant's name is
+  chosen by people, so it stays out of spans and ordinary logs; presenting it
+  grants nothing), `krateo.audit.object_ref.container` (the exec, attach or
+  log target container, a DNS-1123 label, only on those subresources), and
+  the recording's `krateo.audit.content.*` keys, written on the `close`
+  record of a recorded stream only (`object_key` also on a served
+  `pam.replay`): `object_key` (opaque, no principal, namespace or pod name;
+  its extension is `.cast` for exec and attach and `.pfwd` for port-forward,
+  and `Check` reports the other as `unexpected`), `sha256` (of the final
+  stored bytes, after the locked commit; not `object_ref.content_sha256`,
+  which hashes the Kubernetes object), `bytes.stdin`, `.stdout` and
+  `.stderr` (exec and attach only), `.forward` (port-forward only) and
+  `capture` (`complete`, `terminated_at_cap`, `failed`). A recording's bytes
+  are never in a record. A **recorded stream** is a `pam.stream` of `exec`,
+  `attach` or `portforward`. A **watch** is a `pam.stream` too, but has no
+  session id and no content: `Check` reports either on it as `unexpected`.
+  When `capture` is `complete` or `terminated_at_cap` the `object_key` and the
+  `sha256` are required, and neither may be written when it is `failed` or on
+  a denied close; a writer that cannot give one omits it and marks
+  `content_object_key` or `content_hash`, which `Check` reports `incomplete`.
+  A **served** replay (outcome `success`) must name its `object_key` the same
+  way; a refused or failed replay names no recording.
+- **Denial reasons.** A `denied` pam record is pam-hop's own refusal, made
+  before it forwarded anything, with no status code, and it always names its
+  reason (`krateo.audit.denial_reason` is required on a denied pam record: a
+  denied record with none is a forwarded refusal mislabelled). Its closed
+  set: `audience_mismatch` (the request writer's value, reused: the token's
+  `aud` names other recipients), `audience_missing` (the token has no `aud`;
+  pam-hop requires its own audience), `subject_invalid` (the token verified,
+  but its subject is missing, is not one of the proxy's users, or names an
+  empty user, or its `username` claim disagrees with it: never a signature,
+  issuer or expiry failure, which are counted and never rows; `user.name` is
+  only the verified subject's user, omitted and marked `actor` when there is
+  none), `grant_claim_invalid` (the grant claim is missing, or not a
+  Kubernetes object name), `grant_not_active` (the grant is absent, not phase
+  Active, revoked or past its expiry, or its credential Secret is absent or
+  the certificate is outside its validity. The grant's state is checked first (phase and revocation, then expiry, then approval): a grant that is not phase Active, including a pending Requested one with no approver, is grant_not_active, never grant_not_approved.),
+  `grant_not_approved` (the grant's approver is empty or is the requester: a
+  separation-of-duties failure, only for a grant that is otherwise Active and
+  unexpired. The grant's state is checked first (phase and revocation, then expiry, then approval): a grant that is not phase Active, including a pending Requested one with no approver, is grant_not_active, never grant_not_approved.),
+  `requester_mismatch` (the live grant's requester differs from the token's
+  user; `user.name` is the token's user, never the requester),
+  `credential_invalid` (the credential Secret exists but is malformed or
+  names no grant: platform-side state issued by authn, never caused by the
+  caller; the record never names the Secret), `credential_mismatch` (the
+  certificate does not match the token), `credential_grant_mismatch` (the
+  Secret names another grant than the live one: a surviving credential
+  presented for a re-created grant of the same name; security-relevant),
+  `delegation_refused` (the token carries `act`) and three refusals made
+  before any stream existed, told apart by one boundary:
+  `subresource_not_allowed` (the proxy does not allow this subresource,
+  upgrade or not), `upgrade_not_allowed` (the proxy forwards no protocol
+  upgrade on this request, whatever the protocol) and `protocol_not_allowed`
+  (an upgrade is accepted here, but not with this protocol; the protocol a
+  proxy refuses, SPDY for pam-hop, is in `docs/coverage.md`). The order a
+  proxy applies when more than one fits (subresource, then upgrade, then
+  protocol) is the consumer's behaviour and is not enforced by the library.
+  All three carry no stream id, no content, no duration and no status (each
+  present is `unexpected`) and are valid on a denied record only;
+  `protocol_not_allowed` was looser before this release's review (a stream id
+  or a duration was allowed on it) and is now the same. `subresource_not_allowed`
+  has one more rule: the record names the refused
+  refused subresource in `krateo.audit.object_ref.subresource` (required, any
+  well-formed subresource name: which one a proxy refuses is that proxy's
+  coverage), the action follows what the path derives (exec, attach and
+  portforward give a `pam.stream` record, with the phase `open`; `log` a
+  request or a stream; any other subresource, `proxy` included, a
+  `pam.request`), and it carries no stream id, no content, no duration and no
+  status; each of them present is `unexpected`. It is valid on a denied
+  record only. A strict consumer writes it with `EmitChecked`, which returns
+  nil for this shape. The claim, prefix and annotation names
+  are pam-hop's, in `docs/coverage.md`, not the schema's. There is no
+  `rbac_not_allowed`: pam-hop runs no authorization check of its own, so an
+  apiserver 403 it forwards is `outcome` failure with the apiserver's status.
+  The 503 when the audit record could not be delivered and the 500 when it
+  failed its own `Check` are failures too, never denials, and carry no
+  `krateo.audit.token.audience`. On a served record
+  `krateo.audit.token.audience` is the presented token's own `aud` (pam's
+  audience), not one pam issued. `on_behalf_of` and `delegation` are written
+  on a pam record only when denied (a delegated token is refused with
+  `delegation_refused`).
+- **Formats.** `krateo.audit.pam.session_id` is a UUID (format `uuid`);
+  `krateo.audit.content.object_key` is `sessions/YYYY/MM/DD/<uuid>.cast` or
+  `.pfwd`, the date a real calendar date (the new format `pam_object_key`,
+  `audit.ValidPAMObjectKey`), so a principal, namespace or pod name cannot be
+  in it. `request_id` is the id the writer mints, one per request (format
+  `opaque_id`); it is not the gateway's id, which a client could set:
+  correlate with the gateway through trace context. `object_ref.container`
+  is a DNS-1123 label (the new format `dns_label`), `grant_id` a Kubernetes
+  object name (`k8s_object_name`), and pam's free text `printable_text`.
+- **No v0.3 keys.** The schema now lets a replaced key take a writer out
+  (`writers: {pam: not_applicable}` on the key): pam writes none of
+  `outcome`, `enduser.id`, `k8s.resource.*` or `k8s.object.*`, `Check`
+  reports one `not-for-writer`, and `Emit` adds none for a pam Emitter. The
+  other writers' dual-write is unchanged.
+- **Incomplete is not a violation.** A pam writer that cannot establish a
+  markable key (`user.name`, `krateo.audit.actor_class`, the stream id, the
+  recording's key and hash) omits it and names its marker in
+  `krateo.audit.incomplete`: `Check` reports it `incomplete`, never
+  `missing`, so a reader can refuse a record on a violation and serve and
+  audit one that is only incomplete. A marker of pam's own keys is valid on a
+  pam record only; on another writer's it makes `krateo.audit.incomplete`
+  `bad-format`, as before v0.19.0.
+- **Write pam records with `Emit`**, from an Emitter built with
+  `audit.WithWriter(audit.WriterPAM)`. New `Event` fields: `RequestID`,
+  `RecordPhase`, `Duration` (a `*time.Duration`, written in whole
+  milliseconds; nil omits the key, as an open record must), `Container`,
+  `PAM` (`SessionID`, `GrantID`) and `Content` (`ObjectKey`, `SHA256`,
+  `Capture`, and `Bytes`, whose four counts are `*int64`: build them with
+  `audit.Int64`, and a pointer to 0 is written). pam is a **strict** writer
+  (`audit.StrictEmit(audit.WriterPAM)`): Emit omits keys by this rule, in
+  order. First pass, on the record as given: every key whose own value Check
+  refuses (a key not in the schema or not for pam, a path with a query, a
+  container name that is a command, a grant that is a token, a status out of
+  range, a verb or capture outside its set, a control character in a name or
+  user agent, a stream id, object key or hash that is not of its format), and
+  a value of a per-action key that no action at all allows. Second pass, on
+  what remains: every key Check reports `unexpected` or `not-for-action`,
+  that is a key the rest of the record forbids (content on an open record, a
+  status beside a denial, a status that contradicts the outcome, a path that
+  contradicts the record), EXCEPT a key that is forbidden only because a
+  first-pass omission changed what forbids it (the action was omitted, or a
+  condition that governs the key decides otherwise for some values the omitted
+  keys could have had): that key is kept, the record is written not
+  conforming with the gap marked, and `EmitChecked` returns an error. Nothing
+  else is omitted, nothing is altered, and no third pass runs, so no recording
+  reference (stream id, object key, hash, capture) whose own value is valid is
+  lost to another key's fault.
+  The search for "a condition decides otherwise for some values the omitted
+  keys could have had" varies only the omitted keys the condition actually
+  reads: it starts from what the condition reads with every omitted key absent,
+  tries every combination of values for those keys (absent, the original
+  value, each value the schema names for the key), and adds any omitted key
+  that a tried combination makes the condition read, until it reads nothing
+  new. A key the condition never reads cannot change its answer (every read
+  goes through `internal/record`). It is bounded, as a backstop, at
+  20000 combinations (the constant `maxJointProbes`): past the bound the key is
+  KEPT, the record is written not conforming with the gap marked, and
+  `EmitChecked` returns an error. A test fails if any event of the counted
+  corpus or of the fuzz corpus reaches the bound, and another keeps this number
+  in step with the constant.
+  The keys whose standing depends on another key's value, and what stays
+  when that key is the one omitted: `record_phase` (the action: a phase some
+  action allows stays, one no action allows goes), `duration_ms` (the
+  phase), `pam.session_id` (action, subresource), `content.*` (phase,
+  subresource, outcome, capture; the object key and hash also the
+  capture), `object_ref.container` (subresource), `object_ref.subresource`
+  (action, verb), `http.response.status_code` (outcome, action, phase),
+  `url.path` (the object keys, verb, action) and `verb` (method, action):
+  each stays when a key it depends on is omitted for a bad value of its own.
+  `TestEmitPAM_KeysScopedByAnOmittedKeyStay` has one record for each case, and
+  `TestEmitPAM_NoTrueRecordingReferenceIsDroppedForAnotherFault` counts the
+  references over a corpus of faulted events, and none is lost but to its own
+  refusal.
+  Each omitted key is named in `krateo.audit.incomplete`: by the key's own
+  marker when the key has one (`actor`, `verb`, `subresource`, `stream_id`,
+  `content_object_key`, `content_hash`, `grant_id`, ...) and by the
+  standalone marker `refused_value` when it has none. The record then may not
+  conform: `Check` reports the omitted key `incomplete` or `missing`, and
+  a key kept for that reason `unexpected`, never a bad value. The LogRecord
+  body of a pam record is built by Emit from the record (action, phase, verb,
+  outcome, denial reason, status), and `Event.Message` is ignored, so a
+  command line cannot reach the log through it. Emit keeps its other
+  guarantees: it never drops a record, and a missing `user.name` or actor
+  class is omitted and marked (and counted). An Emitter that does not declare
+  `WriterPAM` but is given pam fields still writes the record, with the v0.3
+  keys, and marks it `writer` in `krateo.audit.incomplete`: declare the
+  writer. Test an emit site with
+  `audittest.AssertConformant(t, audit.WriterPAM, r)`,
+  `AssertRequiredKeysDetected` and `AssertEnumsDetected`.
+  An `Emitter` that does not declare the pam writer is not strict, even when
+  it is given pam fields: it writes what it is given, as before.
+- **A strict consumer calls `EmitChecked` and fails closed.**
+  `EmitChecked(ctx, ev) error` runs exactly the code of `Emit` and writes the
+  same record; `Emit` discards what `EmitChecked` returns and its signature
+  and behaviour are unchanged. For a strict writer the error is non-nil
+  (an `*audit.EmitError`) when a key was refused and omitted, or when the
+  record written does not conform for a reason other than a gap (`missing`,
+  `incomplete`). The error names keys and reasons and never a value: a refused
+  value may be the secret. The record is written all the same, with the gap
+  marked. A consumer that must not serve on a record that does not conform
+  calls `EmitChecked` and fails the request closed on a non-nil error. For a
+  writer that is not strict `EmitChecked` always returns nil in this release:
+  nil there does not mean the record conforms, it means nothing was checked;
+  run `audit.Check` for that.
+  `auditschema check -writer pam` only verifies records already written; it
+  is not a way to write them. `auditschema sql` generates the live queries
+  for a scope (see the coverage table for the scope a consumer uses).
+- **Population scopes.** A scope is a module path under an organisation the
+  schema lists (`audit.ScopeOrgs()`: `github.com/krateo-platformops`,
+  `github.com/krateo-agentiko`) and ends in `/audit`; only a population
+  marked historical (`audit.Population.Historical`) is outside that rule.
 
 ## Testing a writer
 
