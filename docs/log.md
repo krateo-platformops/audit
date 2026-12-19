@@ -39,6 +39,19 @@ timestamp: 2026-12-17T00:00:00Z
     marker `audience`) on a `token.exchange` success (condition
     `audience_exchange_issued`): the one audience issued. Every other action's
     rule is as before; no existing record carries `token.exchange`.
+  - A deliberate, narrow exception to the rule that a minor release never makes
+    a previously valid record invalid. Under v0.18.0 and v0.19.0 the action
+    literal of a request record was free, so a record with action
+    `grant.exchange` or `token.exchange` was valid without the approver or the
+    audience. Now two shapes are not: a `grant.exchange` success without
+    `krateo.audit.approver.user.name`, and a `token.exchange` success without
+    `krateo.audit.token.audience` (each unless marked `approver` or `audience`).
+    An exchange success always has an approver and an audience; they are
+    required so the record proves who approved and for whom the token is. It
+    breaks nothing in practice: the only writer is authn, whose grant exchange
+    (0.74.0, released 2026-12-19) writes records only when its privileged-access
+    setting is on, which no cluster has, and whose token exchange is not
+    released.
   - Compatibility: for a generated corpus, `Check`, `RequiredKeys` and the gap
     markers of every record that does not use a new value, key or action, and `Emit`'s
     output for each writer and for a writer-less `Emitter`, are identical to
