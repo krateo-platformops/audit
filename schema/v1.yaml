@@ -391,11 +391,16 @@ formats:
   # Unreleased (identity-lifecycle#100).
   - id: group_path
     go: GroupPath
-    pattern: '^/[^\x00-\x1f\x7f-\x9f\x{200b}-\x{200f}\x{2028}-\x{202e}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{feff}]{1,999}$'
     description: >-
-      the full path of a group: `/` and 1 to 999 more characters (1000 at
-      most, the bound printable_text and url_path already use), none a
-      control or format character (the set printable_text refuses). A bare
+      the full path of a group: `/`, then one or more non-empty segments each
+      followed by `/` except the last, so no trailing `/` and no empty
+      segment (`//`); valid UTF-8; at most 1000 characters in all (the bound
+      printable_text and url_path already use); no character of the Unicode
+      categories Cc (control: C0, DEL, C1), Cf (format: soft hyphen,
+      zero-width and directional marks, bidirectional embeddings, overrides
+      and isolates, the word joiner and invisible operators, the byte order
+      mark, the tag characters), Zl or Zp (line and paragraph separators).
+      Nested paths, spaces, letters of any script and dashes are kept. A bare
       name, which two groups may share, does not start with `/` and is
       refused; so is `/` alone, which names no group.
   - id: k8s_name_segment
@@ -1384,6 +1389,7 @@ keys:
     identity: true
     format: group_path
     marker: membership_group
+    marker_only: [controller]
     only_when: membership_change
     description: >-
       The group the action added the affected user to or removed them from,
@@ -1393,17 +1399,21 @@ keys:
       names the group by itself: the object that asked for the change may be
       gone when the record is read (a deleted membership). Only on the
       actions membership.join and membership.leave (a user was added to, or
-      removed from, a group), and required on them. It is not the member
+      removed from, a group). On them the controller writer SHOULD write it;
+      it is optional in this release (a later release may require it), so a
+      record of those actions without it conforms. It is not the member
       (that is krateo.audit.affected_user.name). It is handled as identity
       data, kept out of spans and ordinary logs, because a group path
       together with a member names a person's membership. Nothing but the
-      path: no member list, no group attributes. A value that is not a full
-      path is omitted and the marker membership_group names the gap.
+      path: no member list, no group attributes. A value that is
+      present but not a full path is omitted by Emit and the marker
+      membership_group (the controller writer's only) names the gap; an absent
+      group is no gap and is not marked.
     writers:
       request: not_applicable
       gateway: not_applicable
       action: not_applicable
-      controller: {level: conditional, when: the action is membership.join or membership.leave, check: membership_change, markable: true}
+      controller: {level: optional}
       pam: not_applicable
 
   # v0.15.0 (authn#155, the rulings on audit#37 of 2026-11-13, as amended

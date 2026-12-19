@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -34,9 +35,11 @@ func TestCheck_MembershipGroup(t *testing.T) {
 		{"allowed on membership.leave", WriterController, with(baseRecord(WriterController), attribute.String(KeyAction, ActionMembershipLeave), group), nil},
 		{"unexpected on any other action", WriterController, with(baseRecord(WriterController), group), []Violation{v(KeyMembershipGroup, ReasonUnexpected)}},
 		{"unexpected with no action", WriterController, with(without(baseRecord(WriterController), KeyAction), group), []Violation{v(KeyMembershipGroup, ReasonUnexpected), v(KeyAction, ReasonMissing)}},
-		// ...and required on them.
-		{"required on membership.join", WriterController, join(WriterController), []Violation{v(KeyMembershipGroup, ReasonMissing)}},
-		{"a marked gap is incomplete, not missing", WriterController, with(join(WriterController), attribute.String(KeyIncomplete, "membership_group")), []Violation{v(KeyMembershipGroup, ReasonIncomplete)}},
+		// ...and optional on them in this release: a record as identity-lifecycle
+		// writes it today, with no group, still conforms.
+		{"optional on membership.join (a record without it conforms)", WriterController, join(WriterController), nil},
+		{"optional on membership.leave", WriterController, with(baseRecord(WriterController), attribute.String(KeyAction, ActionMembershipLeave)), nil},
+		{"the marker is valid on a controller record", WriterController, with(join(WriterController), attribute.String(KeyIncomplete, "membership_group")), nil},
 		// The key is not written by the other writers (widening later is additive).
 		{"not on a request record", WriterRequest, with(join(WriterRequest), group), []Violation{v(KeyMembershipGroup, ReasonNotForWriter)}},
 		{"not on an action record", WriterAction, with(join(WriterAction), group), []Violation{v(KeyMembershipGroup, ReasonNotForWriter)}},
@@ -55,6 +58,45 @@ func TestCheck_MembershipGroup(t *testing.T) {
 	}
 	if k, ok := LookupKey(KeyMembershipGroup); !ok || k.Semconv != "none" || k.OnlyWhen != CondMembershipChange || k.Format != FormatGroupPath {
 		t.Errorf("LookupKey: %+v %v", k, ok)
+	}
+}
+
+// The marker membership_group is the controller writer's only: on any other
+// writer's record it is refused, as it was before it existed.
+func TestCheck_MembershipGroupMarkerIsControllerOnly(t *testing.T) {
+	bad := Violation{Key: KeyIncomplete, Reason: ReasonBadFormat}
+	for _, w := range Writers() {
+		var rec []attribute.KeyValue
+		switch w {
+		case WriterPAM:
+			rec = pamRequestRecord()
+		default:
+			rec = baseRecord(w)
+		}
+		got := Check(w, with(rec, attribute.String(KeyIncomplete, "membership_group")))
+		if has := slices.Contains(got, bad); has == (w == WriterController) {
+			t.Errorf("%s: marker membership_group, got %v; refused (%v) should be %v", w, got, has, w != WriterController)
+		}
+		if !MarkerAllowed("membership_group", w) == (w == WriterController) {
+			t.Errorf("MarkerAllowed(membership_group, %s) = %v", w, MarkerAllowed("membership_group", w))
+		}
+	}
+}
+
+// A record exactly as identity-lifecycle emits a membership today: the
+// controller writer, action membership.join, no group key. It conforms, and
+// Emit marks nothing for the absent group.
+func TestMembershipJoinWithoutGroupStillConformsAndIsNotMarked(t *testing.T) {
+	if got := Check(WriterController, with(baseRecord(WriterController), attribute.String(KeyAction, ActionMembershipJoin))); len(got) != 0 {
+		t.Errorf("Check: %v", got)
+	}
+	for _, act := range []string{ActionMembershipJoin, ActionMembershipLeave} {
+		e, rec := newEmitter(t)
+		e.Emit(spanCtx(t), Event{Action: act, AffectedUser: "example-user"})
+		a := attrs(only(t, rec))
+		if _, ok := a[KeyMembershipGroup]; ok || strings.Contains(a[KeyIncomplete].AsString(), "membership_group") {
+			t.Errorf("%s with no group: %v", act, a)
+		}
 	}
 }
 
@@ -83,27 +125,36 @@ func TestMembershipChange_Condition(t *testing.T) {
 
 // The format guard: a full group path, 1000 characters at most, no control
 // character. Check reports a violation as bad-format; Emit (the controller
-// writer is not strict) omits the value and marks the gap.
+// writer is not strict) omits a present, invalid value and marks the gap.
 func TestCheck_MembershipGroupFormat(t *testing.T) {
 	rec := func(g string) []attribute.KeyValue {
 		return with(baseRecord(WriterController), attribute.String(KeyAction, ActionMembershipLeave), attribute.String(KeyMembershipGroup, g))
 	}
 	bad := Violation{Key: KeyMembershipGroup, Reason: ReasonBadFormat}
-	for _, g := range []string{"/org-a/dev", "/dev", "/org a/dev team", "/" + strings.Repeat("a", 999)} {
+	for _, g := range []string{"/org-a/dev", "/dev", "/org a/dev team", "/a/b/c/d", "/société/équipe-ñ/日本語", "/org-a/dev_ops.1", "/" + strings.Repeat("a", 999), "/" + strings.Repeat("日", 999)} {
 		if got := Check(WriterController, rec(g)); len(got) != 0 {
 			t.Errorf("valid group %q: %v", g, got)
 		}
 	}
 	for name, g := range map[string]string{
 		"empty": "", "a bare name": "dev", "no leading slash": "org-a/dev", "the root alone": "/",
-		"too long": "/" + strings.Repeat("a", 1000), "a newline": "/org-a\n/dev", "a NUL": "/org\x00a",
+		"too long": "/" + strings.Repeat("a", 1000), "too long, multibyte": "/" + strings.Repeat("日", 1000),
+		"a trailing slash": "/org-a/dev/", "an empty segment": "/org-a//dev", "a leading double slash": "//dev",
+		"a soft hyphen": "/org\u00ada", "a tag character": "/org\U000e0041a", "a tag begin": "/org\U000e0001a", "a word joiner": "/org\u2060a",
+		"a bidi isolate": "/org\u2066a", "a BOM": "/org\ufeffa", "a line separator": "/org\u2028a", "a paragraph separator": "/org\u2029a", "an Arabic letter mark": "/org\u061ca",
+		"invalid UTF-8": "/org\xffa", "a truncated rune": "/org\xe6\x97", "a newline": "/org-a\n/dev", "a NUL": "/org\x00a",
 		"a DEL": "/org\x7fa", "a C1 control": "/org\u0085a", "a zero-width space": "/org\u200ba", "a bidi override": "/org\u202ea",
 	} {
 		got := Check(WriterController, rec(g))
 		if g == "" { // an empty value is reported as empty, whatever the key's format
 			bad = Violation{Key: KeyMembershipGroup, Reason: ReasonEmpty}
+		} else if !utf8.ValidString(g) { // Check names invalid UTF-8 before the format
+			bad = Violation{Key: KeyMembershipGroup, Reason: ReasonInvalidUTF8}
 		} else {
 			bad = Violation{Key: KeyMembershipGroup, Reason: ReasonBadFormat}
+		}
+		if ValidGroupPath(g) {
+			t.Errorf("%s (%q): ValidGroupPath is true", name, g)
 		}
 		if !slices.Contains(got, bad) {
 			t.Errorf("%s (%q): %v, want %v", name, g, got, bad)
@@ -112,7 +163,7 @@ func TestCheck_MembershipGroupFormat(t *testing.T) {
 }
 
 func TestEmit_MembershipGroupOmittedAndMarkedWhenMalformed(t *testing.T) {
-	for _, g := range []string{"", "dev", "/", "/org\na"} {
+	for _, g := range []string{"dev", "/", "/org\na", "/a/", "/a//b", "/a\xffb"} {
 		e, rec := newEmitter(t)
 		e.Emit(spanCtx(t), Event{Action: ActionMembershipJoin, AffectedUser: "example-user", MembershipGroup: g})
 		a := attrs(only(t, rec))
@@ -184,15 +235,12 @@ func TestEmit_MembershipGroupIsAdditive(t *testing.T) {
 		t.Errorf("krateo.audit.membership.group = %q", with[KeyMembershipGroup].AsString())
 	}
 	for k, v := range without {
-		if k == KeyIncomplete { // the gap marker goes away with the gap
-			continue
-		}
 		if w, ok := with[k]; !ok || w.AsString() != v.AsString() {
 			t.Errorf("attribute %s changed: %v -> %v", k, v, w)
 		}
 	}
-	if !strings.Contains(without[KeyIncomplete].AsString(), "membership_group") || strings.Contains(with[KeyIncomplete].AsString(), "membership_group") {
-		t.Errorf("incomplete: %q without the group, %q with it", without[KeyIncomplete].AsString(), with[KeyIncomplete].AsString())
+	if without[KeyIncomplete].AsString() != with[KeyIncomplete].AsString() {
+		t.Errorf("incomplete: %q without the group, %q with it (an absent group is no gap)", without[KeyIncomplete].AsString(), with[KeyIncomplete].AsString())
 	}
 	if len(with) != len(without)+1 {
 		t.Errorf("%d attributes with the group, %d without; want exactly one more", len(with), len(without))

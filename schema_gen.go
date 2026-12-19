@@ -139,12 +139,15 @@ const (
 	// membership, so the record names the group by itself: the object that asked
 	// for the change may be gone when the record is read (a deleted membership).
 	// Only on the actions membership.join and membership.leave (a user was added
-	// to, or removed from, a group), and required on them. It is not the member
-	// (that is krateo.audit.affected_user.name). It is handled as identity data,
-	// kept out of spans and ordinary logs, because a group path together with a
-	// member names a person's membership. Nothing but the path: no member list, no
-	// group attributes. A value that is not a full path is omitted and the marker
-	// membership_group names the gap.
+	// to, or removed from, a group). On them the controller writer SHOULD write
+	// it; it is optional in this release (a later release may require it), so a
+	// record of those actions without it conforms. It is not the member (that is
+	// krateo.audit.affected_user.name). It is handled as identity data, kept out
+	// of spans and ordinary logs, because a group path together with a member
+	// names a person's membership. Nothing but the path: no member list, no group
+	// attributes. A value that is present but not a full path is omitted by Emit
+	// and the marker membership_group (the controller writer's only) names the
+	// gap; an absent group is no gap and is not marked.
 	KeyMembershipGroup = "krateo.audit.membership.group"
 	// KeyTokenAudience is "krateo.audit.token.audience". The audience of the token
 	// a /delegate exchange issued (on success), or the audience it refused
@@ -814,11 +817,17 @@ const (
 	// a writer bounds for itself (v0.19.0: every text key of pam, each element of
 	// a list).
 	FormatPrintableText = "printable_text"
-	// FormatGroupPath is the format "group_path": the full path of a group: `/`
-	// and 1 to 999 more characters (1000 at most, the bound printable_text and
-	// url_path already use), none a control or format character (the set
-	// printable_text refuses). A bare name, which two groups may share, does not
-	// start with `/` and is refused; so is `/` alone, which names no group.
+	// FormatGroupPath is the format "group_path": the full path of a group: `/`,
+	// then one or more non-empty segments each followed by `/` except the last, so
+	// no trailing `/` and no empty segment (`//`); valid UTF-8; at most 1000
+	// characters in all (the bound printable_text and url_path already use); no
+	// character of the Unicode categories Cc (control: C0, DEL, C1), Cf (format:
+	// soft hyphen, zero-width and directional marks, bidirectional embeddings,
+	// overrides and isolates, the word joiner and invisible operators, the byte
+	// order mark, the tag characters), Zl or Zp (line and paragraph separators).
+	// Nested paths, spaces, letters of any script and dashes are kept. A bare
+	// name, which two groups may share, does not start with `/` and is refused; so
+	// is `/` alone, which names no group.
 	FormatGroupPath = "group_path"
 	// FormatK8sNameSegment is the format "k8s_name_segment": the name of a
 	// Kubernetes object as a URL path segment: 1 to 253 of `[A-Za-z0-9._:@=+,~-]`,
@@ -884,7 +893,6 @@ var formatPatterns = map[string]*regexp.Regexp{
 	FormatPAMObjectKey:   regexp.MustCompile("^sessions/(?:(?:0{3}[1-9]|0{2}[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})/(?:(?:0[13578]|1[02])/(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)/(?:0[1-9]|[12][0-9]|30)|02/(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:0[48]|[2468][048]|[13579][26])00)/02/29)/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(cast|pfwd)$"),
 	FormatK8sObjectName:  regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9.]{0,251}[a-z0-9])$"),
 	FormatPrintableText:  regexp.MustCompile("^[^\\x00-\\x1f\\x7f-\\x9f\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2060}-\\x{2064}\\x{2066}-\\x{2069}\\x{feff}]{1,1000}$"),
-	FormatGroupPath:      regexp.MustCompile("^/[^\\x00-\\x1f\\x7f-\\x9f\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2060}-\\x{2064}\\x{2066}-\\x{2069}\\x{feff}]{1,999}$"),
 	FormatK8sNameSegment: regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:@=+,~-]{0,252}$"),
 	FormatDNSLabel:       regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
 	FormatK8sNamespace:   regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
@@ -959,11 +967,17 @@ func ValidK8sObjectName(s string) bool { return ValidFormat(FormatK8sObjectName,
 func ValidPrintableText(s string) bool { return ValidFormat(FormatPrintableText, s) }
 
 // ValidGroupPath reports whether s is of format group_path, as Check enforces it:
-// the full path of a group: `/` and 1 to 999 more characters (1000 at most,
-// the bound printable_text and url_path already use), none a control or format
-// character (the set printable_text refuses). A bare name, which two groups
-// may share, does not start with `/` and is refused; so is `/` alone, which
-// names no group.
+// the full path of a group: `/`, then one or more non-empty segments each
+// followed by `/` except the last, so no trailing `/` and no empty segment
+// (`//`); valid UTF-8; at most 1000 characters in all (the bound
+// printable_text and url_path already use); no character of the Unicode
+// categories Cc (control: C0, DEL, C1), Cf (format: soft hyphen, zero-width
+// and directional marks, bidirectional embeddings, overrides and isolates, the
+// word joiner and invisible operators, the byte order mark, the tag
+// characters), Zl or Zp (line and paragraph separators). Nested paths, spaces,
+// letters of any script and dashes are kept. A bare name, which two groups may
+// share, does not start with `/` and is refused; so is `/` alone, which names
+// no group.
 func ValidGroupPath(s string) bool { return ValidFormat(FormatGroupPath, s) }
 
 // ValidK8sNameSegment reports whether s is of format k8s_name_segment, as Check enforces it:
@@ -1333,6 +1347,7 @@ var schemaActionScoped = map[Writer]bool{
 // schemaMarkerWriters holds, for each marker only some writers may raise, the
 // writers that may.
 var schemaMarkerWriters = map[string][]Writer{
+	"membership_group":   {WriterController},
 	"subresource":        {WriterPAM},
 	"source_ips":         {WriterPAM},
 	"received_time":      {WriterPAM},
@@ -1886,12 +1901,12 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The group the action added the affected user to or removed them from, always the full path the group holds in the system that owns it (/org-a/dev), never a bare name that two groups may share. Written on the record of the action that changes the membership, so the record names the group by itself: the object that asked for the change may be gone when the record is read (a deleted membership). Only on the actions membership.join and membership.leave (a user was added to, or removed from, a group), and required on them. It is not the member (that is krateo.audit.affected_user.name). It is handled as identity data, kept out of spans and ordinary logs, because a group path together with a member names a person's membership. Nothing but the path: no member list, no group attributes. A value that is not a full path is omitted and the marker membership_group names the gap.",
+		Description:    "The group the action added the affected user to or removed them from, always the full path the group holds in the system that owns it (/org-a/dev), never a bare name that two groups may share. Written on the record of the action that changes the membership, so the record names the group by itself: the object that asked for the change may be gone when the record is read (a deleted membership). Only on the actions membership.join and membership.leave (a user was added to, or removed from, a group). On them the controller writer SHOULD write it; it is optional in this release (a later release may require it), so a record of those actions without it conforms. It is not the member (that is krateo.audit.affected_user.name). It is handled as identity data, kept out of spans and ordinary logs, because a group path together with a member names a person's membership. Nothing but the path: no member list, no group attributes. A value that is present but not a full path is omitted by Emit and the marker membership_group (the controller writer's only) names the gap; an absent group is no gap and is not marked.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelConditional, When: "the action is membership.join or membership.leave", Check: CondMembershipChange, Markable: true},
+			WriterController: {Level: LevelOptional},
 			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},

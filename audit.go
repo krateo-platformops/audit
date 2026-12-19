@@ -509,6 +509,13 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		attrs, refused = strictAttributes(e.writer, attrs)
 	}
 	markers := missingMarkers(e.markingWriters(attrs), attrs)
+	if ev.MembershipGroup != "" && !ValidGroupPath(ev.MembershipGroup) &&
+		(ev.Action == ActionMembershipJoin || ev.Action == ActionMembershipLeave) &&
+		(e.writer == "" || MarkerAllowed("membership_group", e.writer)) {
+		// A group the Event names that is not a full path: omitted above, and
+		// the gap is named. An absent group is no gap (the key is optional).
+		markers = insertMarker(markers, "membership_group")
+	}
 	if e.writer != WriterPAM && ev.hasPAMFields() {
 		// pam fields, but not the pam writer's rules: nothing withheld the v0.3
 		// keys and no gap of pam's own was marked. Say so.
@@ -678,8 +685,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyDenialReason, ev.DenialReason)
 	add(KeyCheckResult, ev.CheckResult)
 	add(KeyAuthorizationKey, ev.AuthorizationKey)
-	// Only a full path: otherwise omitted, and the writer's own marker
-	// (membership_group) names the gap, the way Check expects it.
+	// Only a full path; a value that is not one is omitted and marked by emit.
 	if ValidGroupPath(ev.MembershipGroup) {
 		add(KeyMembershipGroup, ev.MembershipGroup)
 	}

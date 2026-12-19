@@ -19,18 +19,29 @@ timestamp: 2026-12-19T00:00:00Z
     group) and `membership.leave` (a user was removed from one)
     (`audit.ActionMembershipJoin`, `audit.ActionMembershipLeave`), and the
     condition `membership_change` that holds on them. The key is allowed only
-    on them (`only_when: membership_change`, else `unexpected`) and the
-    controller writer must write it on them (`conditional`, `check:
-    membership_change`; `request`, `action`, `gateway` and `pam` are
+    on them (`only_when: membership_change`, else `unexpected`) and is
+    optional for the controller writer there: a record of those actions
+    without it conforms, writers SHOULD write it, and a later release may
+    require it (`request`, `action`, `gateway` and `pam` are
     `not_applicable`; widening later is additive).
   - A new format, `group_path` (`audit.ValidGroupPath`, `audit.FormatGroupPath`):
-    `/` and 1 to 999 more characters, none a control or format character
-    (1000 in all, the bound `printable_text` and `url_path` already use). A
-    value of another form is `bad-format` in `Check`; `Emit` omits it and
-    marks the gap with the new marker `membership_group`. The controller
-    writer is not a strict writer: it gets the format through `Check`, as
-    before.
-  - No record of an earlier release changes, and no content hash.
+    `/` and non-empty segments (no trailing `/`, no `//`), valid UTF-8, 1000
+    characters at most (the bound `printable_text` and `url_path` already
+    use), and no control, format or line or paragraph separator character. A
+    value of another form is `bad-format` (`invalid-utf8` for invalid UTF-8)
+    in `Check`.
+  - A new marker, `membership_group`, valid on controller records only (on
+    any other writer's record it is `bad-format`, as before). `Emit` omits a
+    group that is present but not a full path, never writes a repaired form,
+    and marks the gap with it, on the two literals. An absent group is not a
+    gap and is not marked. The controller writer is not a strict writer: it
+    gets the format through `Check`, as before.
+  - What changes in `Emit` output: only a record whose action is one of the
+    two literals, and only by the marker `membership_group` when its
+    `MembershipGroup` is present and invalid (a controller or writer-less
+    Emitter); with the group valid or absent the record is the same as
+    before plus the key if written. Nothing else changes: no record of an
+    earlier release, no other action, no other writer, and no content hash.
 - **2026-12-17**: v0.19.0. Additive: no record of an earlier release
   changes, and no content hash; `schema_version` stays `"1"`.
   - A new writer class, `pam` (`audit.WriterPAM`), for the privileged-access
