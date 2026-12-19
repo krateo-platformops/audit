@@ -167,6 +167,11 @@ func subresourceFits(present *record.Record) bool {
 //     requestinfo.go of kubernetes/kubernetes at tag v1.31.0, where the name
 //     is taken from a metadata.name field selector only for a GET or HEAD
 //     that becomes list or watch.
+//     A third, one equivalence, on a denied record only: when the path carries the
+//     deprecated `/proxy/` form (which has no subresource) the record may name
+//     the subresource `proxy`, as the refusal of the same request in the
+//     subresource form does; both reach the API server's proxy handler. On a
+//     record that was not denied, the subresource is what the path derives.
 func pathContradicts(present *record.Record) bool {
 	if replayNamesOtherSession(present) {
 		return true
@@ -195,7 +200,15 @@ func pathContradicts(present *record.Record) bool {
 	if rns == "" && rres == "" && rname == "" && rsub == "" {
 		return false
 	}
-	if rres == kp.Resource && rname == kp.Name && rsub == kp.Subresource && (rns == kp.Namespace || kp.Resource == "namespaces") {
+	// The one equivalence: a refusal of the legacy proxy form (verb proxy, no
+	// subresource in the path) names the subresource proxy, as a refusal of
+	// the subresource form does: both reach the API server's proxy handler. It
+	// holds on a denied record only.
+	ksub := kp.Subresource
+	if kp.Verb == "proxy" && rsub == "proxy" && strOf(present, KeyOutcome) == OutcomeDenied {
+		ksub = "proxy"
+	}
+	if rres == kp.Resource && rname == kp.Name && rsub == ksub && (rns == kp.Namespace || kp.Resource == "namespaces") {
 		return false
 	}
 	selector := kp.Verb == "" && kp.Name == "" && kp.Subresource == "" && rname != "" && rsub == "" && rres == kp.Resource && rns == kp.Namespace

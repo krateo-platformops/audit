@@ -757,9 +757,13 @@ and every record an earlier release wrote stays valid. `schema_version` stays
     `log` is also allowed, as a log that is not followed is no stream), and a
     `pam.request`, a `pam.replay` or a watch on such a path is refused; and
     when the record names a namespace, resource, name or subresource, they
-    must equal what the path derives. There are two exceptions: the namespace
-    of a namespace object, and a name a list or watch took from a field
-    selector. The apiserver sets that name only when the verb came from the
+    must equal what the path derives. There are three exceptions: the namespace
+    of a namespace object; a denied record that names the subresource `proxy`
+    on a path in the deprecated `/proxy/` form, which has no subresource (the
+    refusal of the same request in the subresource form names `proxy`, and
+    both reach the API server's proxy handler; on a record that was not denied
+    the subresource is what the path derives, none); and a name a list or
+    watch took from a field selector. The apiserver sets that name only when the verb came from the
     method and the query (a GET or HEAD with no name, which is a list, or
     `?watch=true`) and the selector is one `metadata.name`, so the record's
     verb is `list` or `watch`, the path ends at the collection, and the path
@@ -1140,9 +1144,15 @@ valid except one that carried a path that is not canonical (below), which
   about its path. A path with a `.` or `..` segment, or an encoded `/` or `.`, was read
   segment by segment after the decode (a `..` as a name); it is now not read
   and is subject to the same two rules.
-- **The legacy proxy form** is unchanged: `/api/v1/proxy/...` and its
-  named-group equivalents derive verb `proxy` and no subresource, as the
-  Kubernetes API server's RequestInfo does.
+- **The legacy proxy form** is read as before, and exactly as the Kubernetes
+  API server's RequestInfo reads it: `/api/v1/proxy/...` and its named-group
+  equivalents derive verb `proxy` and no subresource. One equivalence is new,
+  on a DENIED record only: a refusal of a path in that form may name the
+  subresource `proxy` (a `subresource_not_allowed` refusal of it does, as the
+  refusal of the same request in the subresource form does), because both
+  forms reach the API server's proxy handler. Naming any other subresource
+  is refused as before, and so is a record that was not denied (a success or
+  a failure) that names `proxy` on a path in the deprecated form.
 
 ## Testing a writer
 

@@ -1281,9 +1281,13 @@ const (
 	// (a pam.stream that is not a watch, whose subresource is that one or is
 	// marked missing; for log only, a pam.request naming log), whether or not it
 	// names any object; or (2) the record names a namespace, resource, name or
-	// subresource and they are not what the path derives. Two exceptions: the
-	// namespace of a namespace object, and a name a list or watch took from a
-	// field selector (the record's verb is list or watch, the path ends at the
+	// subresource and they are not what the path derives. Three exceptions: the
+	// namespace of a namespace object; a denied record that names the subresource
+	// proxy on a path in the deprecated proxy form, which has no subresource (the
+	// refusal of the same request in the subresource form names proxy, and both
+	// reach the API server's proxy handler; on a record that was not denied the
+	// subresource is what the path derives); and a name a list or watch took from
+	// a field selector (the record's verb is list or watch, the path ends at the
 	// collection and has no deprecated verb form: the only case in which
 	// RequestInfo takes a name from the query).
 	CondPAMPathContradicts Condition = "pam_path_contradicts_record"

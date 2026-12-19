@@ -400,7 +400,10 @@ func pamPathContradictsSQL() string {
 	}
 	tuple.WriteString("'///')")
 	// With the deprecated proxy verb the last field is a tail, not a subresource.
-	derived := "if(match(r, " + reLit(x.Proxy) + "), replaceRegexpOne(" + tuple.String() + ", '[^/]*$', ''), " + tuple.String() + ")"
+	// The one equivalence (pam.go pathContradicts): a denied record naming the
+	// subresource proxy on the deprecated proxy form.
+	proxySub := "if(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + " AND " + sub + " = 'proxy', 'proxy', '')"
+	derived := "if(match(r, " + reLit(x.Proxy) + "), concat(replaceRegexpOne(" + tuple.String() + ", '[^/]*$', ''), " + proxySub + "), " + tuple.String() + ")"
 
 	dns, dres, dname, dsub := "extract(t, '^([^/]*)/')", "extract(t, '^[^/]*/([^/]*)/')", "extract(t, '^[^/]*/[^/]*/([^/]*)/')", "extract(t, '^[^/]*/[^/]*/[^/]*/([^/]*)$')"
 	record := "concat(" + ns + ", '/', " + res + ", '/', " + name + ", '/', " + sub + ")"

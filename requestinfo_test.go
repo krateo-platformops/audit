@@ -22,6 +22,7 @@ func TestKubePath(t *testing.T) {
 		// Special verbs.
 		{"k8s: proxy", "/api/v1/proxy/namespaces/other/pods/foo", true, want{"other", "pods", "foo", "", "proxy"}},
 		{"k8s: proxy with a tail", "/api/v1/proxy/namespaces/other/pods/foo/subpath/not/a/subresource", true, want{"other", "pods", "foo", "", "proxy"}},
+		{"proxy, named group (RequestInfo reads the special verb after the version for any prefix)", "/apis/apps/v1/proxy/namespaces/other/deployments/foo/x", true, want{"other", "deployments", "foo", "", "proxy"}},
 		{"k8s: watch", "/api/v1/watch/pods", true, want{"", "pods", "", "", "watch"}},
 		{"k8s: watch in a namespace", "/api/v1/watch/namespaces/other/pods", true, want{"other", "pods", "", "", "watch"}},
 		{"watch of a name", "/api/v1/watch/namespaces/other/pods/foo", true, want{"other", "pods", "foo", "", "watch"}},

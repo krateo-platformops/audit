@@ -135,3 +135,40 @@ func TestEmitPAM_PathNotCanonicalReasonBesideACanonicalPath(t *testing.T) {
 		t.Errorf("the reason beside a canonical path: err=%v reason written=%v marked=%v", err, hasKey(attrs, audit.KeyDenialReason), hasKey(attrs, audit.KeyIncomplete))
 	}
 }
+
+// The legacy proxy form (`/api/{v}/proxy/...`, verb proxy, no subresource in
+// the path, exactly as RequestInfo reads it): a DENIED record may name the
+// subresource `proxy`, because both forms reach the API server's proxy
+// handler. Nowhere else.
+func TestPAM_LegacyProxyPathAndTheSubresourceProxy(t *testing.T) {
+	const legacy = "/api/v1/proxy/namespaces/tenant-a/pods/web-0/x"
+	served := func(sub string) mod {
+		m := mod{set: map[string]any{"url.path": legacy}}
+		if sub == "" {
+			m.del = []string{subKey}
+		} else {
+			m.set[subKey] = sub
+		}
+		return m
+	}
+	recs := []rec{
+		// (1) The refusal of the legacy form names proxy, for any denial.
+		{"a refused legacy proxy path names proxy", "denied", refusal("subresource_not_allowed", "pam.request", "request", "proxy", legacy, nil), "OK"},
+		{"a denial for another reason names proxy", "denied", mod{set: map[string]any{"url.path": legacy, subKey: "proxy"}}, "OK"},
+		{"a denial for another reason naming no subresource", "denied", mod{set: map[string]any{"url.path": legacy}, del: []string{subKey}}, "OK"},
+		// (2) The same denied record naming another subresource is refused.
+		{"a refused legacy proxy path naming status", "denied", refusal("subresource_not_allowed", "pam.request", "request", "status", legacy, nil), "url.path:unexpected"},
+		{"a refused legacy proxy path naming log", "denied", refusal("subresource_not_allowed", "pam.request", "request", "log", legacy, nil), "url.path:unexpected"},
+		{"a denial for another reason naming status", "denied", mod{set: map[string]any{"url.path": legacy, subKey: "status"}}, "url.path:unexpected"},
+		// (3) A record that was not denied: the subresource is what the path derives, none.
+		{"a served legacy proxy path naming proxy", "req", served("proxy"), "url.path:unexpected"},
+		{"a served legacy proxy path naming nothing", "req", served(""), "OK"},
+		{"a failure on the legacy path naming proxy", "req", mod{set: map[string]any{"url.path": legacy, subKey: "proxy", "krateo.audit.outcome": "failure", "http.response.status_code": 500}}, "url.path:unexpected"},
+		// The subresource form of the same request names proxy, as before, on any record.
+		{"the subresource form served naming proxy", "req", mod{set: map[string]any{"url.path": podPath + "/proxy/x", subKey: "proxy"}}, "OK"},
+		{"the subresource form refused naming proxy", "denied", refusal("subresource_not_allowed", "pam.request", "request", "proxy", podPath+"/proxy/x", nil), "OK"},
+		// The watch form is no proxy: the equivalence does not reach it.
+		{"a denied legacy watch path naming proxy", "denied", mod{set: map[string]any{"url.path": "/api/v1/watch/namespaces/tenant-a/pods/web-0", subKey: "proxy"}}, "url.path:unexpected"},
+	}
+	runRecs(t, recs)
+}

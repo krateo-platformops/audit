@@ -627,10 +627,10 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 	// with no outcome, beside the object the path would derive.
 	for _, path := range []string{"/api/v1/namespaces/ns/pods/p", "/api/v1/namespaces/ns/pods/p/", "/api/v1/namespaces/ns/pods/p//exec", "//api/v1/pods", "/api/v1/namespaces/ns/pods/./p",
 		"/api/v1/namespaces/ns/pods/../p", "/api/v1/namespaces/ns/pods/p%2fexec", "/api/v1/namespaces/ns/pods/p%2Fexec", "/api/v1/namespaces/ns/pods/%2e%2E/p", "/api/v1/namespaces/ns/pods/%65xec",
-		"/api/v1/namespaces/ns/pods/..p", "/api/v1/namespaces/ns/pods/p%252e", "/api/v1/proxy/namespaces/ns/pods/p/../x", "/healthz//x", "/", ""} {
+		"/api/v1/namespaces/ns/pods/..p", "/api/v1/namespaces/ns/pods/p%252e", "/api/v1/proxy/namespaces/ns/pods/p/../x", "/api/v1/proxy/namespaces/ns/pods/p/x", "/apis/apps/v1/proxy/namespaces/ns/pods/p", "/api/v1/namespaces/ns/pods/p/proxy/x", "/healthz//x", "/", ""} {
 		for _, o := range []string{"", audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeDenied} {
 			for _, r := range []string{"", audit.DenialReasonPathNotCanonical, audit.DenialReasonGrantNotActive} {
-				for _, obj := range [][]attribute.KeyValue{nil, pods} {
+				for _, obj := range [][]attribute.KeyValue{nil, pods, append(append([]attribute.KeyValue{}, pods...), s(audit.KeyObjectSubresource, "proxy")), append(append([]attribute.KeyValue{}, pods...), s(audit.KeyObjectSubresource, "status"))} {
 					row := append(append([]attribute.KeyValue{s(audit.KeyURLPath, path)}, obj...), s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyVerb, "get"))
 					if o != "" {
 						row = append(row, s(audit.KeyOutcome, o))
