@@ -468,6 +468,8 @@ branch and a test runs its records through `audittest.AssertConformant`.
 
 ### What pam-hop's records describe
 
+Streams: the library's stream subresources are Kubernetes's (exec, attach, portforward and log); this table, not the schema, says which of them pam-hop serves, and it is the only place that does.
+
 The schema describes pam's denial reasons without naming an implementation.
 These are the names pam-hop uses for them:
 

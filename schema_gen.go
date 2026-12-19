@@ -170,7 +170,11 @@ const (
 	// KeyObjectSubresource is "krateo.audit.object_ref.subresource". The addressed
 	// subresource (objectRef.subresource), e.g. status. On a pam.stream that is
 	// not a watch (v0.19.0) it is required: an exec, attach, port-forward or log
-	// names its subresource, or marks it subresource when it cannot.
+	// names its subresource, or marks it subresource when it cannot. The stream
+	// set is Kubernetes's: the API's session-carrying stream subresources (exec,
+	// attach, portforward) plus log. It is the library's, not any one proxy's:
+	// which of them a proxy serves is that proxy's coverage (docs/coverage.md),
+	// and serving another later needs no schema release.
 	KeyObjectSubresource = "krateo.audit.object_ref.subresource"
 	// KeyObjectName is "krateo.audit.object_ref.name". The object's name
 	// (objectRef.name).
@@ -1944,7 +1948,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The addressed subresource (objectRef.subresource), e.g. status. On a pam.stream that is not a watch (v0.19.0) it is required: an exec, attach, port-forward or log names its subresource, or marks it subresource when it cannot.",
+		Description:    "The addressed subresource (objectRef.subresource), e.g. status. On a pam.stream that is not a watch (v0.19.0) it is required: an exec, attach, port-forward or log names its subresource, or marks it subresource when it cannot. The stream set is Kubernetes's: the API's session-carrying stream subresources (exec, attach, portforward) plus log. It is the library's, not any one proxy's: which of them a proxy serves is that proxy's coverage (docs/coverage.md), and serving another later needs no schema release.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "a subresource was addressed"},
 			WriterGateway:    {Level: LevelNotEstablished},

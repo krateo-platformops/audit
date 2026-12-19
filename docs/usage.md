@@ -717,8 +717,11 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   `user.name`, `user_agent.original` and `url.path` are 1 to 1000 characters
   with no control character; that holds for pam alone, and every other
   writer's text is as before.
-- **Rules between keys (review round 2).** The stream subresources are
-  exec, attach, portforward and log. When `url.path` ends in one of them,
+- **Rules between keys (review round 2).** The stream subresources are the
+  Kubernetes API's session-carrying stream subresources (exec, attach,
+  portforward) plus log: exec, attach, portforward and log. The set is the
+  library's, taken from Kubernetes; which of them a proxy serves is in
+  [coverage.md](./coverage.md), and serving another needs no schema release. When `url.path` ends in one of them,
   `object_ref.subresource` must equal it, the recording rules apply to it
   (the recorded ones are exec, attach and portforward), a `watch` on such a
   path is refused, and when the path and the object are both present the

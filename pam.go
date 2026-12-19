@@ -86,8 +86,11 @@ func servedReplay(present map[string]attribute.Value) bool {
 }
 
 // streamSubresources are the subresources a pam.stream that is not a watch
-// names: exec, attach and portforward are recorded; log is streamed when the
-// caller follows it, and is not.
+// names. The set is Kubernetes's, not any proxy's: the Kubernetes API's
+// session-carrying stream subresources (exec, attach, portforward) plus log.
+// exec, attach and portforward are recorded; log is streamed when the caller
+// follows it, and is not. Which of them a proxy serves is that proxy's
+// coverage (docs/coverage.md), never the library's.
 var streamSubresources = []string{"exec", "attach", "portforward", "log"}
 
 // StreamSubresources returns the subresources of a pam.stream that is not a
