@@ -103,7 +103,7 @@ func TestActionLiterals_ReadersAreDerived(t *testing.T) {
 		t.Errorf("two actions:\n got %q\nwant %q", got, w)
 	}
 	// No per-action set at all: no rule reads it.
-	denial := strings.Index(src, "check: denied, actions: {pam.request: [")
+	denial := strings.Index(src, "check: denied, not_when: pam_reason_contradicts_path, actions: {pam.request: [")
 	denialStart := strings.LastIndex(src[:denial], "      pam: {")
 	denialEnd := denial + strings.Index(src[denial:], "\n")
 	noDenial := src[:denialStart] + "      pam: not_applicable" + src[denialEnd:]

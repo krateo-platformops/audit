@@ -273,7 +273,7 @@ conditions:
     description: "krateo.action is pam.stream with krateo.audit.object_ref.subresource exec, attach or portforward and the record is not pam_refused_before_stream, or a served replay (pam_served_replay): the record must name the stream."
   - id: pam_stream_target
     go: CondPAMStreamTarget
-    description: "krateo.action is pam.stream and krateo.audit.verb is present and not watch (a stream of a subresource: exec, attach, port-forward or log), or krateo.audit.denial_reason is subresource_not_allowed (the record must name the subresource refused)."
+    description: "krateo.action is pam.stream and krateo.audit.verb is present and not watch (a stream of a subresource: exec, attach, port-forward or log), or krateo.audit.denial_reason is subresource_not_allowed (the record must name the subresource refused); a pam.stream refused as path_not_canonical is not (the proxy refused the path before it could tell which subresource it names)."
   - id: pam_capture_stored
     go: CondPAMCaptureStored
     description: "The record is a recorded stream's close record (pam_recorded_stream) and krateo.audit.content.capture is complete or terminated_at_cap: a recording was stored."
@@ -291,7 +291,13 @@ conditions:
     description: "krateo.audit.object_ref.subresource is none of: on a pam.request, exec, attach or portforward (a plain request never addresses a stream's subresource); on a pam.stream that is not a watch, anything but exec, attach, portforward or log (a stream's subresource is one of those four)."
   - id: pam_path_contradicts_record
     go: CondPAMPathContradicts
-    description: "url.path, read the way the Kubernetes API server reads it, disagrees with the record. The object is derived from the path (requestinfo.go of kubernetes/kubernetes at v1.31.0): the first api or apis segment starts it, so a prefix is tolerated; the path is percent-decoded once, slashes are collapsed and the trailing ones trimmed; core or named group and version; an optional namespaces/<ns> (status and finalize after it are subresources of the namespace); then resource, name and subresource; the deprecated watch and proxy forms before the resource, after which a proxy has no subresource; whatever follows the subresource is a tail. A path that is not a resource path claims nothing. It disagrees when (1) the derived subresource is a stream subresource (the Kubernetes API's session-carrying stream subresources exec, attach and portforward, plus log) and the record is not a stream record that names it (a pam.stream that is not a watch, whose subresource is that one or is marked missing; for log only, a pam.request naming log), whether or not it names any object; or (2) the record names a namespace, resource, name or subresource and they are not what the path derives. Two exceptions: the namespace of a namespace object, and a name a list or watch took from a field selector (the record's verb is list or watch, the path ends at the collection and has no deprecated verb form: the only case in which RequestInfo takes a name from the query)."
+    description: "url.path, read the way the Kubernetes API server reads it, disagrees with the record. The object is derived from the path (requestinfo.go of kubernetes/kubernetes at v1.31.0): the first api or apis segment starts it, so a prefix is tolerated; a path that is not canonical (it has an empty segment, a `.` or `..` segment, or a percent-encoded `/` or `.`) is not read at all and derives nothing; a canonical path is percent-decoded once and a trailing slash trimmed; core or named group and version; an optional namespaces/<ns> (status and finalize after it are subresources of the namespace); then resource, name and subresource; the deprecated watch and proxy forms before the resource, after which a proxy has no subresource; whatever follows the subresource is a tail. A path that is not a resource path claims nothing. It disagrees when (0) the path is not canonical and the record is answered (the proxy forwarded a path it refuses); (1) the derived subresource is a stream subresource (the Kubernetes API's session-carrying stream subresources exec, attach and portforward, plus log) and the record is not a stream record that names it (a pam.stream that is not a watch, whose subresource is that one or is marked missing; for log only, a pam.request naming log), whether or not it names any object; or (2) the record names a namespace, resource, name or subresource and they are not what the path derives. Three exceptions: the namespace of a namespace object; a denied record that names the subresource proxy on a path in the deprecated proxy form, which has no subresource (the refusal of the same request in the subresource form names proxy, and both reach the API server's proxy handler; on a record that was not denied the subresource is what the path derives); and a name a list or watch took from a field selector (the record's verb is list or watch, the path ends at the collection and has no deprecated verb form: the only case in which RequestInfo takes a name from the query)."
+  - id: pam_reason_contradicts_path
+    go: CondPAMReasonContradictsPath
+    description: "krateo.audit.denial_reason is path_not_canonical and the record has a url.path that is canonical (no empty segment, no . or .. segment, no percent-encoded / or .): the reason says the path is not canonical and the record's own path is. A record without a url.path (omitted and marked) says nothing."
+  - id: pam_path_not_read
+    go: CondPAMPathNotRead
+    description: "krateo.audit.denial_reason is path_not_canonical: the proxy refused the request path before it read anything from it, so the record names no object. k8s.namespace.name and krateo.audit.object_ref.api_group, api_version, resource, name and subresource are unexpected on it; url.path, as received, is the evidence."
   - id: pam_status_contradicts_outcome
     go: CondPAMStatusContradicts
     description: "http.response.status_code contradicts the answered record's outcome: a success whose status is not 100 to 399, a failure whose status is not 400 to 599, 101 on a record that is not a pam.stream, or a success open record of an exec, attach or portforward stream whose status is not 101 (the protocol switch that opened it)."
@@ -306,7 +312,7 @@ conditions:
     description: "krateo.audit.record_phase is close and krateo.audit.outcome is denied: a close record of a stream the proxy refused to open."
   - id: pam_refused_before_stream
     go: CondPAMRefusedBeforeStream
-    description: "krateo.audit.denial_reason is subresource_not_allowed, upgrade_not_allowed or protocol_not_allowed: the proxy refused before any stream existed, so the record has no stream id, no content, no duration and no status."
+    description: "krateo.audit.denial_reason is subresource_not_allowed, upgrade_not_allowed, protocol_not_allowed or path_not_canonical: the proxy refused before any stream existed, so the record has no stream id, no content, no duration and no status."
   - id: pam_delegated
     go: CondPAMDelegated
     description: "The record carries krateo.audit.delegation or krateo.audit.on_behalf_of.user.name (condition delegated), or its denial reason is delegation_refused: the token carried an act chain."
@@ -1362,9 +1368,21 @@ keys:
       #   the token) and credential_invalid (malformed state).
       #   delegation_refused: the token carries `act`: a delegated token may
       #   not use the proxy.
-      #   Three refusals are made before any stream exists, and the boundary
+      #   Four refusals are made before any stream exists, and the boundary
       #   between them is the schema's; the order a proxy applies when more
       #   than one fits is not enforced here (docs/coverage.md has it):
+      #   path_not_canonical (v0.22.0): the request path is not in canonical
+      #   form: it has an empty segment (`//`), a `.` or `..` segment, or a
+      #   percent-encoded `/` or `.` (`%2f`, `%2e`, in any case). One
+      #   definition (audit.CanonicalPath) serves this reason, the checker
+      #   and the path reader, so a path the reader derives an object from is
+      #   canonical by definition. Valid on pam.request and pam.stream.
+      #   url.path carries the path as received when it passes its format,
+      #   and is omitted and marked when it does not. The proxy read nothing
+      #   else from the path, so the record names no object: k8s.namespace.name
+      #   and object_ref.api_group, api_version, resource, name and
+      #   subresource are unexpected on it (pam_path_not_read), and no
+      #   subresource is required of a pam.stream.
       #   subresource_not_allowed: the proxy does not allow this subresource,
       #   upgrade or not. The record names the subresource in
       #   krateo.audit.object_ref.subresource (required, any well-formed name).
@@ -1373,16 +1391,18 @@ keys:
       #   protocol_not_allowed: the proxy does not accept this upgrade
       #   protocol on this request: an upgrade is accepted here, but not with
       #   this protocol.
-      #   These three carry no stream id, no content, no duration and no
+      #   These four carry no stream id, no content, no duration and no
       #   status, and are valid on a denied record only.
       #   A pam.replay is a read of a stored recording: it has no subresource
-      #   and no upgrade, so none of the three is among its values.
+      #   and no upgrade, so none of subresource_not_allowed,
+      #   upgrade_not_allowed and protocol_not_allowed is among its values;
+      #   nor is path_not_canonical, which only a proxied request can have.
       # Only audience_mismatch is the request writer's value, with its meaning.
       # No other has exactly one of these meanings (session_credential_missing
       # and step_up_required are about a person's credential Secrets, not a
       # grant's or a claim; delegation_not_allowed is authn's rule), so none
       # is reused.
-      pam: {level: conditional, when: the record is denied, check: denied, actions: {pam.request: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused, protocol_not_allowed, subresource_not_allowed, upgrade_not_allowed], pam.stream: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused, protocol_not_allowed, subresource_not_allowed, upgrade_not_allowed], pam.replay: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused]}}
+      pam: {level: conditional, when: the record is denied, check: denied, not_when: pam_reason_contradicts_path, actions: {pam.request: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused, path_not_canonical, protocol_not_allowed, subresource_not_allowed, upgrade_not_allowed], pam.stream: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused, path_not_canonical, protocol_not_allowed, subresource_not_allowed, upgrade_not_allowed], pam.replay: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused]}}
 
   - name: krateo.audit.check_result
     go: CheckResult
@@ -1580,7 +1600,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: Kubernetes target outside the core group}
       controller: {level: conditional, when: Kubernetes target outside the core group}
-      pam: {level: conditional, when: Kubernetes target outside the core group, format: k8s_object_name}
+      pam: {level: conditional, when: Kubernetes target outside the core group, format: k8s_object_name, not_when: pam_path_not_read}
 
   - name: krateo.audit.object_ref.api_version
     go: ObjectAPIVersion
@@ -1592,7 +1612,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: Kubernetes target, check: k8s_target}
       controller: {level: conditional, when: Kubernetes target, check: k8s_target}
-      pam: {level: conditional, when: Kubernetes target, check: k8s_target, format: dns_label}
+      pam: {level: conditional, when: Kubernetes target, check: k8s_target, format: dns_label, not_when: pam_path_not_read}
 
   - name: krateo.audit.object_ref.resource
     go: ObjectResource
@@ -1604,7 +1624,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: Kubernetes target, check: k8s_target}
       controller: {level: conditional, when: Kubernetes target, check: k8s_target}
-      pam: {level: conditional, when: Kubernetes target, check: k8s_target, format: dns_label}
+      pam: {level: conditional, when: Kubernetes target, check: k8s_target, format: dns_label, not_when: pam_path_not_read}
 
   - name: krateo.audit.object_ref.subresource
     go: ObjectSubresource
@@ -1625,7 +1645,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: a subresource was addressed}
       controller: {level: conditional, when: a subresource was addressed}
-      pam: {level: conditional, when: the record is a pam.stream that is not a watch, check: pam_stream_target, markable: true, only_when: pam_subresource_fits, format: dns_label}
+      pam: {level: conditional, when: the record is a pam.stream that is not a watch, check: pam_stream_target, markable: true, only_when: pam_subresource_fits, format: dns_label, not_when: pam_path_not_read}
 
   - name: krateo.audit.object_ref.name
     go: ObjectName
@@ -1637,7 +1657,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: the target is a named object}
       controller: {level: conditional, when: the target is a named object}
-      pam: {level: conditional, when: the target is a named object, format: k8s_name_segment}
+      pam: {level: conditional, when: the target is a named object, format: k8s_name_segment, not_when: pam_path_not_read}
 
   - name: krateo.audit.object_ref.container
     go: ObjectContainer
@@ -1663,7 +1683,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: the target is namespaced}
       controller: {level: conditional, when: the target is namespaced}
-      pam: {level: conditional, when: the target is namespaced, format: k8s_namespace}
+      pam: {level: conditional, when: the target is namespaced, format: k8s_namespace, not_when: pam_path_not_read}
 
   - name: krateo.audit.object_ref.kind
     go: ObjectKind

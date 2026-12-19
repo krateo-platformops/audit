@@ -511,7 +511,15 @@ func TestDifferential_V0190(t *testing.T) {
 		k, v, _ := strings.Cut(l, " ")
 		want[k] = v
 	}
+	diffPathExcluded = nil
 	got := diffCorpus(t, diffRecords, diffEvents, nil)
+	// The one declared tightening of the corpus: a pam record whose url.path is
+	// not canonical is judged differently, so it is left out. Exactly one record
+	// falls in it, and it is the one with this path; any other record that the
+	// predicate takes turns this red.
+	if !slices.Equal(diffPathExcluded, []string{"https://example.com/a"}) {
+		t.Errorf("the records left out for a non-canonical pam url.path are %q, want exactly the one with https://example.com/a", diffPathExcluded)
+	}
 	if len(got) != 11 || len(want) != 11 {
 		t.Fatalf("%d configurations here, %d in the file", len(got), len(want))
 	}

@@ -9,6 +9,78 @@ timestamp: 2026-12-19T00:00:00Z
 
 # Log
 
+- **2026-12-19**: v0.22.0. Additive: no content hash changes and
+  `schema_version` stays `"1"`; no other writer's judgement changes, and no
+  record of the request, gateway, action or controller writer.
+  - pam: the denial reason `path_not_canonical` (the proxy refused a path
+    that has an empty segment, a `.` or `..` segment, or a percent-encoded `/`
+    or `.`), on `pam.request` and `pam.stream` and not on `pam.replay`, with
+    the shape of the other refusals before a stream (denied only; no stream
+    id, content, duration or status). It names no object: the proxy refused
+    the path before it read anything from it, so `k8s.namespace.name` and
+    `object_ref.api_group`, `api_version`, `resource`, `name` and
+    `subresource` are `unexpected` on it, and a `pam.stream` refused for it
+    needs no subresource. `url.path`, as received, is the evidence. The same
+    keys stay allowed on the other three refusals before a stream.
+  - `audit.CanonicalPath` and `audit.NonCanonicalPathExpressions`: the one
+    definition of a canonical path, used by the path reader and by the live
+    SQL. The reader derives nothing from a path that is not canonical, where
+    it collapsed `//` before.
+  - The schema now evaluates the twenty-six conditions of pam: the
+    twenty-four of v0.19.0, `pam_reason_contradicts_path` (a
+    `path_not_canonical` denial whose `url.path` is canonical is refused) and
+    `pam_path_not_read` (a `path_not_canonical` denial names no object).
+    `pam_path_contradicts_record` also refuses an answered record whose
+    `url.path` is not canonical, and has one equivalence: a denied record
+    that names the subresource `proxy` on a path in the deprecated
+    `/api/{version}/proxy/...` form (which RequestInfo reads as verb `proxy`
+    with no subresource, and the reader still does) does not contradict it,
+    because both forms reach the API server's proxy handler; on a record that
+    was not denied it does.
+  - A deliberate, narrow exception to the rule that a minor release never makes
+    a previously valid record invalid, of the same kind as v0.20.0's. Under
+    v0.19.0 the pam reader collapsed an empty segment, took `.` and `..` as
+    names, and decoded an encoded `/` or `.`, so an answered pam record whose
+    `url.path` had such a part, and named the object the collapsed or decoded
+    path gave, was valid. Now an answered pam record whose `url.path` is not
+    canonical is not: `Check` reports `url.path` `unexpected`. Nothing else
+    about it changes: a path that is canonical, with one trailing slash, a
+    prefix or any other escape, is read as before. The exception applies only
+    where no released writer has records that fail it: pam is new in v0.19.0
+    (tagged 2026-12-19), and its only writer, the agp PAM hop
+    (agentgateway-policies#266), is unreleased, so no pam record exists
+    outside tests.
+  - pam: the strict omit rule of `Emit` runs to a fixed point, in rounds. A
+    key that is forbidden only because another key, itself omitted in the same
+    emit, is present is judged again against the record as it will be written
+    and kept if it is then valid. Under v0.19.0 a refusal reason on an
+    answered stream open (forbidden by the outcome) took the stream id with it,
+    because both were omitted in one step; now the reason is omitted and
+    marked and the stream id stays. A pure cycle (A forbidden only by B, B only
+    by A) omits every key of it, the safe direction, and `EmitChecked` errors;
+    the schema produces one (a `path_not_canonical` refusal beside a canonical
+    `url.path` and a subresource the path does not carry), and a test holds
+    it. `Emit` output changes for a strict pam record with several faults, in
+    two ways. It keeps a true value that v0.21.0 omitted (a stream id, a
+    duration, a path, a subresource). And it can omit a value v0.21.0 kept:
+    on 60,000 random strict pam attribute sets, 316 refusal reasons that
+    v0.21.0 kept beside an omitted outcome, path or status are omitted now,
+    and in every one the reason is forbidden in the record as it is written
+    (a test checks that adding an omitted reason back is reported by `Check`),
+    so keeping it would have made the output of `EmitChecked` fail `Check`.
+    The one exception is a pure cycle, which omits every key of it by design
+    (3 of 5,337 omissions of a reason in the test's corpus).
+    v0.19.0's only writer, the agp PAM hop (agentgateway-policies#266), is
+    unreleased, so no released writer's records change. The golden
+    differential below does not change: none of its pam events falls in these
+    cases.
+  - Compatibility: for the generated corpus of `testdata/v0.19.0/differential.txt`,
+    `Check`, `RequiredKeys`, the gap markers and `Emit` are identical to
+    v0.19.0's for every record that does not use a new value, key or action,
+    and, for the pam writer only, that does not carry a `url.path` that is not
+    canonical (the one change above: exactly one record of the corpus, the one whose `url.path` is `https://example.com/a`, and the test asserts that count). `path_not_canonical` is a value, not a
+    key: it is not in the corpus's pool of values, so the corpus draws exactly
+    what it drew before and never uses it.
 - **2026-12-19**: v0.21.0 (additive). A new optional key, `krateo.audit.membership.group`
   (`Event.MembershipGroup`, `audit.KeyMembershipGroup`): the group an action
   added the affected user to, or removed them from, as its full path

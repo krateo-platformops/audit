@@ -45,7 +45,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPAMServedReplay:        pamServedReplaySQL,
 	audit.CondPAMSession:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + " AND " + pamNotRefusedBeforeStreamSQL + "))",
 	audit.CondPAMSessionRequired:     "((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + " AND " + pamNotRefusedBeforeStreamSQL + ") OR " + pamServedReplaySQL + ")",
-	audit.CondPAMStreamTarget:        "((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyVerb) + " NOT IN ('', 'watch')) OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonSubresourceNotAllowed) + ")",
+	audit.CondPAMStreamTarget:        "((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyVerb) + " NOT IN ('', 'watch') AND " + attr(audit.KeyDenialReason) + " != " + lit(audit.DenialReasonPathNotCanonical) + ") OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonSubresourceNotAllowed) + ")",
 	audit.CondPAMCaptureStored:       "(" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ")",
 	audit.CondPAMObjectStored:        "((" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ") OR " + pamServedReplaySQL + ")",
 	audit.CondPAMStdioStream:         "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach'))",
@@ -53,7 +53,9 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPAMSubresourceFits: "NOT ((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMRequest) + " AND " + pamSubresourceSQL + ") OR (" +
 		"(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyVerb) + " NOT IN ('', 'watch')) AND " +
 		attr(audit.KeyObjectSubresource) + " != '' AND " + attr(audit.KeyObjectSubresource) + " NOT IN " + inList(audit.StreamSubresources()) + "))",
-	audit.CondPAMPathContradicts: pamPathContradictsSQL(),
+	audit.CondPAMPathContradicts:       pamPathContradictsSQL(),
+	audit.CondPAMPathNotRead:           "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonPathNotCanonical) + ")",
+	audit.CondPAMReasonContradictsPath: "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonPathNotCanonical) + " AND " + attr(audit.KeyURLPath) + " != '' AND NOT " + notCanonicalSQL() + ")",
 	audit.CondPAMStatusContradicts: "(" + attr(audit.KeyHTTPStatusCode) + " != '' AND ((" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND NOT match(" + attr(audit.KeyHTTPStatusCode) + ", '^[1-3][0-9]{2}$')) OR (" +
 		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + " AND NOT match(" + attr(audit.KeyHTTPStatusCode) + ", '^[45][0-9]{2}$')) OR (" +
 		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyHTTPStatusCode) + " = '101' AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionPAMStream) + ") OR (" +
@@ -389,7 +391,9 @@ func pamPathContradictsSQL() string {
 	path := attr(audit.KeyURLPath)
 	sub, res, name, ns, verb, action := attr(audit.KeyObjectSubresource), attr(audit.KeyObjectResource), attr(audit.KeyObjectName), attr(audit.KeyNamespace), attr(audit.KeyVerb), attr(audit.KeyAction)
 
-	normal := "concat('/', replaceRegexpAll(replaceRegexpAll(decodeURLComponent(" + path + "), '/+', '/'), '^/|/$', ''))"
+	// A canonical path has no empty segment to collapse (notCanonicalSQL).
+	notCanonical := notCanonicalSQL()
+	normal := "concat('/', replaceRegexpAll(decodeURLComponent(" + path + "), '^/|/$', ''))"
 	var tuple strings.Builder
 	tuple.WriteString("multiIf(")
 	for _, c := range x.Cases {
@@ -397,7 +401,10 @@ func pamPathContradictsSQL() string {
 	}
 	tuple.WriteString("'///')")
 	// With the deprecated proxy verb the last field is a tail, not a subresource.
-	derived := "if(match(r, " + reLit(x.Proxy) + "), replaceRegexpOne(" + tuple.String() + ", '[^/]*$', ''), " + tuple.String() + ")"
+	// The one equivalence (pam.go pathContradicts): a denied record naming the
+	// subresource proxy on the deprecated proxy form.
+	proxySub := "if(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + " AND " + sub + " = 'proxy', 'proxy', '')"
+	derived := "if(match(r, " + reLit(x.Proxy) + "), concat(replaceRegexpOne(" + tuple.String() + ", '[^/]*$', ''), " + proxySub + "), " + tuple.String() + ")"
 
 	dns, dres, dname, dsub := "extract(t, '^([^/]*)/')", "extract(t, '^[^/]*/([^/]*)/')", "extract(t, '^[^/]*/[^/]*/([^/]*)/')", "extract(t, '^[^/]*/[^/]*/[^/]*/([^/]*)$')"
 	record := "concat(" + ns + ", '/', " + res + ", '/', " + name + ", '/', " + sub + ")"
@@ -414,7 +421,19 @@ func pamPathContradictsSQL() string {
 	// A replay's path carries its own session id and no other UUID.
 	sid := "lower(" + attr(audit.KeyPAMSessionID) + ")"
 	replay := "(" + action + " = " + lit(audit.ActionPAMReplay) + " AND match(" + sid + ", " + reLit("^"+audit.UUIDPattern+"$") + ") AND match(replaceAll(lower(" + path + "), " + sid + ", '/'), " + reLit(audit.UUIDPattern) + "))"
-	return "(" + path + " != '' AND (" + replay + " OR " + bind("n", normal, bind("r", "extract(n, "+reLit(x.Rest)+")", claim)) + "))"
+	// A path that is not canonical is not read: it contradicts an answered record.
+	return "(" + path + " != '' AND (" + replay + " OR (" + notCanonical + " AND " + pamAnsweredSQL + ") OR (NOT " + notCanonical + " AND " + bind("n", normal, bind("r", "extract(n, "+reLit(x.Rest)+")", claim)) + ")))"
+}
+
+// notCanonicalSQL is true when url.path is not canonical: any of
+// audit.NonCanonicalPathExpressions matches, the one definition. An absent
+// path (the empty string) is canonical.
+func notCanonicalSQL() string {
+	var ors []string
+	for _, e := range audit.NonCanonicalPathExpressions() {
+		ors = append(ors, "match("+attr(audit.KeyURLPath)+", "+reLit(e)+")")
+	}
+	return "(" + strings.Join(ors, " OR ") + ")"
 }
 
 // pamVerbContradictsSQL is condition pam_verb_contradicts_method: the verbs

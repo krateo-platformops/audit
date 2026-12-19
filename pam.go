@@ -117,7 +117,7 @@ func intOf(present *record.Record, k string) (int64, bool) {
 // refusalsBeforeAStream are the denial reasons of a refusal made before any
 // stream existed: the record has no stream id, no content, no duration and no
 // status (condition pam_refused_before_stream).
-var refusalsBeforeAStream = []string{DenialReasonSubresourceNotAllowed, DenialReasonUpgradeNotAllowed, DenialReasonProtocolNotAllowed}
+var refusalsBeforeAStream = []string{DenialReasonSubresourceNotAllowed, DenialReasonUpgradeNotAllowed, DenialReasonProtocolNotAllowed, DenialReasonPathNotCanonical}
 
 // RefusalsBeforeAStream returns the pam denial reasons of a refusal made
 // before any stream existed (v0.19.0).
@@ -150,6 +150,8 @@ func subresourceFits(present *record.Record) bool {
 // (parseKubePath), never on how the path ends. A path that is no Kubernetes
 // API resource path claims nothing.
 //
+//  0. A path that is not canonical (CanonicalPath) is not read, and
+//     contradicts an answered record (the proxy forwarded a path it refuses).
 //  1. When the derived subresource is one of the stream subresources, the
 //     record is a stream record that names it: a pam.stream that is not a
 //     watch whose subresource is that one (or marked missing), or, for log
@@ -165,11 +167,24 @@ func subresourceFits(present *record.Record) bool {
 //     requestinfo.go of kubernetes/kubernetes at tag v1.31.0, where the name
 //     is taken from a metadata.name field selector only for a GET or HEAD
 //     that becomes list or watch.
+//     A third, one equivalence, on a denied record only: when the path carries the
+//     deprecated `/proxy/` form (which has no subresource) the record may name
+//     the subresource `proxy`, as the refusal of the same request in the
+//     subresource form does; both reach the API server's proxy handler. On a
+//     record that was not denied, the subresource is what the path derives.
 func pathContradicts(present *record.Record) bool {
 	if replayNamesOtherSession(present) {
 		return true
 	}
-	kp, ok := parseKubePath(strOf(present, KeyURLPath))
+	path := strOf(present, KeyURLPath)
+	if path != "" {
+		// A path the reader does not take (not canonical) is one the proxy
+		// refuses: an answered record that carries one forwarded it.
+		if !CanonicalPath(path) && answered(present) {
+			return true
+		}
+	}
+	kp, ok := parseKubePath(path)
 	if !ok {
 		return false
 	}
@@ -185,7 +200,15 @@ func pathContradicts(present *record.Record) bool {
 	if rns == "" && rres == "" && rname == "" && rsub == "" {
 		return false
 	}
-	if rres == kp.Resource && rname == kp.Name && rsub == kp.Subresource && (rns == kp.Namespace || kp.Resource == "namespaces") {
+	// The one equivalence: a refusal of the legacy proxy form (verb proxy, no
+	// subresource in the path) names the subresource proxy, as a refusal of
+	// the subresource form does: both reach the API server's proxy handler. It
+	// holds on a denied record only.
+	ksub := kp.Subresource
+	if kp.Verb == "proxy" && rsub == "proxy" && strOf(present, KeyOutcome) == OutcomeDenied {
+		ksub = "proxy"
+	}
+	if rres == kp.Resource && rname == kp.Name && rsub == ksub && (rns == kp.Namespace || kp.Resource == "namespaces") {
 		return false
 	}
 	selector := kp.Verb == "" && kp.Name == "" && kp.Subresource == "" && rname != "" && rsub == "" && rres == kp.Resource && rns == kp.Namespace
@@ -209,6 +232,14 @@ func replayNamesOtherSession(present *record.Record) bool {
 		return false
 	}
 	return slices.ContainsFunc(uuidRE.FindAllString(strings.ToLower(strOf(present, KeyURLPath)), -1), func(u string) bool { return u != sid })
+}
+
+// reasonContradictsPath is condition pam_reason_contradicts_path: the denial
+// reason says the path is not canonical and the record's own url.path, when
+// it has one, is. A record without one (omitted and marked) says nothing.
+func reasonContradictsPath(present *record.Record) bool {
+	path := strOf(present, KeyURLPath)
+	return strOf(present, KeyDenialReason) == DenialReasonPathNotCanonical && path != "" && CanonicalPath(path)
 }
 
 // statusRanges is the table of condition pam_status_contradicts_outcome: the

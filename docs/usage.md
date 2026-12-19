@@ -741,8 +741,9 @@ and every record an earlier release wrote stays valid. `schema_version` stays
     condition `pam_path_contradicts_record`, not a match on how the path
     ends). The object is derived from the path (`requestinfo.go` of
     kubernetes/kubernetes at v1.31.0): the first `api` or `apis` segment
-    starts it, so a prefix is tolerated; the path is percent-decoded once,
-    slashes are collapsed and the trailing ones trimmed; core or named group,
+    starts it, so a prefix is tolerated; a path that is not canonical (below)
+    is not read at all and derives nothing, and a canonical path is
+    percent-decoded once and one trailing slash trimmed; core or named group,
     then the version; an optional `namespaces/<ns>` (`status` and `finalize`
     after it are the namespace's own subresources); the resource, name and
     subresource; the deprecated `/watch/` and `/proxy/` forms before the
@@ -756,9 +757,13 @@ and every record an earlier release wrote stays valid. `schema_version` stays
     `log` is also allowed, as a log that is not followed is no stream), and a
     `pam.request`, a `pam.replay` or a watch on such a path is refused; and
     when the record names a namespace, resource, name or subresource, they
-    must equal what the path derives. There are two exceptions: the namespace
-    of a namespace object, and a name a list or watch took from a field
-    selector. The apiserver sets that name only when the verb came from the
+    must equal what the path derives. There are three exceptions: the namespace
+    of a namespace object; a denied record that names the subresource `proxy`
+    on a path in the deprecated `/proxy/` form, which has no subresource (the
+    refusal of the same request in the subresource form names `proxy`, and
+    both reach the API server's proxy handler; on a record that was not denied
+    the subresource is what the path derives, none); and a name a list or
+    watch took from a field selector. The apiserver sets that name only when the verb came from the
     method and the query (a GET or HEAD with no name, which is a list, or
     `?watch=true`) and the selector is one `metadata.name`, so the record's
     verb is `list` or `watch`, the path ends at the collection, and the path
@@ -849,8 +854,9 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   certificate does not match the token), `credential_grant_mismatch` (the
   Secret names another grant than the live one: a surviving credential
   presented for a re-created grant of the same name; security-relevant),
-  `delegation_refused` (the token carries `act`) and three refusals made
-  before any stream existed, told apart by one boundary:
+  `delegation_refused` (the token carries `act`) and, since v0.22.0, a fourth
+  refusal made before any stream existed, `path_not_canonical` (see Adopting
+  v0.22.0), beside three that are told apart by one boundary:
   `subresource_not_allowed` (the proxy does not allow this subresource,
   upgrade or not), `upgrade_not_allowed` (the proxy forwards no protocol
   upgrade on this request, whatever the protocol) and `protocol_not_allowed`
@@ -925,13 +931,38 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   that is a key the rest of the record forbids (content on an open record, a
   status beside a denial, a status that contradicts the outcome, a path that
   contradicts the record), EXCEPT a key that is forbidden only because a
-  first-pass omission changed what forbids it (the action was omitted, or a
+  omission changed what forbids it (the action was omitted, or a
   condition that governs the key decides otherwise for some values the omitted
   keys could have had): that key is kept, the record is written not
-  conforming with the gap marked, and `EmitChecked` returns an error. Nothing
-  else is omitted, nothing is altered, and no third pass runs, so no recording
+  conforming with the gap marked, and `EmitChecked` returns an error. The
+  second pass runs in rounds, to a fixed point, on the record as it will be
+  written: a round takes the keys Check reports `unexpected` or
+  `not-for-action` (those just excepted aside), and omits each that no single
+  other reported or excepted key explains, that is each that is still
+  reported, and not excepted, whatever one other such key is removed (it is
+  forbidden by the rest of the record, not only by a key that is itself about
+  to go); if there is none, it omits each excepted key whose removal frees a
+  reported key (a key kept only on the chance that an omitted key allowed it
+  never forbids a key that is valid without it), and if there is none either,
+  every reported key (a cycle, below); the next round judges what is left
+  again, and the rule stops when nothing is reported. Each round only
+  removes a key, so it ends. The result does not depend on the order of the
+  attributes (a test shuffles them). In a pure cycle, key A forbidden only by
+  B and B only by A, neither key is valid without the other and no finer rule
+  can choose, so both are omitted (the safe direction: no value is written that
+  the record itself forbids), both are named, the record is marked and
+  `EmitChecked` returns an error. The schema as shipped produces one, with
+  three keys: a refusal as `path_not_canonical` beside a canonical `url.path`
+  (the reason is forbidden by the path), a `url.path` that does not read as
+  the `object_ref.subresource` the record names (the path is forbidden by the
+  subresource), and that subresource (a refusal as `path_not_canonical` names
+  none, so the reason forbids it). Every key of the cycle, and the object keys
+  the reason forbids, are omitted, none for a fault of its own; a test holds
+  the record and the keys. Nothing else is omitted and nothing is altered, so no recording
   reference (stream id, object key, hash, capture) whose own value is valid is
-  lost to another key's fault.
+  lost to another key's fault: a refusal reason on an answered stream open is
+  forbidden by the outcome and forbids a stream id in turn; the reason goes
+  (and is marked) and the stream id stays.
   The search for "a condition decides otherwise for some values the omitted
   keys could have had" varies only the omitted keys the condition actually
   reads: it starts from what the condition reads with every omitted key absent,
@@ -1089,6 +1120,74 @@ controller writer emits today stays valid.
   `unexpected`), and a misspelt action literal (`membership.Join`) silently
   drops the condition, since the match is exact. Test your records with
   `audit.Check`.
+
+## Adopting v0.22.0
+
+v0.22.0 is additive: a plain bump changes no record, no content hash and no
+other writer's judgement, and every record an earlier release wrote stays
+valid except one that carried a path that is not canonical (below), which
+`Check` now reads differently. `schema_version` stays `"1"`.
+
+- **A new denial reason, `path_not_canonical`, for the `pam` writer**: the
+  proxy refused the request because its path is not in canonical form. It is
+  a value of `denial_reason` on a `pam.request` and a `pam.stream` and not on
+  a `pam.replay`, and it has the shape of the other refusals made before any
+  stream existed: valid on a denied record only, with no stream id, no
+  content, no duration and no status (each present is `unexpected`). It also
+  names no object: the proxy refused the path before it read anything from
+  it, so `k8s.namespace.name` and `object_ref.api_group`, `api_version`,
+  `resource`, `name` and `subresource` are `unexpected` on it (condition
+  `pam_path_not_read`), and a `pam.stream` refused for it does not need a
+  subresource. This replaces any "no subresource required" reading: no object
+  at all is allowed, so naming a subresource cannot pull `api_version` and
+  `resource` in. The same keys stay allowed on the other three refusals made
+  before a stream, which read the path. `url.path`, as it was received, is the
+  evidence: it is written when it passes its format, and otherwise omitted and
+  marked as for any other key.
+- **What canonical means, in one place**: `audit.CanonicalPath(path)` reports
+  it, and `audit.NonCanonicalPathExpressions()` returns the RE2 expressions it
+  applies (the live SQL applies the same). A path is NOT canonical when it
+  has any of:
+  1. an empty segment: `//` anywhere, including a doubled slash at the start
+     or the end of the path;
+  2. a `.` segment or a `..` segment;
+  3. a percent-encoded `/` or `.`: `%2f`, `%2F`, `%2e`, `%2E`.
+
+  Nothing else is non-canonical: one leading slash and one trailing slash
+  (`.../exec/` is read as `.../exec`, as the Kubernetes API server reads
+  it), a path without a leading slash, an invalid percent-escape, any other
+  percent-encoded character (`%65xec` is `exec`; `%252e` is the text `%2e`)
+  and the empty path are canonical, because the path reader treats each as
+  it stands. The path reader uses the same function: it derives nothing from
+  a path that is not canonical, so a path it derives an object from is
+  canonical by definition (a test holds the two together, on a table and on
+  generated paths).
+- **What changes in how `url.path` is judged** (condition
+  `pam_path_contradicts_record`). Before, the reader collapsed `//`, so
+  `.../pods/p//exec` was read as the exec of pod `p`; now a path with an empty
+  segment is not read, and its record is judged on the new rules instead:
+  an answered record (a success or a failure) whose `url.path` is not
+  canonical is refused as a contradiction (the proxy forwarded a path it
+  refuses), and a record denied as `path_not_canonical` whose `url.path` is
+  canonical is refused too (condition `pam_reason_contradicts_path`, which
+  reports the reason `unexpected`; a record whose `url.path` was omitted and
+  marked says nothing). A record denied for another reason makes no claim
+  about its path. A path with a `.` or `..` segment, or an encoded `/` or `.`, was read
+  segment by segment after the decode (a `..` as a name); it is now not read
+  and is subject to the same two rules.
+- **The legacy proxy form** is read as before, and exactly as the Kubernetes
+  API server's RequestInfo reads it: `/api/v1/proxy/...` and its named-group
+  equivalents derive verb `proxy` and no subresource. One equivalence is new,
+  on a DENIED record only: a refusal of a path in that form may name the
+  subresource `proxy` (a `subresource_not_allowed` refusal of it does, as the
+  refusal of the same request in the subresource form does), because both
+  forms reach the API server's proxy handler. Naming any other subresource
+  is refused as before, and so is a record that was not denied (a success or
+  a failure) that names `proxy` on a path in the deprecated form.
+- **A deliberate exception** to "a release never makes a valid record
+  invalid", stated in docs/log.md: an answered pam record whose `url.path`
+  is not canonical was valid under v0.19.0 when it named what the collapsed
+  or decoded path gave, and is not now. pam has no released writer.
 
 ## Testing a writer
 

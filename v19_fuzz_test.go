@@ -16,7 +16,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 )
 
-var fuzzHostile = []string{"", "ZZSECRET", "a\nb ZZSECRET", "\x1b[31mZZSECRET", "/x/exec?command=ZZSECRET", "Bearer ZZSECRET", strings.Repeat("a", 5000),
+var fuzzHostile = []string{"", "ZZSECRET", "a\nb ZZSECRET", "\x1b[31mZZSECRET", "/x/exec?command=ZZSECRET", "path_not_canonical", "/api/v1/namespaces/a//pods/p/exec", "/api/v1/namespaces/a/pods/../p", "/api/v1/pods/%2e%2E", "/api/v1/proxy/namespaces/a/pods/p/exec", "/api/v1/watch/namespaces/a/pods", "/api/v1/namespaces/a/pods/p/exec/", "Bearer ZZSECRET", strings.Repeat("a", 5000),
 	"alice", "UPPER", "a b", "\u202e", "a\x00b", "-", "0", "pam.request", "pam.stream", "pam.replay", "request", "open", "close", "get", "create", "watch", "denied", "success", "failure",
 	"exec", "attach", "portforward", "log", "status", "grant_not_active", "complete", "failed", "terminated_at_cap", "\xff\xfe", "ZZ\u2028SECRET"}
 

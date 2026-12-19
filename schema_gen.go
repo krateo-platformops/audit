@@ -742,6 +742,10 @@ const (
 	// krateo.audit.denial_reason value of action pam.replay, pam.request,
 	// pam.stream (writer pam).
 	DenialReasonDelegationRefused = "delegation_refused"
+	// DenialReasonPathNotCanonical is "path_not_canonical", a
+	// krateo.audit.denial_reason value of action pam.request, pam.stream (writer
+	// pam).
+	DenialReasonPathNotCanonical = "path_not_canonical"
 	// DenialReasonProtocolNotAllowed is "protocol_not_allowed", a
 	// krateo.audit.denial_reason value of action pam.request, pam.stream (writer
 	// pam).
@@ -1232,7 +1236,9 @@ const (
 	// CondPAMStreamTarget: krateo.action is pam.stream and krateo.audit.verb is
 	// present and not watch (a stream of a subresource: exec, attach, port-forward
 	// or log), or krateo.audit.denial_reason is subresource_not_allowed (the
-	// record must name the subresource refused).
+	// record must name the subresource refused); a pam.stream refused as
+	// path_not_canonical is not (the proxy refused the path before it could tell
+	// which subresource it names).
 	CondPAMStreamTarget Condition = "pam_stream_target"
 	// CondPAMCaptureStored: The record is a recorded stream's close record
 	// (pam_recorded_stream) and krateo.audit.content.capture is complete or
@@ -1259,24 +1265,44 @@ const (
 	// CondPAMPathContradicts: url.path, read the way the Kubernetes API server
 	// reads it, disagrees with the record. The object is derived from the path
 	// (requestinfo.go of kubernetes/kubernetes at v1.31.0): the first api or apis
-	// segment starts it, so a prefix is tolerated; the path is percent-decoded
-	// once, slashes are collapsed and the trailing ones trimmed; core or named
-	// group and version; an optional namespaces/<ns> (status and finalize after it
-	// are subresources of the namespace); then resource, name and subresource; the
+	// segment starts it, so a prefix is tolerated; a path that is not canonical
+	// (it has an empty segment, a `.` or `..` segment, or a percent-encoded `/` or
+	// `.`) is not read at all and derives nothing; a canonical path is
+	// percent-decoded once and a trailing slash trimmed; core or named group and
+	// version; an optional namespaces/<ns> (status and finalize after it are
+	// subresources of the namespace); then resource, name and subresource; the
 	// deprecated watch and proxy forms before the resource, after which a proxy
 	// has no subresource; whatever follows the subresource is a tail. A path that
-	// is not a resource path claims nothing. It disagrees when (1) the derived
-	// subresource is a stream subresource (the Kubernetes API's session-carrying
-	// stream subresources exec, attach and portforward, plus log) and the record
-	// is not a stream record that names it (a pam.stream that is not a watch,
-	// whose subresource is that one or is marked missing; for log only, a
-	// pam.request naming log), whether or not it names any object; or (2) the
-	// record names a namespace, resource, name or subresource and they are not
-	// what the path derives. Two exceptions: the namespace of a namespace object,
-	// and a name a list or watch took from a field selector (the record's verb is
-	// list or watch, the path ends at the collection and has no deprecated verb
-	// form: the only case in which RequestInfo takes a name from the query).
+	// is not a resource path claims nothing. It disagrees when (0) the path is not
+	// canonical and the record is answered (the proxy forwarded a path it
+	// refuses); (1) the derived subresource is a stream subresource (the
+	// Kubernetes API's session-carrying stream subresources exec, attach and
+	// portforward, plus log) and the record is not a stream record that names it
+	// (a pam.stream that is not a watch, whose subresource is that one or is
+	// marked missing; for log only, a pam.request naming log), whether or not it
+	// names any object; or (2) the record names a namespace, resource, name or
+	// subresource and they are not what the path derives. Three exceptions: the
+	// namespace of a namespace object; a denied record that names the subresource
+	// proxy on a path in the deprecated proxy form, which has no subresource (the
+	// refusal of the same request in the subresource form names proxy, and both
+	// reach the API server's proxy handler; on a record that was not denied the
+	// subresource is what the path derives); and a name a list or watch took from
+	// a field selector (the record's verb is list or watch, the path ends at the
+	// collection and has no deprecated verb form: the only case in which
+	// RequestInfo takes a name from the query).
 	CondPAMPathContradicts Condition = "pam_path_contradicts_record"
+	// CondPAMReasonContradictsPath: krateo.audit.denial_reason is
+	// path_not_canonical and the record has a url.path that is canonical (no empty
+	// segment, no . or .. segment, no percent-encoded / or .): the reason says the
+	// path is not canonical and the record's own path is. A record without a
+	// url.path (omitted and marked) says nothing.
+	CondPAMReasonContradictsPath Condition = "pam_reason_contradicts_path"
+	// CondPAMPathNotRead: krateo.audit.denial_reason is path_not_canonical: the
+	// proxy refused the request path before it read anything from it, so the
+	// record names no object. k8s.namespace.name and
+	// krateo.audit.object_ref.api_group, api_version, resource, name and
+	// subresource are unexpected on it; url.path, as received, is the evidence.
+	CondPAMPathNotRead Condition = "pam_path_not_read"
 	// CondPAMStatusContradicts: http.response.status_code contradicts the answered
 	// record's outcome: a success whose status is not 100 to 399, a failure whose
 	// status is not 400 to 599, 101 on a record that is not a pam.stream, or a
@@ -1299,9 +1325,9 @@ const (
 	// to open.
 	CondPAMDeniedClose Condition = "pam_denied_close"
 	// CondPAMRefusedBeforeStream: krateo.audit.denial_reason is
-	// subresource_not_allowed, upgrade_not_allowed or protocol_not_allowed: the
-	// proxy refused before any stream existed, so the record has no stream id, no
-	// content, no duration and no status.
+	// subresource_not_allowed, upgrade_not_allowed, protocol_not_allowed or
+	// path_not_canonical: the proxy refused before any stream existed, so the
+	// record has no stream id, no content, no duration and no status.
 	CondPAMRefusedBeforeStream Condition = "pam_refused_before_stream"
 	// CondPAMDelegated: The record carries krateo.audit.delegation or
 	// krateo.audit.on_behalf_of.user.name (condition delegated), or its denial
@@ -1330,7 +1356,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "action", "verb", "method", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -1902,7 +1928,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
-			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, ActionValues: map[string][]string{"pam.replay": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused"}, "pam.request": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}, "pam.stream": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}}},
+			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, NotWhen: CondPAMReasonContradictsPath, ActionValues: map[string][]string{"pam.replay": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused"}, "pam.request": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}, "pam.stream": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}}},
 		},
 	},
 	{
@@ -2084,7 +2110,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "Kubernetes target outside the core group"},
 			WriterController: {Level: LevelConditional, When: "Kubernetes target outside the core group"},
-			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target outside the core group", Format: "k8s_object_name"},
+			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target outside the core group", NotWhen: CondPAMPathNotRead, Format: "k8s_object_name"},
 		},
 	},
 	{
@@ -2110,7 +2136,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
 			WriterController: {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
-			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, Format: "dns_label"},
+			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, NotWhen: CondPAMPathNotRead, Format: "dns_label"},
 		},
 	},
 	{
@@ -2136,7 +2162,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
 			WriterController: {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
-			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, Format: "dns_label"},
+			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, NotWhen: CondPAMPathNotRead, Format: "dns_label"},
 		},
 	},
 	{
@@ -2162,7 +2188,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "a subresource was addressed"},
 			WriterController: {Level: LevelConditional, When: "a subresource was addressed"},
-			WriterPAM:        {Level: LevelConditional, When: "the record is a pam.stream that is not a watch", Check: CondPAMStreamTarget, Markable: true, OnlyWhen: CondPAMSubresourceFits, Format: "dns_label"},
+			WriterPAM:        {Level: LevelConditional, When: "the record is a pam.stream that is not a watch", Check: CondPAMStreamTarget, Markable: true, OnlyWhen: CondPAMSubresourceFits, NotWhen: CondPAMPathNotRead, Format: "dns_label"},
 		},
 	},
 	{
@@ -2188,7 +2214,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "the target is a named object"},
 			WriterController: {Level: LevelConditional, When: "the target is a named object"},
-			WriterPAM:        {Level: LevelConditional, When: "the target is a named object", Format: "k8s_name_segment"},
+			WriterPAM:        {Level: LevelConditional, When: "the target is a named object", NotWhen: CondPAMPathNotRead, Format: "k8s_name_segment"},
 		},
 	},
 	{
@@ -2240,7 +2266,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "the target is namespaced"},
 			WriterController: {Level: LevelConditional, When: "the target is namespaced"},
-			WriterPAM:        {Level: LevelConditional, When: "the target is namespaced", Format: "k8s_namespace"},
+			WriterPAM:        {Level: LevelConditional, When: "the target is namespaced", NotWhen: CondPAMPathNotRead, Format: "k8s_namespace"},
 		},
 	},
 	{
