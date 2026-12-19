@@ -4,11 +4,43 @@ title: audit — log
 description: Curated history of the audit package.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, log]
-timestamp: 2026-12-17T00:00:00Z
+timestamp: 2026-12-19T00:00:00Z
 ---
 
 # Log
 
+- **2026-12-19**: v0.21.0 (additive). A new optional key, `krateo.audit.membership.group`
+  (`Event.MembershipGroup`, `audit.KeyMembershipGroup`): the group an action
+  added the affected user to, or removed them from, as its full path
+  (`/org-a/dev`). It is identity-bearing (`identity: true`: never in a span
+  or an ordinary log).
+  - Two generic action literals: `membership.join` (a user was added to a
+    group) and `membership.leave` (a user was removed from one)
+    (`audit.ActionMembershipJoin`, `audit.ActionMembershipLeave`), and the
+    condition `membership_change` that holds on them. The key is allowed only
+    on them (`only_when: membership_change`, else `unexpected`) and is
+    optional for the controller writer there: a record of those actions
+    without it conforms, writers SHOULD write it, and a later release may
+    require it (`request`, `action`, `gateway` and `pam` are
+    `not_applicable`; widening later is additive).
+  - A new format, `group_path` (`audit.ValidGroupPath`, `audit.FormatGroupPath`):
+    `/` and non-empty segments (no trailing `/`, no `//`), valid UTF-8, 1000
+    characters at most (the bound `printable_text` and `url_path` already
+    use), and no control, format or line or paragraph separator character. A
+    value of another form is `bad-format` (`invalid-utf8` for invalid UTF-8)
+    in `Check`.
+  - A new marker, `membership_group`, valid on controller records only (on
+    any other writer's record it is `bad-format`, as before). `Emit` omits a
+    group that is present but not a full path, never writes a repaired form,
+    and marks the gap with it, on the two literals. An absent group is not a
+    gap and is not marked. The controller writer is not a strict writer: it
+    gets the format through `Check`, as before.
+  - What changes in `Emit` output: only a record whose action is one of the
+    two literals, and only by the marker `membership_group` when its
+    `MembershipGroup` is present and invalid (a controller or writer-less
+    Emitter); with the group valid or absent the record is the same as
+    before plus the key if written. Nothing else changes: no record of an
+    earlier release, no other action, no other writer, and no content hash.
 - **2026-12-19**: v0.20.0. The grant exchange and the token exchange of authn
   (authn#226). Additive: no record of an earlier release changes, and no
   content hash; `schema_version` stays `"1"`.

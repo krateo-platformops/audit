@@ -41,6 +41,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPAMRefusedBeforeStream: "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.RefusalsBeforeAStream()) + ")",
 	audit.CondPAMAnswered:            pamAnsweredSQL,
 	audit.CondPAMRecordedStream:      pamRecordedStreamSQL,
+	audit.CondMembershipChange:       "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + ")",
 	audit.CondPAMServedReplay:        pamServedReplaySQL,
 	audit.CondPAMSession:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + " AND " + pamNotRefusedBeforeStreamSQL + "))",
 	audit.CondPAMSessionRequired:     "((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + " AND " + pamNotRefusedBeforeStreamSQL + ") OR " + pamServedReplaySQL + ")",

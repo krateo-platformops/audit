@@ -1060,6 +1060,36 @@ the token exchange of authn (authn#226).
   existing record carries `token.exchange`, so this tightens nothing that
   exists.
 
+## Adopting v0.21.0
+
+Additive: a plain bump changes no record and no content hash, and a record the
+controller writer emits today stays valid.
+
+- **What it is.** `krateo.audit.membership.group` (`Event.MembershipGroup`)
+  names the group a user was added to, or removed from, as its full path
+  (`/org-a/dev`). It is identity data (never in a span or an ordinary log), and
+  is the controller writer's only.
+- **The two actions.** `audit.ActionMembershipJoin` (`membership.join`: a user
+  was added to a group) and `audit.ActionMembershipLeave` (`membership.leave`:
+  a user was removed from one). The key is allowed on those two actions and
+  refused on every other (`unexpected`). On them the controller writer SHOULD
+  write it, and a later release may require it. In this release it is
+  optional: a `membership.join` or `membership.leave` record without it
+  conforms, and Emit does not mark an absent group.
+- **The format.** A full path: a leading `/`, non-empty segments, no trailing
+  `/`, no `//`, valid UTF-8, at most 1000 characters, and no control, format
+  (soft hyphen, zero-width, bidirectional and tag characters) or line or
+  paragraph separator character. Nested paths, spaces and letters of any
+  script are fine. Validate with `audit.ValidGroupPath` before you set the
+  field. A value that is present but not a full path is omitted by Emit, never
+  written repaired, and the marker `membership_group` (valid on controller
+  records only) names the gap.
+- **Not strict.** The controller writer is not strict: Emit writes a group that
+  `Check` would refuse (on an action other than the two, `Check` reports it
+  `unexpected`), and a misspelt action literal (`membership.Join`) silently
+  drops the condition, since the match is exact. Test your records with
+  `audit.Check`.
+
 ## Testing a writer
 
 Drive each emit site through the real SDK and assert the record conforms for

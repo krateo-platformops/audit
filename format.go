@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // ValidFormat reports whether value is of format, as Check enforces it: one
@@ -65,6 +67,8 @@ func formatRule(format string) (rule func(string) bool, ok bool) {
 			_, err := time.Parse(time.RFC3339, v)
 			return err == nil
 		}, true
+	case FormatGroupPath:
+		return validGroupPath, true
 	case FormatIdentityClaim:
 		return validIdentityClaim, true
 	case FormatIPAddress:
@@ -257,3 +261,20 @@ func (e *unknownKeyError) Unwrap() error { return ErrUnknownKey }
 
 // Formats returns every value format the schema declares, in schema order.
 func Formats() []string { return slices.Clone(schemaFormats) }
+
+// validGroupPath is the rule of format group_path: valid UTF-8 of at most
+// 1000 characters, a leading "/" and one or more non-empty segments (no
+// trailing "/", no "//"), and no control (Cc), format (Cf) or line and
+// paragraph separator (Zl, Zp) character.
+func validGroupPath(v string) bool {
+	if !utf8.ValidString(v) || len(v) < 2 || v[0] != '/' || v[len(v)-1] == '/' ||
+		strings.Contains(v, "//") || utf8.RuneCountInString(v) > 1000 {
+		return false
+	}
+	for _, r := range v {
+		if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return false
+		}
+	}
+	return true
+}

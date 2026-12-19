@@ -93,6 +93,8 @@ var fixtureValue = map[string]attribute.Value{
 	// another reason).
 	audit.KeyIdentityClaim: attribute.StringValue(`["oidc","https://idp.example.com/realms/krateo","00000000-0000-4000-8000-000000000001"]`),
 	audit.KeyTokenAudience: attribute.StringValue("agentiko"),
+	// the group a membership action targeted.
+	audit.KeyMembershipGroup: attribute.StringValue("/org-a/dev"),
 	// v0.19.0: the pam writer's keys. The phase is per action (richRow sets
 	// it and krateo.action, for pam, to a stream's close).
 	audit.KeyRequestID:           attribute.StringValue("example-request"),
@@ -170,6 +172,9 @@ func richRow(t *testing.T, w audit.Writer) []attribute.KeyValue {
 		// A success, so the audience's condition (a token issued) holds too.
 		cur[audit.KeyOutcome] = attribute.StringValue(audit.OutcomeSuccess)
 		cur[audit.KeyObjectSubresource] = attribute.StringValue("exec") // a recorded stream
+	}
+	if w == audit.WriterController { // a membership change: its condition holds, so the group is allowed and required
+		cur[audit.KeyAction] = attribute.StringValue(audit.ActionMembershipJoin)
 	}
 	var out []attribute.KeyValue
 	for _, k := range audit.Keys() { // schema order, v0.3 keys after their replacements' values are known

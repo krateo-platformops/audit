@@ -151,6 +151,23 @@ const (
 	// per conflicting key. Never a value, neither the one found nor the one the
 	// writer would have written: they are identities.
 	KeyAuthorizationKey = "krateo.audit.authorization_key"
+	// KeyMembershipGroup is "krateo.audit.membership.group". The group the action
+	// added the affected user to or removed them from, always the full path the
+	// group holds in the system that owns it (/org-a/dev), never a bare name that
+	// two groups may share. Written on the record of the action that changes the
+	// membership, so the record names the group by itself: the object that asked
+	// for the change may be gone when the record is read (a deleted membership).
+	// Only on the actions membership.join and membership.leave (a user was added
+	// to, or removed from, a group). On them the controller writer SHOULD write
+	// it; it is optional in this release (a later release may require it), so a
+	// record of those actions without it conforms. It is not the member (that is
+	// krateo.audit.affected_user.name). It is handled as identity data, kept out
+	// of spans and ordinary logs, because a group path together with a member
+	// names a person's membership. Nothing but the path: no member list, no group
+	// attributes. A value that is present but not a full path is omitted by Emit
+	// and the marker membership_group (the controller writer's only) names the
+	// gap; an absent group is no gap and is not marked.
+	KeyMembershipGroup = "krateo.audit.membership.group"
 	// KeyTokenAudience is "krateo.audit.token.audience". The audience of the token
 	// a /delegate exchange issued (on success), or the audience it refused
 	// (krateo.audit.denial_reason audience_not_allowed): a recipient's name, never
@@ -831,6 +848,18 @@ const (
 	// a writer bounds for itself (v0.19.0: every text key of pam, each element of
 	// a list).
 	FormatPrintableText = "printable_text"
+	// FormatGroupPath is the format "group_path": the full path of a group: `/`,
+	// then one or more non-empty segments each followed by `/` except the last, so
+	// no trailing `/` and no empty segment (`//`); valid UTF-8; at most 1000
+	// characters in all (the bound printable_text and url_path already use); no
+	// character of the Unicode categories Cc (control: C0, DEL, C1), Cf (format:
+	// soft hyphen, zero-width and directional marks, bidirectional embeddings,
+	// overrides and isolates, the word joiner and invisible operators, the byte
+	// order mark, the tag characters), Zl or Zp (line and paragraph separators).
+	// Nested paths, spaces, letters of any script and dashes are kept. A bare
+	// name, which two groups may share, does not start with `/` and is refused; so
+	// is `/` alone, which names no group.
+	FormatGroupPath = "group_path"
 	// FormatK8sNameSegment is the format "k8s_name_segment": the name of a
 	// Kubernetes object as a URL path segment: 1 to 253 of `[A-Za-z0-9._:@=+,~-]`,
 	// starting with a letter or digit. It admits what RBAC and other names carry
@@ -882,7 +911,7 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatK8sNameSegment, FormatIPAddress, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatK8sNameSegment, FormatIPAddress, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
@@ -968,6 +997,20 @@ func ValidK8sObjectName(s string) bool { return ValidFormat(FormatK8sObjectName,
 // every text key of pam, each element of a list).
 func ValidPrintableText(s string) bool { return ValidFormat(FormatPrintableText, s) }
 
+// ValidGroupPath reports whether s is of format group_path, as Check enforces it:
+// the full path of a group: `/`, then one or more non-empty segments each
+// followed by `/` except the last, so no trailing `/` and no empty segment
+// (`//`); valid UTF-8; at most 1000 characters in all (the bound
+// printable_text and url_path already use); no character of the Unicode
+// categories Cc (control: C0, DEL, C1), Cf (format: soft hyphen, zero-width
+// and directional marks, bidirectional embeddings, overrides and isolates, the
+// word joiner and invisible operators, the byte order mark, the tag
+// characters), Zl or Zp (line and paragraph separators). Nested paths, spaces,
+// letters of any script and dashes are kept. A bare name, which two groups may
+// share, does not start with `/` and is refused; so is `/` alone, which names
+// no group.
+func ValidGroupPath(s string) bool { return ValidFormat(FormatGroupPath, s) }
+
 // ValidK8sNameSegment reports whether s is of format k8s_name_segment, as Check enforces it:
 // the name of a Kubernetes object as a URL path segment: 1 to 253 of
 // `[A-Za-z0-9._:@=+,~-]`, starting with a letter or digit. It admits what RBAC
@@ -1042,6 +1085,7 @@ var formatValidators = map[string]func(string) bool{
 	FormatPAMObjectKey:    ValidPAMObjectKey,
 	FormatK8sObjectName:   ValidK8sObjectName,
 	FormatPrintableText:   ValidPrintableText,
+	FormatGroupPath:       ValidGroupPath,
 	FormatK8sNameSegment:  ValidK8sNameSegment,
 	FormatIPAddress:       ValidIPAddress,
 	FormatDNSLabel:        ValidDNSLabel,
@@ -1156,6 +1200,9 @@ const (
 	// or that refused a grant whose approval was missing or was the requester's
 	// own.
 	CondGrantExchangeApprover Condition = "grant_exchange_approver"
+	// CondMembershipChange: krateo.action is membership.join or membership.leave:
+	// the record is of a user added to a group, or removed from one.
+	CondMembershipChange Condition = "membership_change"
 	// CondPAMTimed: krateo.audit.record_phase is request or close, and the record
 	// is not pam_refused_before_stream (the record ends what it timed; an open
 	// record has not ended; a refusal before any stream timed nothing).
@@ -1283,9 +1330,9 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
-var schemaMarkers = []string{"actor", "actor_class", "approver", "action", "verb", "method", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
+var schemaMarkers = []string{"actor", "actor_class", "approver", "action", "verb", "method", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
 var schemaTarget = TargetRule{
 	Marker: "target",
@@ -1346,6 +1393,7 @@ var schemaActionScoped = map[Writer]bool{
 // writers that may.
 var schemaMarkerWriters = map[string][]Writer{
 	"approver":           {WriterRequest},
+	"membership_group":   {WriterController},
 	"audience":           {WriterRequest},
 	"subresource":        {WriterPAM},
 	"source_ips":         {WriterPAM},
@@ -1906,6 +1954,32 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelConditional, When: "the denial reason is kept_existing_value", Check: CondKeptExistingValue},
+			WriterPAM:        {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyMembershipGroup,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "group_path",
+		Marker:         "membership_group",
+		Identity:       true,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondMembershipChange,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The group the action added the affected user to or removed them from, always the full path the group holds in the system that owns it (/org-a/dev), never a bare name that two groups may share. Written on the record of the action that changes the membership, so the record names the group by itself: the object that asked for the change may be gone when the record is read (a deleted membership). Only on the actions membership.join and membership.leave (a user was added to, or removed from, a group). On them the controller writer SHOULD write it; it is optional in this release (a later release may require it), so a record of those actions without it conforms. It is not the member (that is krateo.audit.affected_user.name). It is handled as identity data, kept out of spans and ordinary logs, because a group path together with a member names a person's membership. Nothing but the path: no member list, no group attributes. A value that is present but not a full path is omitted by Emit and the marker membership_group (the controller writer's only) names the gap; an absent group is no gap and is not marked.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelOptional},
 			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},

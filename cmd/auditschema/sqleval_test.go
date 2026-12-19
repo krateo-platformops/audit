@@ -438,6 +438,9 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 			rows = append(rows, []attribute.KeyValue{s(k, v)})
 		}
 	}
+	for _, v := range []string{audit.ActionMembershipJoin, audit.ActionMembershipLeave, "call"} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, v)})
+	}
 	// Every action and phase pam declares, alone and together: the pam
 	// conditions decide on the phase and the action.
 	for _, v := range []string{audit.ActionPAMRequest, audit.ActionPAMStream, audit.ActionPAMReplay} {

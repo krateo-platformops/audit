@@ -44,6 +44,11 @@ var diffNewReasons = []string{"grant_not_found", "grant_expired", "grant_revoked
 
 const diffApproverKey = "krateo.audit.approver.user.name"
 
+// diffMembershipKey is the key of v0.21.0 (identity-lifecycle#100), left out
+// of the draws as the approver key is: the draws index the key list, so a key
+// the release adds would shift every one of them.
+const diffMembershipKey = "krateo.audit.membership.group"
+
 // diffUsesNewAction reports whether the record is one of the two exchanges,
 // whose success the release makes stricter (the audience, the approver).
 func diffUsesNewAction(action string) bool {
@@ -65,7 +70,7 @@ func diffUsesNewReason(attrs []attribute.KeyValue) bool {
 func diffRecord(rnd *rand.Rand, w Writer) []attribute.KeyValue {
 	attrs := baseRecord(w)
 	n := rnd.Intn(8)
-	keys := slices.DeleteFunc(Keys(), func(k KeySpec) bool { return k.Name == diffApproverKey })
+	keys := slices.DeleteFunc(Keys(), func(k KeySpec) bool { return k.Name == diffApproverKey || k.Name == diffMembershipKey })
 	for i := 0; i < n; i++ {
 		switch rnd.Intn(3) {
 		case 0: // drop a key
