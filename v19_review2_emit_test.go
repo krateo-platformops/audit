@@ -23,7 +23,8 @@ func hasKey(attrs []attribute.KeyValue, k string) bool {
 func onlyGaps(t *testing.T, name string, attrs []attribute.KeyValue) {
 	t.Helper()
 	for _, v := range audit.Check(audit.WriterPAM, attrs) {
-		if v.Reason != audit.ReasonMissing && v.Reason != audit.ReasonIncomplete {
+		shape := (v.Reason == audit.ReasonUnexpected || v.Reason == audit.ReasonNotForAction) && hasKey(attrs, audit.KeyIncomplete)
+		if v.Reason != audit.ReasonMissing && v.Reason != audit.ReasonIncomplete && !shape {
 			t.Errorf("%s: Emit wrote a record Check refuses: %s: %s", name, v.Key, v.Reason)
 		}
 	}

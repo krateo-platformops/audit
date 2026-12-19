@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/krateo-platformops/audit"
 	"github.com/krateo-platformops/audit/audittest"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 var fuzzHostile = []string{"", "ZZSECRET", "a\nb ZZSECRET", "\x1b[31mZZSECRET", "/x/exec?command=ZZSECRET", "Bearer ZZSECRET", strings.Repeat("a", 5000),
@@ -127,7 +129,9 @@ func fuzzEvent(r *rand.Rand, base audit.Event) audit.Event {
 
 // The reviewer's fuzz (second review of #57, HIGH-1), adopted: every Event
 // field is hostile, a pam Emitter writes it, and CheckRecord must report
-// nothing but a gap (missing or incomplete). AUDIT_FUZZ_N sets the number of
+// nothing but a gap (missing or incomplete), or, on a record whose
+// krateo.audit.incomplete names what was refused, a key kept unexpected because
+// the key that governs it was refused. AUDIT_FUZZ_N sets the number of
 // rounds (each is five events), default 400; the review ran 20000.
 func TestEmitPAM_FuzzNeverWritesWhatCheckRefuses(t *testing.T) {
 	r := rand.New(rand.NewSource(7))
@@ -148,6 +152,12 @@ func TestEmitPAM_FuzzNeverWritesWhatCheckRefuses(t *testing.T) {
 			attrs := audittest.Attributes(rr)
 			for _, v := range audit.CheckRecord(audit.WriterPAM, rr.EventName(), attrs) {
 				if v.Reason == audit.ReasonMissing || v.Reason == audit.ReasonIncomplete {
+					continue
+				}
+				// A key whose own value is fine, kept because what governs it was
+				// refused, is unexpected on a record that says so (third review,
+				// M1): never a refused value, never unmarked.
+				if (v.Reason == audit.ReasonUnexpected || v.Reason == audit.ReasonNotForAction) && slices.ContainsFunc(attrs, func(kv attribute.KeyValue) bool { return string(kv.Key) == audit.KeyIncomplete }) {
 					continue
 				}
 				k := string(v.Key) + " " + string(v.Reason)

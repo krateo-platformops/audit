@@ -29,10 +29,12 @@ package audit
 
 import (
 	"context"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -781,48 +783,155 @@ func hostPort(addr string) string {
 // whose Emit refused a value (v0.19.0) for a key with no marker of its own.
 const MarkerRefusedValue = "refused_value"
 
-// strictAttributes is attrs without every key the writer's own Check would
-// refuse on the emitted record, for any reason but a gap (ReasonMissing,
-// ReasonIncomplete): a key outside the schema, one the writer may not write,
-// one of the wrong type, enum, format or bounds, one outside its action's set
-// or under a condition that does not hold, a duplicate, and a v0.3 key that
-// disagrees with its replacement. A krateo.action the writer declares no set
-// for is refused too. It never alters a value, so a query in a path or a
-// command in a name never survives stripped: the value is not written at all.
-// Removing a key can make another refuse (the key a rule compared it with),
-// so it repeats until Check names none; every key it took out is in refused.
+// strictAttributes is attrs without the keys the writer's own Check refuses
+// on their own account, never a key it refuses only because another was
+// refused. In two steps, on the record as given and then on what is left:
+//
+//  1. the keys whose own value Check refuses: outside the schema, not for the
+//     writer, of the wrong type, enum, format or bounds, a duplicate, a v0.3 key
+//     that disagrees with its replacement; and a krateo.action the writer
+//     declares no set for. They are omitted, never altered, so a query in a path
+//     or a command in a name does not survive stripped.
+//  2. the keys Check then refuses only for the shape of the record (unexpected,
+//     not-for-action: content on an open record, a status beside a denial), but
+//     not one whose condition reads a key step 1 omitted: that key's value is
+//     fine and its record is now incomplete, not wrong, so it is kept, and Check
+//     reports it unexpected until the caller supplies what was refused.
+//
+// Nothing is repeated: omitting one key never strips another, so no valid
+// recording reference is lost to an unrelated bad field. Every key taken out is
+// in refused; the record may still not conform, and says so by its markers.
 func strictAttributes(w Writer, attrs []attribute.KeyValue) (kept []attribute.KeyValue, refused []string) {
 	declared := declaredActions(w)
 	kept = slices.Clone(attrs)
-	if i := slices.IndexFunc(kept, func(kv attribute.KeyValue) bool { return string(kv.Key) == KeyAction }); i >= 0 && len(declared) > 0 &&
-		(kept[i].Value.Type() != attribute.STRING || !slices.Contains(declared, kept[i].Value.AsString())) {
-		refused = append(refused, KeyAction)
-		kept = slices.Delete(kept, i, i+1)
-	}
-	for range kept { // each pass removes a key, so len(kept) passes are enough
-		drop := map[string]bool{}
-		for _, v := range Check(w, kept) {
-			if v.Reason == ReasonMissing || v.Reason == ReasonIncomplete || v.Key == "" {
-				continue
-			}
-			if slices.ContainsFunc(kept, func(kv attribute.KeyValue) bool { return string(kv.Key) == v.Key }) {
-				drop[v.Key] = true
-			}
-		}
-		if len(drop) == 0 {
-			break
-		}
+	var omitted []attribute.KeyValue
+	omit := func(drop func(string) bool) {
 		kept = slices.DeleteFunc(kept, func(kv attribute.KeyValue) bool {
-			if drop[string(kv.Key)] {
-				if !slices.Contains(refused, string(kv.Key)) {
-					refused = append(refused, string(kv.Key))
-				}
-				return true
+			if !drop(string(kv.Key)) {
+				return false
 			}
-			return false
+			if !slices.Contains(refused, string(kv.Key)) {
+				refused = append(refused, string(kv.Key))
+			}
+			omitted = append(omitted, kv)
+			return true
 		})
 	}
+	own := map[string]bool{}
+	if i := slices.IndexFunc(kept, func(kv attribute.KeyValue) bool { return string(kv.Key) == KeyAction }); i >= 0 && len(declared) > 0 &&
+		(kept[i].Value.Type() != attribute.STRING || !slices.Contains(declared, kept[i].Value.AsString())) {
+		own[KeyAction] = true
+	}
+	for _, v := range Check(w, kept) {
+		switch v.Reason {
+		case ReasonMissing, ReasonIncomplete, ReasonUnexpected, ReasonNotForAction:
+		default:
+			own[v.Key] = true
+		}
+	}
+	omit(func(k string) bool { return own[k] })
+
+	present := make(map[string]attribute.Value, len(kept))
+	for _, kv := range kept {
+		present[string(kv.Key)] = kv.Value
+	}
+	shape := map[string]bool{}
+	for _, v := range Check(w, kept) {
+		if v.Reason != ReasonUnexpected && v.Reason != ReasonNotForAction {
+			continue
+		}
+		if _, here := present[v.Key]; here && !refusedBecauseOfOmitted(w, v, present, omitted) {
+			shape[v.Key] = true
+		}
+	}
+	omit(func(k string) bool { return shape[k] })
 	return kept, refused
+}
+
+// refusedBecauseOfOmitted reports whether violation v (unexpected or
+// not-for-action) holds because of a key strictAttributes omitted: the key's
+// value is per action and the action was omitted, or a condition that governs
+// the key reads an omitted key (some value of it makes the condition decide
+// otherwise than its absence does).
+func refusedBecauseOfOmitted(w Writer, v Violation, present map[string]attribute.Value, omitted []attribute.KeyValue) bool {
+	i, ok := schemaIndex[v.Key]
+	if !ok {
+		return false
+	}
+	spec := &schemaKeys[i]
+	if v.Reason == ReasonNotForAction {
+		return slices.ContainsFunc(omitted, func(kv attribute.KeyValue) bool { return string(kv.Key) == KeyAction })
+	}
+	for _, c := range []Condition{spec.OnlyWhen, spec.NotWhen, spec.Writers[w].OnlyWhen, spec.Writers[w].NotWhen} {
+		if c == "" {
+			continue
+		}
+		for _, kv := range omitted {
+			if conditionReads(c, present, kv) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// conditionReads reports whether condition c, evaluated on present, depends on
+// the key of omitted: it decides otherwise with the key given its original
+// value, or any literal a condition compares a string with, or a number, than
+// with the key absent.
+func conditionReads(c Condition, present map[string]attribute.Value, omitted attribute.KeyValue) bool {
+	base, _ := evalCondition(c, present)
+	k := string(omitted.Key)
+	with := maps.Clone(present)
+	for _, p := range append([]attribute.Value{omitted.Value}, conditionProbes()...) {
+		with[k] = p
+		if got, _ := evalCondition(c, with); got != base {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	conditionProbesOnce sync.Once
+	conditionProbeSet   []attribute.Value
+)
+
+// conditionProbes are the values conditionReads tries a key with: every string
+// the schema's closed sets name (of a key, of a writer, of an action) and the
+// actions that have a set, the
+// literals the conditions compare with that no closed set names (the stream
+// subresources), a string nothing compares with, the bools and some numbers
+// (status codes, byte counts).
+func conditionProbes() []attribute.Value {
+	conditionProbesOnce.Do(func() {
+		seen := map[string]bool{}
+		add := func(set []string) {
+			for _, s := range set {
+				if !seen[s] {
+					seen[s] = true
+					conditionProbeSet = append(conditionProbeSet, attribute.StringValue(s))
+				}
+			}
+		}
+		for i := range schemaKeys {
+			add(schemaKeys[i].Values)
+			for _, r := range schemaKeys[i].Writers {
+				add(r.Values)
+				for a, vs := range r.ActionValues {
+					add([]string{a})
+					add(vs)
+				}
+			}
+		}
+		add(streamSubresources)
+		add([]string{"probe"})
+		for _, n := range []int64{0, 1, 101, 200, 404} {
+			conditionProbeSet = append(conditionProbeSet, attribute.Int64Value(n))
+		}
+		conditionProbeSet = append(conditionProbeSet, attribute.BoolValue(true), attribute.BoolValue(false))
+	})
+	return conditionProbeSet
 }
 
 // declaredActions are the krateo.action literals writer w declares: the
