@@ -152,6 +152,25 @@ func (e *sqlEval) unary(row map[string]string) (bool, error) {
 			}
 		}
 		return false, nil
+	case "endsWith":
+		// endsWith(<term>, '<suffix>')
+		for _, t := range []string{"endsWith", "("} {
+			if err := e.eat(t); err != nil {
+				return false, err
+			}
+		}
+		v, err := e.term(row)
+		if err == nil {
+			err = e.eat(",")
+		}
+		var suffix string
+		if err == nil {
+			suffix, err = e.term(row)
+		}
+		if err == nil {
+			err = e.eat(")")
+		}
+		return err == nil && strings.HasSuffix(v, suffix), err
 	case "has":
 		// has(splitByChar('<sep>', <term>), '<element>'): the marker test.
 		for _, t := range []string{"has", "(", "splitByChar", "("} {
@@ -353,6 +372,24 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyRecordPhase, v)})
 	}
 	rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyRecordPhase, audit.RecordPhaseOpen)})
+	// pam's conditions on a close, a replay and a request, each outcome, and
+	// the recording's key: the answered, served, stored and extension rules.
+	for _, o := range []string{audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeDenied} {
+		for _, sr := range []string{"exec", "attach", "portforward", "log"} {
+			for _, capture := range []string{"", "complete", "failed"} {
+				row := []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyRecordPhase, audit.RecordPhaseClose), s(audit.KeyOutcome, o), s(audit.KeyObjectSubresource, sr)}
+				if capture != "" {
+					row = append(row, s(audit.KeyContentCapture, capture))
+				}
+				rows = append(rows, row)
+			}
+			for _, key := range []string{"a.cast", "a.pfwd"} {
+				rows = append(rows, []attribute.KeyValue{s(audit.KeyObjectSubresource, sr), s(audit.KeyContentObjectKey, key)})
+			}
+			rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyObjectSubresource, sr), s(audit.KeyOutcome, o)})
+		}
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMReplay), s(audit.KeyOutcome, o)})
+	}
 	// pam_stream_target decides on the verb of a pam.stream.
 	for _, v := range []string{"watch", "create", "get"} {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyVerb, v)})

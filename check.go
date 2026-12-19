@@ -150,6 +150,16 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 	}
 
 	marked := markersOf(present)
+	// A marker this writer cannot raise makes the list itself bad (v0.19.0:
+	// the markers of pam's own keys on any other writer's record).
+	if _, listed := present[KeyIncomplete]; listed && !slices.ContainsFunc(out, func(v Violation) bool { return v.Key == KeyIncomplete }) {
+		for _, m := range schemaMarkers {
+			if marked[m] && !MarkerAllowed(m, w) {
+				out = append(out, Violation{Key: KeyIncomplete, Reason: ReasonBadFormat})
+				break
+			}
+		}
+	}
 	for _, m := range schemaMarkers {
 		if !marked[m] {
 			continue
@@ -406,19 +416,36 @@ func evalCondition(c Condition, present map[string]attribute.Value) (holds, know
 		return ok && c.Type() == attribute.STRING && c.AsString() == string(ClassPublic), true
 	case CondPAMTimed:
 		return phaseIs(present, RecordPhaseRequest, RecordPhaseClose), true
+	case CondPAMAnswered:
+		return answered(present), true
 	case CondPAMRecordedStream:
-		return phaseIs(present, RecordPhaseClose) && subresourceIs(present, recordedSubresources...), true
-	case CondPAMRecorded:
-		return phaseIs(present, RecordPhaseClose) && subresourceIs(present, recordedSubresources...) || actionIs(present, ActionPAMReplay), true
+		return recordedStream(present), true
+	case CondPAMServedReplay:
+		return servedReplay(present), true
 	case CondPAMSession:
 		return actionIs(present, ActionPAMReplay) || actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...), true
+	case CondPAMSessionRequired:
+		return actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...) || servedReplay(present), true
 	case CondPAMStreamTarget:
 		v, ok := present[KeyVerb]
 		return actionIs(present, ActionPAMStream) && ok && v.Type() == attribute.STRING && v.AsString() != "" && v.AsString() != "watch", true
 	case CondPAMCaptureStored:
-		return captureStored(present), true
+		return recordedStream(present) && captureStored(present), true
 	case CondPAMObjectStored:
-		return captureStored(present) || actionIs(present, ActionPAMReplay), true
+		return recordedStream(present) && captureStored(present) || servedReplay(present), true
+	case CondPAMStdioStream:
+		return recordedStream(present) && subresourceIs(present, "exec", "attach"), true
+	case CondPAMForwardStream:
+		return recordedStream(present) && subresourceIs(present, "portforward"), true
+	case CondPAMSubresourceFits:
+		return !(actionIs(present, ActionPAMRequest) && subresourceIs(present, recordedSubresources...)), true
+	case CondPAMKeyExtensionMismatch:
+		v, ok := present[KeyContentObjectKey]
+		if !ok || v.Type() != attribute.STRING {
+			return false, true
+		}
+		k := v.AsString()
+		return subresourceIs(present, "exec", "attach") && strings.HasSuffix(k, ".pfwd") || subresourceIs(present, "portforward") && strings.HasSuffix(k, ".cast"), true
 	case CondPAMContainerTarget:
 		return subresourceIs(present, "exec", "attach", "log"), true
 	case CondIssuedOrAudienceRefused:
@@ -583,6 +610,12 @@ func checkValue(spec *KeySpec, r Requirement, v attribute.Value) (Reason, bool) 
 		if spec.Min != nil && v.AsInt64() < *spec.Min {
 			return ReasonOutOfRange, true
 		}
+		if r.Min != nil && v.AsInt64() < *r.Min || r.Max != nil && v.AsInt64() > *r.Max {
+			return ReasonOutOfRange, true
+		}
+	}
+	if r.Format != "" && spec.Type == TypeString && !ValidFormat(r.Format, v.AsString()) {
+		return ReasonBadFormat, true
 	}
 	if spec.Format != "" {
 		// The format's exported validator (ValidFormat), the one rule writers

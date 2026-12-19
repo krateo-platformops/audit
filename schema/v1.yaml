@@ -130,6 +130,7 @@ writers:
   - id: pam
     code: P
     go: WriterPAM
+    strict_emit: true
     description: >-
       The privileged-access proxy in front of the Kubernetes API: an
       administrator with an authn token reaches the apiserver as a short-lived
@@ -137,7 +138,9 @@ writers:
       pam.request), a watch or an exec, attach or port-forward stream is
       recorded when it opens and when it closes (pam.stream), and a fetch of
       a stored session recording is recorded (pam.replay). A recording's bytes
-      are never in the record: only an opaque object key and a hash.
+      are never in the record: only an opaque object key and a hash. A
+      strict writer (v0.19.0): Emit never writes a value this schema refuses
+      for it, and builds the log body from the record.
 
 # Conditions the checker evaluates on the record alone.
 conditions:
@@ -227,24 +230,42 @@ conditions:
   - id: pam_timed
     go: CondPAMTimed
     description: "krateo.audit.record_phase is request or close (the record ends what it timed; an open record has not ended)."
+  - id: pam_answered
+    go: CondPAMAnswered
+    description: "krateo.audit.outcome is success or failure: the proxy forwarded the request or failed in it, and answered a status (a denied record is the proxy's own refusal and carries none)."
   - id: pam_recorded_stream
     go: CondPAMRecordedStream
-    description: "krateo.audit.record_phase is close and krateo.audit.object_ref.subresource is exec, attach or portforward: the close record of a stream the proxy records (a watch is no such stream)."
-  - id: pam_recorded
-    go: CondPAMRecorded
-    description: "The record is a recorded stream's close record (pam_recorded_stream), or krateo.action is pam.replay: it may name a stored recording."
+    description: "krateo.audit.record_phase is close, krateo.audit.object_ref.subresource is exec, attach or portforward, and the record is answered (pam_answered): the close record of a stream the proxy recorded (a watch is no such stream, and a denied record closes nothing)."
+  - id: pam_served_replay
+    go: CondPAMServedReplay
+    description: "krateo.action is pam.replay and krateo.audit.outcome is success: a recording was fetched (a refused or failed replay names none)."
   - id: pam_session
     go: CondPAMSession
-    description: "krateo.action is pam.replay, or pam.stream with krateo.audit.object_ref.subresource exec, attach or portforward: the record is about one recorded stream (any phase)."
+    description: "krateo.action is pam.replay, or pam.stream with krateo.audit.object_ref.subresource exec, attach or portforward: the record is about one recorded stream (any phase, any outcome); it may name the stream."
+  - id: pam_session_required
+    go: CondPAMSessionRequired
+    description: "krateo.action is pam.stream with krateo.audit.object_ref.subresource exec, attach or portforward, or a served replay (pam_served_replay): the record must name the stream."
   - id: pam_stream_target
     go: CondPAMStreamTarget
     description: "krateo.action is pam.stream and krateo.audit.verb is present and not watch: a stream of a subresource (exec, attach, port-forward or log)."
   - id: pam_capture_stored
     go: CondPAMCaptureStored
-    description: "krateo.audit.content.capture is complete or terminated_at_cap: a recording was stored."
+    description: "The record is a recorded stream's close record (pam_recorded_stream) and krateo.audit.content.capture is complete or terminated_at_cap: a recording was stored."
   - id: pam_object_stored
     go: CondPAMObjectStored
-    description: "krateo.audit.content.capture is complete or terminated_at_cap, or krateo.action is pam.replay: the record names a stored recording."
+    description: "A recording was stored (pam_capture_stored) or the record is a served replay (pam_served_replay): the record names a stored recording."
+  - id: pam_stdio_stream
+    go: CondPAMStdioStream
+    description: "pam_recorded_stream, with krateo.audit.object_ref.subresource exec or attach: a stream that has standard input and output."
+  - id: pam_forward_stream
+    go: CondPAMForwardStream
+    description: "pam_recorded_stream, with krateo.audit.object_ref.subresource portforward: a stream that carries forwarded bytes."
+  - id: pam_subresource_fits
+    go: CondPAMSubresourceFits
+    description: "Not (krateo.action is pam.request and krateo.audit.object_ref.subresource is exec, attach or portforward): a plain request never addresses a stream's subresource."
+  - id: pam_key_extension_mismatch
+    go: CondPAMKeyExtensionMismatch
+    description: "krateo.audit.content.object_key ends .pfwd on an exec or attach record, or .cast on a portforward one: the recording's kind and the subresource disagree."
   - id: pam_container_target
     go: CondPAMContainerTarget
     description: "krateo.audit.object_ref.subresource is exec, attach or log: a subresource that takes a container."
@@ -294,13 +315,30 @@ formats:
   # v0.19.0.
   - id: pam_object_key
     go: PAMObjectKey
-    pattern: '^sessions/[0-9]{4}/(0[1-9]|1[0-2])/(0[1-9]|[12][0-9]|3[01])/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(cast|pfwd)$'
+    pattern: '^sessions/(?:[0-9]{4}/(?:(?:0[13578]|1[02])/(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)/(?:0[1-9]|[12][0-9]|30)|02/(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:0[48]|[2468][048]|[13579][26])00)/02/29)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(cast|pfwd)$'
     description: >-
       the opaque key of a stored session recording,
       `sessions/YYYY/MM/DD/<uuid>.cast` or `.pfwd`: a four-digit year, a
-      month and a day, a lowercase UUID, and the extension of an exec or
-      attach recording (cast) or a port-forward recording (pfwd). Nothing
-      else, so no principal, namespace or pod name can be in it.
+      month and a day that are a real calendar date (30 days in April, June,
+      September and November, 28 in February and 29 in a leap year), a
+      lowercase UUID, and the extension of an exec or attach recording (cast)
+      or a port-forward recording (pfwd). Nothing else, so no principal,
+      namespace or pod name can be in it. The extension must also fit the
+      record's subresource (pam_key_extension_mismatch).
+  - id: k8s_object_name
+    go: K8sObjectName
+    pattern: '^([a-z0-9]|[a-z0-9][-a-z0-9.]{0,251}[a-z0-9])$'
+    description: >-
+      a Kubernetes object name (a DNS-1123 subdomain): 1 to 253 of
+      `[a-z0-9.-]`, starting and ending with a letter or digit. Nothing that
+      is not a name, so no token, no space and no uppercase letter.
+  - id: printable_text
+    go: PrintableText
+    pattern: '^[^\x00-\x1f\x7f]{1,1000}$'
+    description: >-
+      1 to 1000 characters, none a control character (U+0000 to U+001F, and
+      U+007F). Free text a writer bounds for itself (v0.19.0: pam's user name,
+      user agent and path).
   - id: dns_label
     go: DNSLabel
     pattern: '^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$'
@@ -452,12 +490,22 @@ authorization_metadata:
 
 # Markers no key owns: a gap of the record as a whole.
 standalone_markers:
+  - id: refused_value
+    only: [pam]
+    description: >-
+      a strict writer (v0.19.0: pam) refused a value of its own record because
+      it did not fit the key's format, enum or bounds, and omitted it; the
+      key's absence is the only trace of which. Raised for a value whose key
+      has no marker of its own.
   - id: writer
+    only: [pam]
     description: >-
       the record carries keys of a writer (v0.19.0: the pam writer's) but was
       written by an Emitter that does not declare that writer, so Emit could
       not apply the writer's rules (no v0.3 key is withheld, no gap of its
-      own is marked).
+      own is marked). Such a record also carries keys another writer may not
+      write, so Check never accepts the marker for any other writer: it is the
+      reader's cue, on a pam record, that the writer was not declared.
 
 # Where each writer's records land in default.krateo_audit, by the
 # instrumentation scope name of the logger it emits on. Used by
@@ -465,6 +513,13 @@ standalone_markers:
 # refuses a scope listed twice: the queries judge a scope's rows by the one
 # writer it is listed under, so a component that writes for two classes, like
 # authn, emits each on its own scope.
+# The organisations whose module paths may declare a population scope
+# (v0.19.0): a scope is <org>/<module>/audit. A population outside the rule
+# is `historical: true`, and only the rows it already holds make it one.
+scope_orgs:
+  - github.com/krateo-platformops
+  - github.com/krateo-agentiko
+
 populations:
   - scope: github.com/krateo-platformops/snowplow/audit
     writer: request
@@ -491,6 +546,7 @@ populations:
       (split by ServiceName); kept for their historical rows
   - scope: rest-dynamic-controller/audit
     writer: controller
+    historical: true
     who: rest-dynamic-controller
     note: >-
       rest-dynamic-controller's bare scope, with no module path, is a
@@ -568,7 +624,7 @@ keys:
       gateway: {level: required, markable: true}
       action: {level: required, markable: true}
       controller: {level: required, markable: true}
-      pam: {level: required, markable: true}
+      pam: {level: required, markable: true, format: printable_text}
 
   - name: user.roles
     go: UserRoles
@@ -1112,51 +1168,50 @@ keys:
       #   privileged path pam-hop requires its own audience, so unlike the
       #   request writer's audience_mismatch case a token with no `aud` is
       #   refused.
-      #   subject_invalid: the token VERIFIED (signature, issuer, expiry) but
-      #   has no `sub`, a `sub` without the krateo:pam:user: prefix, an empty
-      #   username after that prefix, or a `username` claim that disagrees
-      #   with `sub`. Never used for a signature, issuer or expiry failure:
-      #   those are counted, never rows. user.name comes only from the
-      #   verified `sub` (the username after the prefix), never from a
-      #   disagreeing username; with no usable `sub`, user.name is omitted and
-      #   marked `actor`.
-      #   grant_claim_invalid: the token's pam_grant claim is missing, or is
-      #   not a DNS-1123 label.
-      #   grant_not_active: the grant is absent, not phase Active, revoked or
-      #   past expiresAt; or its credential Secret is absent, or the
-      #   certificate is outside notBefore/notAfter.
-      #   The grant's state is checked first (phase and revocation, then
-      #   expiry, then approval): a grant that is not phase Active,
-      #   including a pending Requested one with no approver, is
+      #   subject_invalid: the token VERIFIED (signature, issuer, expiry)
+      #   but has no subject, a subject that is not one of the proxy's users
+      #   (it lacks the proxy's user prefix, or names an empty user after
+      #   it), or a username claim that disagrees with the subject. Never
+      #   used for a signature, issuer or expiry failure: those are counted,
+      #   never rows. user.name comes only from the verified subject (the
+      #   user it names), never from a disagreeing username; with no usable
+      #   subject, user.name is omitted and marked actor.
+      #   grant_claim_invalid: the token's grant claim is missing, or is not
+      #   a Kubernetes object name.
+      #   grant_not_active: the grant is absent, not phase Active, revoked
+      #   or past its expiry; or its credential Secret is absent, or the
+      #   certificate is outside its validity. The grant's state is checked
+      #   first (phase and revocation, then expiry, then approval): a grant
+      #   that is not phase Active, including a pending Requested one with
+      #   no approver, is grant_not_active, never grant_not_approved.
+      #   grant_not_approved: only for a grant that is otherwise Active and
+      #   unexpired, whose approver is empty or is the requester: a
+      #   separation-of-duties failure. A self-approval is security-
+      #   relevant. The grant's state is checked first (phase and
+      #   revocation, then expiry, then approval): a grant that is not phase
+      #   Active, including a pending Requested one with no approver, is
       #   grant_not_active, never grant_not_approved.
-      #   grant_not_approved: the grant's approvedBy is empty or equals
-      #   spec.requester: a separation-of-duties failure; a self-approval is
-      #   security-relevant. Only for a grant that is otherwise Active and
-      #   unexpired.
-      #   The grant's state is checked first (phase and revocation, then
-      #   expiry, then approval): a grant that is not phase Active,
-      #   including a pending Requested one with no approver, is
-      #   grant_not_active, never grant_not_approved.
-      #   requester_mismatch: the live grant's spec.requester differs from the
-      #   token's user (sub without the krateo:pam:user: prefix). Not
-      #   credential_mismatch, which compares the certificate's CN/O to the
-      #   token. user.name is the token's user, never the grant's requester.
+      #   requester_mismatch: the live grant's requester differs from the
+      #   token's user (the user its subject names). Not
+      #   credential_mismatch, which compares the certificate's subject to
+      #   the token. user.name is the token's user, never the grant's
+      #   requester.
       #   credential_invalid: the grant's credential Secret exists but is
-      #   malformed (wrong type, no tls.crt or tls.key, an unparseable
-      #   certificate, or no breakglass.krateo.io/grant-uid annotation). It
-      #   is platform-side state issued by authn, never caused by anything
-      #   the caller sent; distinct from credential_mismatch (certificate
-      #   CN/O against the token) and from credential_grant_mismatch (a
-      #   well-formed Secret whose annotation names another grant). The record
-      #   never names the Secret.
-      #   credential_mismatch: the certificate's CN/O do not match the token's
-      #   sub and pam_grant.
-      #   credential_grant_mismatch: the credential Secret's
-      #   breakglass.krateo.io/grant-uid annotation differs from the live
-      #   grant's UID: the credential belongs to an earlier grant of the same
-      #   name: a surviving credential presented for a re-created grant.
-      #   Security-relevant. Distinct from credential_mismatch (certificate
-      #   CN/O against the token) and credential_invalid (malformed state).
+      #   malformed (wrong type, no certificate or key, an unparseable
+      #   certificate, or no annotation naming the grant it was issued for).
+      #   It is platform-side state issued by authn, never caused by
+      #   anything the caller sent; distinct from credential_mismatch
+      #   (certificate against the token) and from credential_grant_mismatch
+      #   (a well-formed Secret that names another grant). The record never
+      #   names the Secret.
+      #   credential_mismatch: the certificate's subject does not match the
+      #   token's subject and grant claim.
+      #   credential_grant_mismatch: the grant the credential Secret's
+      #   annotation names differs from the live grant (by UID): the
+      #   credential belongs to an earlier grant of the same name, a
+      #   surviving credential presented for a re-created grant. Security-
+      #   relevant. Distinct from credential_mismatch (certificate against
+      #   the token) and credential_invalid (malformed state).
       #   delegation_refused: the token carries `act`: a delegated token may
       #   not use the proxy.
       #   protocol_not_allowed: a non-WebSocket upgrade (SPDY) was asked for.
@@ -1289,7 +1344,7 @@ keys:
       gateway: {level: conditional, when: the backend answered}
       action: {level: conditional, when: the authority answered}
       controller: {level: conditional, when: the action was an HTTP request that was answered}
-      pam: {level: conditional, when: the apiserver answered}
+      pam: {level: conditional, when: the apiserver answered, check: pam_answered, minimum: 100, maximum: 599}
 
   - name: krateo.audit.preview
     go: Preview
@@ -1352,6 +1407,7 @@ keys:
     type: string
     semconv: none
     marker: subresource
+    marker_only: [pam]
     description: >-
       The addressed subresource (objectRef.subresource), e.g. status. On a pam.stream
       that is not a watch (v0.19.0) it is required: an exec, attach, port-forward
@@ -1361,7 +1417,7 @@ keys:
       gateway: not_established
       action: {level: conditional, when: a subresource was addressed}
       controller: {level: conditional, when: a subresource was addressed}
-      pam: {level: conditional, when: the record is a pam.stream that is not a watch, check: pam_stream_target, markable: true}
+      pam: {level: conditional, when: the record is a pam.stream that is not a watch, check: pam_stream_target, markable: true, only_when: pam_subresource_fits}
 
   - name: krateo.audit.object_ref.name
     go: ObjectName
@@ -1588,7 +1644,7 @@ keys:
       pam writer (v0.19.0) writes it on every record, as the path it served,
       beside the object that path names: its target is at least one of the
       two.
-    writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: required}
+    writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: required, format: printable_text}}
 
   # --- which endpointRef (v0.12.0, snowplow#1283) ----------------------------
   - name: krateo.audit.endpoint_ref.namespace
@@ -1662,7 +1718,7 @@ keys:
       gateway: {level: conditional, when: the header was sent}
       action: {level: conditional, when: the header was sent}
       controller: not_applicable
-      pam: {level: conditional, when: the header was sent}
+      pam: {level: conditional, when: the header was sent, format: printable_text}
 
   - name: krateo.request.received_time_unix_nano
     go: RequestReceivedTime
@@ -1996,20 +2052,25 @@ keys:
     type: string
     semconv: none
     format: uuid
+    marker: stream_id
+    marker_only: [pam]
     description: >-
-      The id of the exec, attach or port-forward stream. On both records of a
-      pam.stream, and on a pam.replay, where it names the session that was
-      fetched; anywhere else it is refused. Not session.id, which is the W3C
+      The id of the exec, attach or port-forward stream. Required on both
+      records of a recorded pam.stream and on a served pam.replay, where it
+      names the session that was fetched; a refused or failed replay may name
+      it too, and anywhere else it is refused. Omitted and marked stream_id
+      when the writer cannot give it. Not session.id, which is the W3C
       baggage correlation id and stays what it was. An opaque id: presenting
       it reads nothing, as a replay is a new request that is authorised on
       its own. pam's only (v0.19.0).
     only_when: pam_session
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the record is a stream's or a replay's, check: pam_session}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the record is a recorded stream's or a served replay's, check: pam_session_required, markable: true}}
 
   - name: krateo.audit.pam.grant_id
     go: PAMGrantID
     type: string
     semconv: none
+    format: k8s_object_name
     identity: true
     description: >-
       The approved break-glass grant that authorises the request, when the
@@ -2027,16 +2088,20 @@ keys:
     semconv: none
     format: pam_object_key
     marker: content_object_key
+    marker_only: [pam]
+    not_when: pam_key_extension_mismatch
     description: >-
       The opaque key of the stored recording of a session, of the form
       sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or
       .pfwd (a port-forward recording). It carries no principal, namespace or
       pod name. Written on the close record of a recorded stream and on a
-      pam.replay; absent when the capture failed and nothing was stored. A
+      served pam.replay; absent when the capture failed and nothing was
+      stored, and on a refused or failed replay. Its extension fits the
+      record's subresource (.cast for exec and attach, .pfwd for port-forward). A
       writer that stored a recording and cannot name it omits the key and
       names content_object_key in krateo.audit.incomplete.
       pam's only (v0.19.0).
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: "a recording was stored (content.capture complete or terminated_at_cap), or the record is a replay", check: pam_object_stored, markable: true, only_when: pam_recorded}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: "a recording was stored (content.capture complete or terminated_at_cap), or the record is a replay", check: pam_object_stored, markable: true, only_when: pam_object_stored}}
 
   - name: krateo.audit.content.sha256
     go: ContentSHA256
@@ -2044,6 +2109,7 @@ keys:
     semconv: none
     format: sha256_hex
     marker: content_hash
+    marker_only: [pam]
     description: >-
       The lowercase hex SHA-256 of the final stored bytes of the session
       recording, written only after the store's locked commit, so it is the
@@ -2053,7 +2119,7 @@ keys:
       recorded stream, and absent when nothing was stored. A writer that
       stored a recording and cannot give its hash omits the key and names
       content_hash in krateo.audit.incomplete. pam's only (v0.19.0).
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: a recording was stored (content.capture complete or terminated_at_cap), check: pam_capture_stored, markable: true, only_when: pam_recorded_stream}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: a recording was stored (content.capture complete or terminated_at_cap), check: pam_capture_stored, markable: true, only_when: pam_capture_stored}}
 
   - name: krateo.audit.content.bytes.stdin
     go: ContentBytesStdin
@@ -2061,7 +2127,7 @@ keys:
     semconv: none
     minimum: 0
     description: The bytes the caller sent on the stream's stdin, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).
-    only_when: pam_recorded_stream
+    only_when: pam_stdio_stream
     writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: optional}
 
   - name: krateo.audit.content.bytes.stdout
@@ -2070,7 +2136,7 @@ keys:
     semconv: none
     minimum: 0
     description: The bytes the stream sent on stdout, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).
-    only_when: pam_recorded_stream
+    only_when: pam_stdio_stream
     writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: optional}
 
   - name: krateo.audit.content.bytes.stderr
@@ -2079,7 +2145,7 @@ keys:
     semconv: none
     minimum: 0
     description: The bytes the stream sent on stderr, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).
-    only_when: pam_recorded_stream
+    only_when: pam_stdio_stream
     writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: optional}
 
   - name: krateo.audit.content.bytes.forward
@@ -2088,7 +2154,7 @@ keys:
     semconv: none
     minimum: 0
     description: The bytes a port-forward stream carried, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).
-    only_when: pam_recorded_stream
+    only_when: pam_forward_stream
     writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: optional}
 
   - name: krateo.audit.content.capture

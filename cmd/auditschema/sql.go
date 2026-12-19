@@ -38,12 +38,19 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondKeptExistingValue:  "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonKeptExistingValue) + ")",
 	audit.CondPublicActor:        "(" + attr(audit.KeyActorClass) + " = " + lit(string(audit.ClassPublic)) + ")",
 	audit.CondPAMTimed:           "(" + attr(audit.KeyRecordPhase) + " IN " + inList([]string{audit.RecordPhaseRequest, audit.RecordPhaseClose}) + ")",
-	audit.CondPAMRecordedStream:  "(" + pamRecordedStreamSQL + ")",
-	audit.CondPAMRecorded:        "(" + pamRecordedStreamSQL + " OR " + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + ")",
+	audit.CondPAMAnswered:        pamAnsweredSQL,
+	audit.CondPAMRecordedStream:  pamRecordedStreamSQL,
+	audit.CondPAMServedReplay:    pamServedReplaySQL,
 	audit.CondPAMSession:         "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + "))",
+	audit.CondPAMSessionRequired: "((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + ") OR " + pamServedReplaySQL + ")",
 	audit.CondPAMStreamTarget:    "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyVerb) + " NOT IN ('', 'watch'))",
-	audit.CondPAMCaptureStored:   "(" + pamCaptureStoredSQL + ")",
-	audit.CondPAMObjectStored:    "(" + pamCaptureStoredSQL + " OR " + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + ")",
+	audit.CondPAMCaptureStored:   "(" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ")",
+	audit.CondPAMObjectStored:    "((" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ") OR " + pamServedReplaySQL + ")",
+	audit.CondPAMStdioStream:     "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach'))",
+	audit.CondPAMForwardStream:   "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " = 'portforward')",
+	audit.CondPAMSubresourceFits: "NOT (" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMRequest) + " AND " + pamSubresourceSQL + ")",
+	audit.CondPAMKeyExtensionMismatch: "((" + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach') AND endsWith(" + attr(audit.KeyContentObjectKey) + ", '.pfwd')) OR (" +
+		attr(audit.KeyObjectSubresource) + " = 'portforward' AND endsWith(" + attr(audit.KeyContentObjectKey) + ", '.cast')))",
 	audit.CondPAMContainerTarget: "(" + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach', 'log'))",
 	audit.CondIssuedOrAudienceRefused: "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
 		" OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonAudienceNotAllowed) + ")",
@@ -52,7 +59,9 @@ var conditionSQL = map[audit.Condition]string{
 // The pam conditions' pieces.
 var (
 	pamSubresourceSQL    = attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach', 'portforward')"
-	pamRecordedStreamSQL = "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + " AND " + pamSubresourceSQL + ")"
+	pamAnsweredSQL       = "(" + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeSuccess) + ", " + lit(audit.OutcomeFailure) + "))"
+	pamRecordedStreamSQL = "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + " AND " + pamSubresourceSQL + " AND " + pamAnsweredSQL + ")"
+	pamServedReplaySQL   = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")"
 	pamCaptureStoredSQL  = attr(audit.KeyContentCapture) + " IN (" + lit(audit.ContentCaptureComplete) + ", " + lit(audit.ContentCaptureTerminatedAtCap) + ")"
 )
 

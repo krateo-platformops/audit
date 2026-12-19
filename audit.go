@@ -31,6 +31,7 @@ import (
 	"context"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -104,7 +105,9 @@ type Link struct {
 // that is defence in depth, not permission to put a secret in any other field.
 // Never put identity in Message either: the affected user goes in AffectedUser.
 type Event struct {
-	Message string // LogRecord body
+	// Message is the LogRecord body. A strict writer's Emit (StrictEmit, v0.19.0:
+	// pam) ignores it and builds the body from the record.
+	Message string
 
 	// The actor: who performs the action. When UserName is empty and the
 	// Emitter has a WithActor principal, that principal is the actor and
@@ -441,6 +444,10 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 		return
 	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
+	var refused []string
+	if StrictEmit(e.writer) {
+		attrs, refused = strictAttributes(e.writer, attrs)
+	}
 	if dry, ok := e.dryRun(ev, attrs); ok {
 		attrs = append(attrs, attribute.Bool(KeyDryRun, dry))
 	}
@@ -450,6 +457,13 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 		// pam fields, but not the pam writer's rules: nothing withheld the v0.3
 		// keys and no gap of pam's own was marked. Say so.
 		markers = insertMarker(markers, MarkerWriter)
+	}
+	if slices.ContainsFunc(refused, func(k string) bool {
+		m := schemaKeys[schemaIndex[k]].Marker
+		return m == "" || !slices.Contains(markers, m)
+	}) {
+		// A refused value whose gap the key's own marker does not name.
+		markers = insertMarker(markers, MarkerRefusedValue)
 	}
 	if len(markers) > 0 {
 		attrs = append(attrs, attribute.String(KeyIncomplete, strings.Join(markers, ",")))
@@ -466,7 +480,11 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 	rec.SetTimestamp(now)
 	rec.SetObservedTimestamp(now)
 	rec.SetEventName(EventName)
-	rec.SetBody(SanitizeValue(attribute.StringValue(ev.Message)))
+	if StrictEmit(e.writer) {
+		rec.SetBody(SanitizeValue(attribute.StringValue(strictBody(e.writer, attrs))))
+	} else {
+		rec.SetBody(SanitizeValue(attribute.StringValue(ev.Message)))
+	}
 	if ev.Outcome == OutcomeSuccess || ev.Outcome == "" {
 		rec.SetSeverity(log.SeverityInfo)
 		rec.SetSeverityText("INFO")
@@ -741,6 +759,90 @@ func hostPort(addr string) string {
 		return ""
 	}
 	return strings.TrimSuffix(u.Host, ":") // "host:" has an empty port
+}
+
+// MarkerRefusedValue is the standalone marker of a strict writer's record
+// whose Emit refused a value (v0.19.0) for a key with no marker of its own.
+const MarkerRefusedValue = "refused_value"
+
+// strictAttributes is attrs without the values a strict writer's own Check
+// would refuse for it (the key's type, enum, format or bounds, the writer's own
+// format and bounds, and a per-action closed set), and the keys it omitted. A
+// krateo.action the writer declares no set for is refused too. It never alters
+// a value, so a query in a path or a command in a name never survives
+// stripped: the value is not written at all.
+func strictAttributes(w Writer, attrs []attribute.KeyValue) (kept []attribute.KeyValue, refused []string) {
+	present := make(map[string]attribute.Value, len(attrs))
+	for _, kv := range attrs {
+		present[string(kv.Key)] = kv.Value
+	}
+	declared := declaredActions(w)
+	for _, kv := range attrs {
+		k := string(kv.Key)
+		i, ok := schemaIndex[k]
+		if !ok {
+			kept = append(kept, kv)
+			continue
+		}
+		spec := &schemaKeys[i]
+		r := spec.Writers[w]
+		bad := false
+		if r.Level > LevelNotEstablished {
+			_, bad = checkValue(spec, r, kv.Value)
+			if !bad && r.ActionValues != nil {
+				_, bad = checkActionValue(r.ActionValues, kv.Value, present[KeyAction])
+			}
+			if !bad && k == KeyAction && len(declared) > 0 && !slices.Contains(declared, kv.Value.AsString()) {
+				bad = true
+			}
+		}
+		if bad {
+			refused = append(refused, k)
+			continue
+		}
+		kept = append(kept, kv)
+	}
+	return kept, refused
+}
+
+// declaredActions are the krateo.action literals writer w declares: the
+// actions of every per-action closed set it has.
+func declaredActions(w Writer) []string {
+	var out []string
+	for i := range schemaKeys {
+		for a := range schemaKeys[i].Writers[w].ActionValues {
+			if !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// strictBody is the LogRecord body of a strict writer's record, built from
+// the record itself: its action, phase, verb, outcome, denial reason and
+// status code, each a value the writer's Check has already passed, so the
+// body is never free text.
+func strictBody(w Writer, attrs []attribute.KeyValue) string {
+	present := make(map[string]attribute.Value, len(attrs))
+	for _, kv := range attrs {
+		present[string(kv.Key)] = kv.Value
+	}
+	var parts []string
+	for _, k := range []string{KeyAction, KeyRecordPhase, KeyVerb, KeyOutcome, KeyDenialReason, KeyHTTPStatusCode} {
+		v, ok := present[k]
+		if !ok {
+			continue
+		}
+		switch v.Type() {
+		case attribute.STRING:
+			parts = append(parts, v.AsString())
+		case attribute.INT64:
+			parts = append(parts, strconv.FormatInt(v.AsInt64(), 10))
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // MarkerWriter is the standalone marker of a pam record written by an Emitter

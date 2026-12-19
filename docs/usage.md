@@ -706,116 +706,143 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   the object that path names: pam's target is at least one of the two, not
   exactly one), `krateo.request.received_time_unix_nano`,
   `krateo.request.source_ips`, `krateo.audit.request_id` and
-  `krateo.audit.record_phase`. The actor class is conditional and markable as
-  for the request writer, but never `public`. `krateo.audit.verb` keeps its
-  closed set: exec, attach and port-forward are `create` or `get` with
-  `krateo.audit.object_ref.subresource` `exec`, `attach` or `portforward`.
-  Never written: `krateo.request.uri`, `server.address`, the impersonation
-  keys and the controller's `cause_ref` keys.
+  `krateo.audit.record_phase`; and a status code of 100 to 599 on every
+  answered record (outcome `success` or `failure`), none on a denied one. The
+  actor class is conditional and markable as for the request writer, but
+  never `public`. `krateo.audit.verb` keeps its closed set: exec, attach and
+  port-forward are `create` or `get` with `krateo.audit.object_ref.subresource`
+  `exec`, `attach` or `portforward`, which a plain `pam.request` never
+  addresses. Never written: `krateo.request.uri`, `server.address`, the
+  impersonation keys and the controller's `cause_ref` keys. pam's
+  `user.name`, `user_agent.original` and `url.path` are 1 to 1000 characters
+  with no control character; that holds for pam alone, and every other
+  writer's text is as before.
 - **New keys, pam's only.** `krateo.audit.request_id` (stable across export
   retries; the open and close records of one stream share it),
   `krateo.audit.record_phase` (`request`, `open` or `close`),
   `krateo.audit.duration_ms` (on `request` and `close`, refused on `open`),
-  `krateo.audit.pam.session_id` (the stream id, on both records of a
-  recorded stream and on a `pam.replay`; not `session.id`, which stays the
-  baggage correlation id), `krateo.audit.pam.grant_id` (the approved
-  break-glass grant, when the identity came from one; **identity**, because a
-  grant's name is chosen by people, so it stays out of spans and ordinary
-  logs; presenting it grants nothing),
-  `krateo.audit.object_ref.container` (the exec, attach or log target
-  container, a DNS-1123 label, only on those subresources), and the
-  recording's `krateo.audit.content.*` keys, written on the `close` record of
-  a recorded stream only (`object_key` also on a `pam.replay`):
-  `object_key` (opaque, no principal, namespace or pod name), `sha256` (of
-  the final stored bytes, after the locked commit; not
-  `object_ref.content_sha256`, which hashes the Kubernetes object),
-  `bytes.stdin`, `.stdout`, `.stderr`, `.forward` and `capture` (`complete`,
-  `terminated_at_cap`, `failed`). A recording's bytes are never in a record.
-  A **recorded stream** is a `pam.stream` of `exec`, `attach` or
-  `portforward`. A **watch** is a `pam.stream` too, but has no session id and
-  no content: `Check` reports either on it as `unexpected`. When `capture` is
-  `complete` or `terminated_at_cap` the `object_key` and the `sha256` are
-  required; a writer that cannot give one omits it and marks
+  `krateo.audit.pam.session_id` (the stream id, required on both records of a
+  recorded stream and on a served `pam.replay`, optional on a refused or
+  failed one; marker `stream_id`; not `session.id`, which stays the baggage
+  correlation id), `krateo.audit.pam.grant_id` (the approved break-glass
+  grant, a Kubernetes object name; **identity**, because a grant's name is
+  chosen by people, so it stays out of spans and ordinary logs; presenting it
+  grants nothing), `krateo.audit.object_ref.container` (the exec, attach or
+  log target container, a DNS-1123 label, only on those subresources), and
+  the recording's `krateo.audit.content.*` keys, written on the `close`
+  record of a recorded stream only (`object_key` also on a served
+  `pam.replay`): `object_key` (opaque, no principal, namespace or pod name;
+  its extension is `.cast` for exec and attach and `.pfwd` for port-forward,
+  and `Check` reports the other as `unexpected`), `sha256` (of the final
+  stored bytes, after the locked commit; not `object_ref.content_sha256`,
+  which hashes the Kubernetes object), `bytes.stdin`, `.stdout` and
+  `.stderr` (exec and attach only), `.forward` (port-forward only) and
+  `capture` (`complete`, `terminated_at_cap`, `failed`). A recording's bytes
+  are never in a record. A **recorded stream** is a `pam.stream` of `exec`,
+  `attach` or `portforward`. A **watch** is a `pam.stream` too, but has no
+  session id and no content: `Check` reports either on it as `unexpected`.
+  When `capture` is `complete` or `terminated_at_cap` the `object_key` and the
+  `sha256` are required, and neither may be written when it is `failed` or on
+  a denied close; a writer that cannot give one omits it and marks
   `content_object_key` or `content_hash`, which `Check` reports `incomplete`.
-  A replay must name its `object_key` the same way.
+  A **served** replay (outcome `success`) must name its `object_key` the same
+  way; a refused or failed replay names no recording.
 - **Denial reasons.** A `denied` pam record is pam-hop's own refusal, made
   before it forwarded anything, with no status code, and it always names its
   reason (`krateo.audit.denial_reason` is required on a denied pam record: a
   denied record with none is a forwarded refusal mislabelled). Its closed
   set: `audience_mismatch` (the request writer's value, reused: the token's
   `aud` names other recipients), `audience_missing` (the token has no `aud`;
-  pam-hop requires its own audience), `subject_invalid` (the token verified, but has no `sub`, a `sub` without the
-  `krateo:pam:user:` prefix, an empty username after it, or a `username`
-  claim that disagrees with it: never a signature, issuer or expiry failure,
-  which are counted and never rows; `user.name` is only the verified `sub`'s
-  username, omitted and marked `actor` when there is none),
-  `grant_claim_invalid` (pam_grant missing, or not a DNS-1123 label),
-  `grant_not_active` (the grant is absent, not phase Active, revoked or past
-  expiresAt, or its credential Secret is absent or the certificate is outside
-  its validity. The grant's state is checked first (phase and revocation, then expiry, then approval): a grant that is not phase Active, including a pending Requested one with no approver, is grant_not_active, never grant_not_approved.),
-  `grant_not_approved` (the grant's approvedBy is empty or equals
-  spec.requester: a separation-of-duties failure, only for a grant that is
-  otherwise Active and unexpired. The grant's state is checked first (phase and revocation, then expiry, then approval): a grant that is not phase Active, including a pending Requested one with no approver, is grant_not_active, never grant_not_approved.),
-  `requester_mismatch` (the live grant's spec.requester differs
-  from the token's user; `user.name` is the token's user, never the
-  requester), `credential_invalid` (the credential Secret exists but is
-  malformed or lacks its grant-uid annotation: platform-side state issued by
-  authn, never caused by the caller; the record never names the Secret),
-  `credential_mismatch` (the certificate's CN/O do not match the token),
-  `credential_grant_mismatch` (the Secret's grant-uid annotation differs from
-  the live grant's UID: a surviving credential presented for a re-created
-  grant of the same name; security-relevant), `delegation_refused` (the token carries `act`) and
-  `protocol_not_allowed` (a non-WebSocket, SPDY, upgrade). There is no `rbac_not_allowed`: pam-hop runs
-  no authorization check of its own, so an apiserver 403 it forwards is
-  `outcome` failure with the apiserver's status. The 503 when the audit
-  record could not be delivered and the 500 when it failed its own `Check`
-  are failures too, never denials, and carry no `krateo.audit.token.audience`.
-  On a served record `krateo.audit.token.audience` is the presented token's
-  own `aud` (pam's audience), not one pam issued. `on_behalf_of` and
-  `delegation` are written on a pam record only when denied (a delegated
-  token is refused with `delegation_refused`).
+  pam-hop requires its own audience), `subject_invalid` (the token verified,
+  but its subject is missing, is not one of the proxy's users, or names an
+  empty user, or its `username` claim disagrees with it: never a signature,
+  issuer or expiry failure, which are counted and never rows; `user.name` is
+  only the verified subject's user, omitted and marked `actor` when there is
+  none), `grant_claim_invalid` (the grant claim is missing, or not a
+  Kubernetes object name), `grant_not_active` (the grant is absent, not phase
+  Active, revoked or past its expiry, or its credential Secret is absent or
+  the certificate is outside its validity. The grant's state is checked first (phase and revocation, then expiry, then approval): a grant that is not phase Active, including a pending Requested one with no approver, is grant_not_active, never grant_not_approved.),
+  `grant_not_approved` (the grant's approver is empty or is the requester: a
+  separation-of-duties failure, only for a grant that is otherwise Active and
+  unexpired. The grant's state is checked first (phase and revocation, then expiry, then approval): a grant that is not phase Active, including a pending Requested one with no approver, is grant_not_active, never grant_not_approved.),
+  `requester_mismatch` (the live grant's requester differs from the token's
+  user; `user.name` is the token's user, never the requester),
+  `credential_invalid` (the credential Secret exists but is malformed or
+  names no grant: platform-side state issued by authn, never caused by the
+  caller; the record never names the Secret), `credential_mismatch` (the
+  certificate does not match the token), `credential_grant_mismatch` (the
+  Secret names another grant than the live one: a surviving credential
+  presented for a re-created grant of the same name; security-relevant),
+  `delegation_refused` (the token carries `act`) and `protocol_not_allowed`
+  (a non-WebSocket, SPDY, upgrade). The claim, prefix and annotation names
+  are pam-hop's, in `docs/coverage.md`, not the schema's. There is no
+  `rbac_not_allowed`: pam-hop runs no authorization check of its own, so an
+  apiserver 403 it forwards is `outcome` failure with the apiserver's status.
+  The 503 when the audit record could not be delivered and the 500 when it
+  failed its own `Check` are failures too, never denials, and carry no
+  `krateo.audit.token.audience`. On a served record
+  `krateo.audit.token.audience` is the presented token's own `aud` (pam's
+  audience), not one pam issued. `on_behalf_of` and `delegation` are written
+  on a pam record only when denied (a delegated token is refused with
+  `delegation_refused`).
 - **Formats.** `krateo.audit.pam.session_id` is a UUID (format `uuid`);
   `krateo.audit.content.object_key` is `sessions/YYYY/MM/DD/<uuid>.cast` or
-  `.pfwd` (the new format `pam_object_key`, `audit.ValidPAMObjectKey`), so a
-  principal, namespace or pod name cannot be in it. `request_id` is the id
-  the writer mints, one per request (format `opaque_id`); it is not the
-  gateway's id, which a client could set: correlate with the gateway through
-  trace context. `object_ref.container` is a DNS-1123 label (the new format
-  `dns_label`).
+  `.pfwd`, the date a real calendar date (the new format `pam_object_key`,
+  `audit.ValidPAMObjectKey`), so a principal, namespace or pod name cannot be
+  in it. `request_id` is the id the writer mints, one per request (format
+  `opaque_id`); it is not the gateway's id, which a client could set:
+  correlate with the gateway through trace context. `object_ref.container`
+  is a DNS-1123 label (the new format `dns_label`), `grant_id` a Kubernetes
+  object name (`k8s_object_name`), and pam's free text `printable_text`.
 - **No v0.3 keys.** The schema now lets a replaced key take a writer out
   (`writers: {pam: not_applicable}` on the key): pam writes none of
   `outcome`, `enduser.id`, `k8s.resource.*` or `k8s.object.*`, `Check`
   reports one `not-for-writer`, and `Emit` adds none for a pam Emitter. The
   other writers' dual-write is unchanged.
 - **Incomplete is not a violation.** A pam writer that cannot establish a
-  markable key (`user.name`, `krateo.audit.actor_class`) omits it and names
-  its marker in `krateo.audit.incomplete`: `Check` reports it `incomplete`,
-  never `missing`, so a reader can refuse a record on a violation and serve
-  and audit one that is only incomplete.
+  markable key (`user.name`, `krateo.audit.actor_class`, the stream id, the
+  recording's key and hash) omits it and names its marker in
+  `krateo.audit.incomplete`: `Check` reports it `incomplete`, never
+  `missing`, so a reader can refuse a record on a violation and serve and
+  audit one that is only incomplete. A marker of pam's own keys is valid on a
+  pam record only; on another writer's it makes `krateo.audit.incomplete`
+  `bad-format`, as before v0.19.0.
 - **Write pam records with `Emit`**, from an Emitter built with
   `audit.WithWriter(audit.WriterPAM)`. New `Event` fields: `RequestID`,
   `RecordPhase`, `Duration` (a `*time.Duration`, written in whole
   milliseconds; nil omits the key, as an open record must), `Container`,
   `PAM` (`SessionID`, `GrantID`) and `Content` (`ObjectKey`, `SHA256`,
   `Capture`, and `Bytes`, whose four counts are `*int64`: build them with
-  `audit.Int64`, and a pointer to 0 is written). Emit keeps its guarantees: it
-  never drops a record; a missing `user.name` or actor class is omitted and
-  marked in `krateo.audit.incomplete` (and counted); and it never writes a
-  value its own `Check` refuses where an opaque id belongs: a stream id that
-  is not a UUID, an object key that is not of format `pam_object_key`, or a
-  hash that is not 64 lowercase hex digits is omitted, and `Check` then
-  reports `session_id` `missing` and an omitted object key or hash
-  `incomplete`: Emit marks them. An Emitter that does not declare
+  `audit.Int64`, and a pointer to 0 is written). pam is a **strict** writer
+  (`audit.StrictEmit(audit.WriterPAM)`): Emit never writes a value its own
+  `Check` refuses for pam, whichever field it came from (a path with a query,
+  a container name that is a command, a grant that is a token, a status out
+  of range, a verb or capture outside its set, a control character in a name
+  or user agent, a stream id, object key or hash that is not of its format).
+  It omits the value, never strips or alters it, and names the gap in
+  `krateo.audit.incomplete`: by the key's own marker when the key has one
+  (`actor`, `verb`, `stream_id`, `content_object_key`, `content_hash`) and by
+  the standalone marker `refused_value` when it has none. `Check` then
+  reports the key `incomplete` or `missing`, never a bad value. The LogRecord
+  body of a pam record is built by Emit from the record (action, phase, verb,
+  outcome, denial reason, status), and `Event.Message` is ignored, so a
+  command line cannot reach the log through it. Emit keeps its other
+  guarantees: it never drops a record, and a missing `user.name` or actor
+  class is omitted and marked (and counted). An Emitter that does not declare
   `WriterPAM` but is given pam fields still writes the record, with the v0.3
   keys, and marks it `writer` in `krateo.audit.incomplete`: declare the
   writer. Test an emit site with
   `audittest.AssertConformant(t, audit.WriterPAM, r)`,
   `AssertRequiredKeysDetected` and `AssertEnumsDetected`.
   `auditschema check -writer pam` only verifies records already written; it
-  is not a way to write them. `auditschema sql`
-  generates the live queries for the scope
+  is not a way to write them. `auditschema sql` generates the live queries
+  for the scope
   `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit`
   (pam-hop).
+- **Population scopes.** A scope is a module path under an organisation the
+  schema lists (`audit.ScopeOrgs()`: `github.com/krateo-platformops`,
+  `github.com/krateo-agentiko`) and ends in `/audit`; only a population
+  marked historical (`audit.Population.Historical`) is outside that rule.
 
 ## Testing a writer
 

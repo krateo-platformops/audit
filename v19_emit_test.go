@@ -213,8 +213,9 @@ func TestEmitPAM_NeverWritesANameWhereAnOpaqueIDBelongs(t *testing.T) {
 		}
 	}
 	vs := audit.Check(audit.WriterPAM, attrs)
-	if !slices.Contains(vs, audit.Violation{Key: audit.KeyPAMSessionID, Reason: audit.ReasonMissing}) {
-		t.Errorf("a missing stream id is not reported: %v", vs)
+	// H1: the dropped stream id is marked too, so it is incomplete, never silent.
+	if !slices.Contains(vs, audit.Violation{Key: audit.KeyPAMSessionID, Reason: audit.ReasonIncomplete}) {
+		t.Errorf("a dropped stream id is not reported incomplete: %v", vs)
 	}
 	// B2: the dropped object key and hash are marked, so the record is
 	// incomplete, never silently short of a recording it claims.

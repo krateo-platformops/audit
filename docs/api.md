@@ -123,6 +123,9 @@ type Requirement struct {
 	Check    Condition // the condition Check evaluates for When, or ""
 	Markable bool      // omitted and named in krateo.audit.incomplete when not established
 	Values   []string  // this writer's own closed set, for a key whose values depend on the writer
+	OnlyWhen Condition // v0.19.0: the condition this writer may write the key under, and only under
+	Format   string    // v0.19.0: a format this writer's value is also of (pam: printable_text)
+	Min, Max *int64    // v0.19.0: this writer's bounds on an int key (pam's status: 100 to 599)
 	// ActionValues is the closed set per krateo.action, for a key whose
 	// values depend on the record's action (krateo.audit.check_result)
 	ActionValues map[string][]string
@@ -136,6 +139,9 @@ func Keys() []KeySpec                  // every key: type, semconv status, enum,
 func LookupKey(name string) (KeySpec, bool)
 func Writers() []Writer
 func Markers() []string                // what krateo.audit.incomplete may list
+func MarkerAllowed(m string, w Writer) bool // v0.19.0: whether w's record may list m (pam's own markers are valid on a pam record only)
+func StrictEmit(w Writer) bool         // v0.19.0: pam is strict, Emit never writes a value its Check refuses and builds the body itself
+func ScopeOrgs() []string              // v0.19.0: the organisations whose module paths may declare a scope (Population.Historical is outside)
 func Target() TargetRule               // object_ref.resource or server.address, per writer; TargetRule.KeysFor(w) adds w's own (url.path for request)
 func Conditions() []Condition          // the conditions Check evaluates on a record
 func CredentialTargets() []CredentialTarget                   // where a credential-free key is never written

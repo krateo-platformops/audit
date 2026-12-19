@@ -213,11 +213,22 @@ func TestPopulations_OasgenProviderAndModulePathScopes(t *testing.T) {
 	if !strings.Contains(string(doc), "rest-dynamic-controller's bare scope, with no module path, is a historical exception") {
 		t.Errorf("docs/schema.md does not call %s a historical exception", bare)
 	}
-	for scope := range scopes {
-		// pam-hop (v0.19.0) emits from its own module, approved by the owner.
-		const pamHop = "github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit"
-		if scope != bare && scope != pamHop && !strings.HasPrefix(scope, "github.com/krateo-platformops/") {
-			t.Errorf("%s: a new scope is a module path (github.com/krateo-platformops/<module>/audit)", scope)
+	// The rule is the schema's (scope_orgs): a scope is a module path under a
+	// listed organisation, and only a population marked historical is outside
+	// it, which today is the one bare scope.
+	if len(ScopeOrgs()) == 0 {
+		t.Error("the schema lists no scope organisation")
+	}
+	for scope, p := range scopes {
+		inOrg := slices.ContainsFunc(ScopeOrgs(), func(o string) bool { return strings.HasPrefix(scope, o+"/") })
+		if p.Historical != (scope == bare) {
+			t.Errorf("%s: historical is %v; only %s is a historical scope", scope, p.Historical, bare)
+		}
+		if !p.Historical && !inOrg {
+			t.Errorf("%s: a new scope is a module path under one of %v", scope, ScopeOrgs())
+		}
+		if p.Historical && inOrg {
+			t.Errorf("%s: historical, yet inside the rule", scope)
 		}
 	}
 }

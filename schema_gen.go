@@ -364,11 +364,13 @@ const (
 	// record, never on the open record, which has not ended. pam's only (v0.19.0).
 	KeyDurationMS = "krateo.audit.duration_ms"
 	// KeyPAMSessionID is "krateo.audit.pam.session_id". The id of the exec, attach
-	// or port-forward stream. On both records of a pam.stream, and on a
-	// pam.replay, where it names the session that was fetched; anywhere else it is
-	// refused. Not session.id, which is the W3C baggage correlation id and stays
-	// what it was. An opaque id: presenting it reads nothing, as a replay is a new
-	// request that is authorised on its own. pam's only (v0.19.0).
+	// or port-forward stream. Required on both records of a recorded pam.stream
+	// and on a served pam.replay, where it names the session that was fetched; a
+	// refused or failed replay may name it too, and anywhere else it is refused.
+	// Omitted and marked stream_id when the writer cannot give it. Not session.id,
+	// which is the W3C baggage correlation id and stays what it was. An opaque id:
+	// presenting it reads nothing, as a replay is a new request that is authorised
+	// on its own. pam's only (v0.19.0).
 	KeyPAMSessionID = "krateo.audit.pam.session_id"
 	// KeyPAMGrantID is "krateo.audit.pam.grant_id". The approved break-glass grant
 	// that authorises the request, when the identity it came with was given by a
@@ -382,9 +384,11 @@ const (
 	// the stored recording of a session, of the form
 	// sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or .pfwd (a
 	// port-forward recording). It carries no principal, namespace or pod name.
-	// Written on the close record of a recorded stream and on a pam.replay; absent
-	// when the capture failed and nothing was stored. A writer that stored a
-	// recording and cannot name it omits the key and names content_object_key in
+	// Written on the close record of a recorded stream and on a served pam.replay;
+	// absent when the capture failed and nothing was stored, and on a refused or
+	// failed replay. Its extension fits the record's subresource (.cast for exec
+	// and attach, .pfwd for port-forward). A writer that stored a recording and
+	// cannot name it omits the key and names content_object_key in
 	// krateo.audit.incomplete. pam's only (v0.19.0).
 	KeyContentObjectKey = "krateo.audit.content.object_key"
 	// KeyContentSHA256 is "krateo.audit.content.sha256". The lowercase hex SHA-256
@@ -739,10 +743,22 @@ const (
 	FormatSessionID = "session_id"
 	// FormatPAMObjectKey is the format "pam_object_key": the opaque key of a
 	// stored session recording, `sessions/YYYY/MM/DD/<uuid>.cast` or `.pfwd`: a
-	// four-digit year, a month and a day, a lowercase UUID, and the extension of
-	// an exec or attach recording (cast) or a port-forward recording (pfwd).
-	// Nothing else, so no principal, namespace or pod name can be in it.
+	// four-digit year, a month and a day that are a real calendar date (30 days in
+	// April, June, September and November, 28 in February and 29 in a leap year),
+	// a lowercase UUID, and the extension of an exec or attach recording (cast) or
+	// a port-forward recording (pfwd). Nothing else, so no principal, namespace or
+	// pod name can be in it. The extension must also fit the record's subresource
+	// (pam_key_extension_mismatch).
 	FormatPAMObjectKey = "pam_object_key"
+	// FormatK8sObjectName is the format "k8s_object_name": a Kubernetes object
+	// name (a DNS-1123 subdomain): 1 to 253 of `[a-z0-9.-]`, starting and ending
+	// with a letter or digit. Nothing that is not a name, so no token, no space
+	// and no uppercase letter.
+	FormatK8sObjectName = "k8s_object_name"
+	// FormatPrintableText is the format "printable_text": 1 to 1000 characters,
+	// none a control character (U+0000 to U+001F, and U+007F). Free text a writer
+	// bounds for itself (v0.19.0: pam's user name, user agent and path).
+	FormatPrintableText = "printable_text"
 	// FormatDNSLabel is the format "dns_label": a DNS-1123 label: 1 to 63 of
 	// `[a-z0-9-]`, starting and ending with a letter or digit (a container name).
 	FormatDNSLabel = "dns_label"
@@ -784,19 +800,21 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatPAMObjectKey, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
 var formatPatterns = map[string]*regexp.Regexp{
-	FormatSHA256Hex:    regexp.MustCompile("^[0-9a-f]{64}$"),
-	FormatUUID:         regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
-	FormatOpaqueID:     regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$"),
-	FormatSessionID:    regexp.MustCompile("^[A-Za-z0-9._-]{1,128}$"),
-	FormatPAMObjectKey: regexp.MustCompile("^sessions/[0-9]{4}/(0[1-9]|1[0-2])/(0[1-9]|[12][0-9]|3[01])/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(cast|pfwd)$"),
-	FormatDNSLabel:     regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
-	FormatK8sNamespace: regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
-	FormatURLPath:      regexp.MustCompile("^/[^?#\\s]{0,1000}$"),
+	FormatSHA256Hex:     regexp.MustCompile("^[0-9a-f]{64}$"),
+	FormatUUID:          regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
+	FormatOpaqueID:      regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$"),
+	FormatSessionID:     regexp.MustCompile("^[A-Za-z0-9._-]{1,128}$"),
+	FormatPAMObjectKey:  regexp.MustCompile("^sessions/(?:[0-9]{4}/(?:(?:0[13578]|1[02])/(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)/(?:0[1-9]|[12][0-9]|30)|02/(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:0[48]|[2468][048]|[13579][26])00)/02/29)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(cast|pfwd)$"),
+	FormatK8sObjectName: regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9.]{0,251}[a-z0-9])$"),
+	FormatPrintableText: regexp.MustCompile("^[^\\x00-\\x1f\\x7f]{1,1000}$"),
+	FormatDNSLabel:      regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
+	FormatK8sNamespace:  regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
+	FormatURLPath:       regexp.MustCompile("^/[^?#\\s]{0,1000}$"),
 }
 
 // ValidDelegationLink reports whether s is of format delegation_link, as Check enforces it:
@@ -835,10 +853,25 @@ func ValidSessionID(s string) bool { return ValidFormat(FormatSessionID, s) }
 // ValidPAMObjectKey reports whether s is of format pam_object_key, as Check enforces it:
 // the opaque key of a stored session recording,
 // `sessions/YYYY/MM/DD/<uuid>.cast` or `.pfwd`: a four-digit year, a month and
-// a day, a lowercase UUID, and the extension of an exec or attach recording
-// (cast) or a port-forward recording (pfwd). Nothing else, so no principal,
-// namespace or pod name can be in it.
+// a day that are a real calendar date (30 days in April, June, September and
+// November, 28 in February and 29 in a leap year), a lowercase UUID, and the
+// extension of an exec or attach recording (cast) or a port-forward recording
+// (pfwd). Nothing else, so no principal, namespace or pod name can be in it.
+// The extension must also fit the record's subresource
+// (pam_key_extension_mismatch).
 func ValidPAMObjectKey(s string) bool { return ValidFormat(FormatPAMObjectKey, s) }
+
+// ValidK8sObjectName reports whether s is of format k8s_object_name, as Check enforces it:
+// a Kubernetes object name (a DNS-1123 subdomain): 1 to 253 of `[a-z0-9.-]`,
+// starting and ending with a letter or digit. Nothing that is not a name, so
+// no token, no space and no uppercase letter.
+func ValidK8sObjectName(s string) bool { return ValidFormat(FormatK8sObjectName, s) }
+
+// ValidPrintableText reports whether s is of format printable_text, as Check enforces it:
+// 1 to 1000 characters, none a control character (U+0000 to U+001F, and
+// U+007F). Free text a writer bounds for itself (v0.19.0: pam's user name,
+// user agent and path).
+func ValidPrintableText(s string) bool { return ValidFormat(FormatPrintableText, s) }
 
 // ValidDNSLabel reports whether s is of format dns_label, as Check enforces it:
 // a DNS-1123 label: 1 to 63 of `[a-z0-9-]`, starting and ending with a letter
@@ -899,6 +932,8 @@ var formatValidators = map[string]func(string) bool{
 	FormatOpaqueID:        ValidOpaqueID,
 	FormatSessionID:       ValidSessionID,
 	FormatPAMObjectKey:    ValidPAMObjectKey,
+	FormatK8sObjectName:   ValidK8sObjectName,
+	FormatPrintableText:   ValidPrintableText,
 	FormatDNSLabel:        ValidDNSLabel,
 	FormatK8sNamespace:    ValidK8sNamespace,
 	FormatEndpointRefName: ValidEndpointRefName,
@@ -939,7 +974,9 @@ const (
 	// a watch or an exec, attach or port-forward stream is recorded when it opens
 	// and when it closes (pam.stream), and a fetch of a stored session recording
 	// is recorded (pam.replay). A recording's bytes are never in the record: only
-	// an opaque object key and a hash.
+	// an opaque object key and a hash. A strict writer (v0.19.0): Emit never
+	// writes a value this schema refuses for it, and builds the log body from the
+	// record.
 	WriterPAM Writer = "pam"
 )
 
@@ -998,29 +1035,55 @@ const (
 	// CondPAMTimed: krateo.audit.record_phase is request or close (the record ends
 	// what it timed; an open record has not ended).
 	CondPAMTimed Condition = "pam_timed"
-	// CondPAMRecordedStream: krateo.audit.record_phase is close and
-	// krateo.audit.object_ref.subresource is exec, attach or portforward: the
-	// close record of a stream the proxy records (a watch is no such stream).
+	// CondPAMAnswered: krateo.audit.outcome is success or failure: the proxy
+	// forwarded the request or failed in it, and answered a status (a denied
+	// record is the proxy's own refusal and carries none).
+	CondPAMAnswered Condition = "pam_answered"
+	// CondPAMRecordedStream: krateo.audit.record_phase is close,
+	// krateo.audit.object_ref.subresource is exec, attach or portforward, and the
+	// record is answered (pam_answered): the close record of a stream the proxy
+	// recorded (a watch is no such stream, and a denied record closes nothing).
 	CondPAMRecordedStream Condition = "pam_recorded_stream"
-	// CondPAMRecorded: The record is a recorded stream's close record
-	// (pam_recorded_stream), or krateo.action is pam.replay: it may name a stored
-	// recording.
-	CondPAMRecorded Condition = "pam_recorded"
+	// CondPAMServedReplay: krateo.action is pam.replay and krateo.audit.outcome is
+	// success: a recording was fetched (a refused or failed replay names none).
+	CondPAMServedReplay Condition = "pam_served_replay"
 	// CondPAMSession: krateo.action is pam.replay, or pam.stream with
 	// krateo.audit.object_ref.subresource exec, attach or portforward: the record
-	// is about one recorded stream (any phase).
+	// is about one recorded stream (any phase, any outcome); it may name the
+	// stream.
 	CondPAMSession Condition = "pam_session"
+	// CondPAMSessionRequired: krateo.action is pam.stream with
+	// krateo.audit.object_ref.subresource exec, attach or portforward, or a served
+	// replay (pam_served_replay): the record must name the stream.
+	CondPAMSessionRequired Condition = "pam_session_required"
 	// CondPAMStreamTarget: krateo.action is pam.stream and krateo.audit.verb is
 	// present and not watch: a stream of a subresource (exec, attach, port-forward
 	// or log).
 	CondPAMStreamTarget Condition = "pam_stream_target"
-	// CondPAMCaptureStored: krateo.audit.content.capture is complete or
+	// CondPAMCaptureStored: The record is a recorded stream's close record
+	// (pam_recorded_stream) and krateo.audit.content.capture is complete or
 	// terminated_at_cap: a recording was stored.
 	CondPAMCaptureStored Condition = "pam_capture_stored"
-	// CondPAMObjectStored: krateo.audit.content.capture is complete or
-	// terminated_at_cap, or krateo.action is pam.replay: the record names a stored
+	// CondPAMObjectStored: A recording was stored (pam_capture_stored) or the
+	// record is a served replay (pam_served_replay): the record names a stored
 	// recording.
 	CondPAMObjectStored Condition = "pam_object_stored"
+	// CondPAMStdioStream: pam_recorded_stream, with
+	// krateo.audit.object_ref.subresource exec or attach: a stream that has
+	// standard input and output.
+	CondPAMStdioStream Condition = "pam_stdio_stream"
+	// CondPAMForwardStream: pam_recorded_stream, with
+	// krateo.audit.object_ref.subresource portforward: a stream that carries
+	// forwarded bytes.
+	CondPAMForwardStream Condition = "pam_forward_stream"
+	// CondPAMSubresourceFits: Not (krateo.action is pam.request and
+	// krateo.audit.object_ref.subresource is exec, attach or portforward): a plain
+	// request never addresses a stream's subresource.
+	CondPAMSubresourceFits Condition = "pam_subresource_fits"
+	// CondPAMKeyExtensionMismatch: krateo.audit.content.object_key ends .pfwd on
+	// an exec or attach record, or .cast on a portforward one: the recording's
+	// kind and the subresource disagree.
+	CondPAMKeyExtensionMismatch Condition = "pam_key_extension_mismatch"
 	// CondPAMContainerTarget: krateo.audit.object_ref.subresource is exec, attach
 	// or log: a subresource that takes a container.
 	CondPAMContainerTarget Condition = "pam_container_target"
@@ -1028,9 +1091,9 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondPAMTimed, CondPAMRecordedStream, CondPAMRecorded, CondPAMSession, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
-var schemaMarkers = []string{"actor", "actor_class", "action", "verb", "method", "preview", "subresource", "session", "content_object_key", "content_hash", "writer", "target"}
+var schemaMarkers = []string{"actor", "actor_class", "action", "verb", "method", "preview", "subresource", "session", "stream_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
 var schemaTarget = TargetRule{
 	Marker: "target",
@@ -1059,18 +1122,37 @@ var schemaContentAnnotations = []string{"authn.krateo.io/strategy", "authn.krate
 var schemaContentLabels = []string{"authn.krateo.io/principal", "authn.krateo.io/username-label"}
 
 var schemaPopulations = []Population{
-	{Scope: "github.com/krateo-platformops/snowplow/audit", Writer: WriterRequest, Who: "snowplow (H, and T for an agent going through /call)"},
-	{Scope: "github.com/krateo-platformops/authn/audit", Writer: WriterRequest, Who: "authn's login and /delegate records"},
-	{Scope: "github.com/krateo-platformops/authn/audit/controller", Writer: WriterController, Who: "authn's background credential writes (certificate renewal, the step-up Secret sweep, the startup identity backfill)"},
-	{Scope: "github.com/krateo-platformops/observability/gateway-audit", Writer: WriterGateway, Who: "the collector's gateway-audit projection"},
-	{Scope: "github.com/krateo-platformops/access-review/audit", Writer: WriterController, Who: "access-review"},
-	{Scope: "github.com/krateo-platformops/identity-lifecycle/audit", Writer: WriterController, Who: "identity-lifecycle"},
-	{Scope: "github.com/krateo-platformops/audit", Writer: WriterController, Who: "access-review and identity-lifecycle before each moved to its own scope (split by ServiceName); kept for their historical rows"},
-	{Scope: "rest-dynamic-controller/audit", Writer: WriterController, Who: "rest-dynamic-controller"},
-	{Scope: "github.com/krateo-platformops/composition-dynamic-controller/audit", Writer: WriterController, Who: "the composition-dynamic-controller's helm writes to a Composition's children (one record per child installed, upgraded, pruned or kept)"},
-	{Scope: "github.com/krateo-platformops/core-provider/audit", Writer: WriterController, Who: "core-provider's *.krateo.io spec writes (authn mapping, spoke mirror Compositions, hub delete) and its RBAC and credential-Secret writes"},
-	{Scope: "github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit", Writer: WriterPAM, Who: "pam-hop"},
-	{Scope: "github.com/krateo-platformops/oasgen-provider/audit", Writer: WriterController, Who: "oasgen-provider's RBAC (rbac.apply, rbac.delete) and admission-policy (admissionpolicy.apply) writes"},
+	{Scope: "github.com/krateo-platformops/snowplow/audit", Writer: WriterRequest, Who: "snowplow (H, and T for an agent going through /call)", Historical: false},
+	{Scope: "github.com/krateo-platformops/authn/audit", Writer: WriterRequest, Who: "authn's login and /delegate records", Historical: false},
+	{Scope: "github.com/krateo-platformops/authn/audit/controller", Writer: WriterController, Who: "authn's background credential writes (certificate renewal, the step-up Secret sweep, the startup identity backfill)", Historical: false},
+	{Scope: "github.com/krateo-platformops/observability/gateway-audit", Writer: WriterGateway, Who: "the collector's gateway-audit projection", Historical: false},
+	{Scope: "github.com/krateo-platformops/access-review/audit", Writer: WriterController, Who: "access-review", Historical: false},
+	{Scope: "github.com/krateo-platformops/identity-lifecycle/audit", Writer: WriterController, Who: "identity-lifecycle", Historical: false},
+	{Scope: "github.com/krateo-platformops/audit", Writer: WriterController, Who: "access-review and identity-lifecycle before each moved to its own scope (split by ServiceName); kept for their historical rows", Historical: false},
+	{Scope: "rest-dynamic-controller/audit", Writer: WriterController, Who: "rest-dynamic-controller", Historical: true},
+	{Scope: "github.com/krateo-platformops/composition-dynamic-controller/audit", Writer: WriterController, Who: "the composition-dynamic-controller's helm writes to a Composition's children (one record per child installed, upgraded, pruned or kept)", Historical: false},
+	{Scope: "github.com/krateo-platformops/core-provider/audit", Writer: WriterController, Who: "core-provider's *.krateo.io spec writes (authn mapping, spoke mirror Compositions, hub delete) and its RBAC and credential-Secret writes", Historical: false},
+	{Scope: "github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit", Writer: WriterPAM, Who: "pam-hop", Historical: false},
+	{Scope: "github.com/krateo-platformops/oasgen-provider/audit", Writer: WriterController, Who: "oasgen-provider's RBAC (rbac.apply, rbac.delete) and admission-policy (admissionpolicy.apply) writes", Historical: false},
+}
+
+var schemaScopeOrgs = []string{"github.com/krateo-platformops", "github.com/krateo-agentiko"}
+
+// schemaStrictEmit holds the writers whose Emit never writes a value its own
+// Check refuses.
+var schemaStrictEmit = map[Writer]bool{
+	WriterPAM: true,
+}
+
+// schemaMarkerWriters holds, for each marker only some writers may raise, the
+// writers that may.
+var schemaMarkerWriters = map[string][]Writer{
+	"subresource":        {WriterPAM},
+	"stream_id":          {WriterPAM},
+	"content_object_key": {WriterPAM},
+	"content_hash":       {WriterPAM},
+	"refused_value":      {WriterPAM},
+	"writer":             {WriterPAM},
 }
 
 var schemaLegacyControls = []Population{
@@ -1153,7 +1235,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired, Markable: true},
 			WriterAction:     {Level: LevelRequired, Markable: true},
 			WriterController: {Level: LevelRequired, Markable: true},
-			WriterPAM:        {Level: LevelRequired, Markable: true},
+			WriterPAM:        {Level: LevelRequired, Markable: true, Format: "printable_text"},
 		},
 	},
 	{
@@ -1647,7 +1729,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the backend answered"},
 			WriterAction:     {Level: LevelConditional, When: "the authority answered"},
 			WriterController: {Level: LevelConditional, When: "the action was an HTTP request that was answered"},
-			WriterPAM:        {Level: LevelConditional, When: "the apiserver answered"},
+			WriterPAM:        {Level: LevelConditional, When: "the apiserver answered", Check: CondPAMAnswered, Min: minOf(100), Max: minOf(599)},
 		},
 	},
 	{
@@ -1777,7 +1859,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "a subresource was addressed"},
 			WriterController: {Level: LevelConditional, When: "a subresource was addressed"},
-			WriterPAM:        {Level: LevelConditional, When: "the record is a pam.stream that is not a watch", Check: CondPAMStreamTarget, Markable: true},
+			WriterPAM:        {Level: LevelConditional, When: "the record is a pam.stream that is not a watch", Check: CondPAMStreamTarget, Markable: true, OnlyWhen: CondPAMSubresourceFits},
 		},
 	},
 	{
@@ -2219,7 +2301,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelRequired},
+			WriterPAM:        {Level: LevelRequired, Format: "printable_text"},
 		},
 	},
 	{
@@ -2349,7 +2431,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the header was sent"},
 			WriterAction:     {Level: LevelConditional, When: "the header was sent"},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the header was sent"},
+			WriterPAM:        {Level: LevelConditional, When: "the header was sent", Format: "printable_text"},
 		},
 	},
 	{
@@ -2930,7 +3012,7 @@ var schemaKeys = []KeySpec{
 		Semconv:        "none",
 		Values:         nil,
 		Format:         "uuid",
-		Marker:         "",
+		Marker:         "stream_id",
 		Identity:       false,
 		Asserted:       false,
 		ReplacedBy:     "",
@@ -2941,13 +3023,13 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The id of the exec, attach or port-forward stream. On both records of a pam.stream, and on a pam.replay, where it names the session that was fetched; anywhere else it is refused. Not session.id, which is the W3C baggage correlation id and stays what it was. An opaque id: presenting it reads nothing, as a replay is a new request that is authorised on its own. pam's only (v0.19.0).",
+		Description:    "The id of the exec, attach or port-forward stream. Required on both records of a recorded pam.stream and on a served pam.replay, where it names the session that was fetched; a refused or failed replay may name it too, and anywhere else it is refused. Omitted and marked stream_id when the writer cannot give it. Not session.id, which is the W3C baggage correlation id and stays what it was. An opaque id: presenting it reads nothing, as a replay is a new request that is authorised on its own. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the record is a stream's or a replay's", Check: CondPAMSession},
+			WriterPAM:        {Level: LevelConditional, When: "the record is a recorded stream's or a served replay's", Check: CondPAMSessionRequired, Markable: true},
 		},
 	},
 	{
@@ -2955,7 +3037,7 @@ var schemaKeys = []KeySpec{
 		Type:           TypeString,
 		Semconv:        "none",
 		Values:         nil,
-		Format:         "",
+		Format:         "k8s_object_name",
 		Marker:         "",
 		Identity:       true,
 		Asserted:       false,
@@ -2989,17 +3071,17 @@ var schemaKeys = []KeySpec{
 		DualWrite:      false,
 		NoDualWrite:    nil,
 		OnlyWhen:       "",
-		NotWhen:        "",
+		NotWhen:        CondPAMKeyExtensionMismatch,
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The opaque key of the stored recording of a session, of the form sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or .pfwd (a port-forward recording). It carries no principal, namespace or pod name. Written on the close record of a recorded stream and on a pam.replay; absent when the capture failed and nothing was stored. A writer that stored a recording and cannot name it omits the key and names content_object_key in krateo.audit.incomplete. pam's only (v0.19.0).",
+		Description:    "The opaque key of the stored recording of a session, of the form sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or .pfwd (a port-forward recording). It carries no principal, namespace or pod name. Written on the close record of a recorded stream and on a served pam.replay; absent when the capture failed and nothing was stored, and on a refused or failed replay. Its extension fits the record's subresource (.cast for exec and attach, .pfwd for port-forward). A writer that stored a recording and cannot name it omits the key and names content_object_key in krateo.audit.incomplete. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "a recording was stored (content.capture complete or terminated_at_cap), or the record is a replay", Check: CondPAMObjectStored, Markable: true, OnlyWhen: CondPAMRecorded},
+			WriterPAM:        {Level: LevelConditional, When: "a recording was stored (content.capture complete or terminated_at_cap), or the record is a replay", Check: CondPAMObjectStored, Markable: true, OnlyWhen: CondPAMObjectStored},
 		},
 	},
 	{
@@ -3025,7 +3107,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "a recording was stored (content.capture complete or terminated_at_cap)", Check: CondPAMCaptureStored, Markable: true, OnlyWhen: CondPAMRecordedStream},
+			WriterPAM:        {Level: LevelConditional, When: "a recording was stored (content.capture complete or terminated_at_cap)", Check: CondPAMCaptureStored, Markable: true, OnlyWhen: CondPAMCaptureStored},
 		},
 	},
 	{
@@ -3040,7 +3122,7 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondPAMRecordedStream,
+		OnlyWhen:       CondPAMStdioStream,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            minOf(0),
@@ -3066,7 +3148,7 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondPAMRecordedStream,
+		OnlyWhen:       CondPAMStdioStream,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            minOf(0),
@@ -3092,7 +3174,7 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondPAMRecordedStream,
+		OnlyWhen:       CondPAMStdioStream,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            minOf(0),
@@ -3118,7 +3200,7 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondPAMRecordedStream,
+		OnlyWhen:       CondPAMForwardStream,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            minOf(0),

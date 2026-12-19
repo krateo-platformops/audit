@@ -159,7 +159,8 @@ func TestPAM_ConformantRecords(t *testing.T) {
 			attribute.String(KeyContentCapture, ContentCaptureFailed)),
 		"a stream terminated at the cap": with(pamStreamClose(), attribute.String(KeyContentCapture, ContentCaptureTerminatedAtCap)),
 		"a port-forward close": with(without(pamStreamClose(), KeyContentBytesStdin, KeyContentBytesStdout, KeyContentBytesStderr, KeyObjectContainer, KeyObjectSubresource),
-			attribute.String(KeyObjectSubresource, "portforward"), attribute.Int64(KeyContentBytesForward, 2048)),
+			attribute.String(KeyObjectSubresource, "portforward"), attribute.Int64(KeyContentBytesForward, 2048),
+			attribute.String(KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.pfwd")),
 		"a cluster-scoped request":       without(pamRequestRecord(), KeyNamespace, KeyObjectName),
 		"a non-resource request":         without(pamRequestRecord(), KeyNamespace, KeyObjectAPIVersion, KeyObjectResource, KeyObjectName),
 		"no user agent, no baggage":      without(pamRequestRecord(), KeyUserAgent, KeySessionID),
@@ -247,7 +248,8 @@ func TestPAM_ContentIsOnlyOnAClosedStreamOrAReplay(t *testing.T) {
 		{"a pam.request", with(pamRequestRecord(), content...), []string{KeyContentSHA256, KeyContentBytesStdin, KeyContentBytesStdout, KeyContentBytesStderr, KeyContentBytesForward, KeyContentCapture, KeyContentObjectKey}},
 		// A replay names its recording and nothing of the capture.
 		{"a replay", with(pamReplayRecord(), content...), []string{KeyContentSHA256, KeyContentBytesStdin, KeyContentBytesStdout, KeyContentBytesStderr, KeyContentBytesForward, KeyContentCapture}},
-		{"a close", with(pamStreamClose(), content...), nil},
+		// An exec close carries standard input and output, not forwarded bytes (L1).
+		{"a close", with(pamStreamClose(), content...), []string{KeyContentBytesForward}},
 	} {
 		got := Check(WriterPAM, tc.rec)
 		for _, k := range tc.bad {
@@ -512,32 +514,65 @@ func TestPAM_IncompleteIsNotAViolation(t *testing.T) {
 }
 
 func TestPAM_Conditions(t *testing.T) {
-	phase := func(p string) []attribute.KeyValue { return []attribute.KeyValue{attribute.String(KeyRecordPhase, p)} }
-	act := func(a string) []attribute.KeyValue { return []attribute.KeyValue{attribute.String(KeyAction, a)} }
-	sub := func(sr string) attribute.KeyValue { return attribute.String(KeyObjectSubresource, sr) }
-	capture := func(c string) []attribute.KeyValue {
-		return []attribute.KeyValue{attribute.String(KeyContentCapture, c)}
+	kv := func(k, v string) attribute.KeyValue { return attribute.String(k, v) }
+	row := func(kvs ...attribute.KeyValue) []attribute.KeyValue { return kvs }
+	closeOf := func(o, sr string, more ...attribute.KeyValue) []attribute.KeyValue {
+		return append(row(kv(KeyAction, ActionPAMStream), kv(KeyRecordPhase, RecordPhaseClose), kv(KeyOutcome, o), kv(KeyObjectSubresource, sr)), more...)
 	}
+	capture := func(c string) attribute.KeyValue { return kv(KeyContentCapture, c) }
 	for _, tc := range []struct {
 		c     Condition
 		attrs []attribute.KeyValue
 		want  bool
 	}{
-		{CondPAMTimed, phase(RecordPhaseRequest), true}, {CondPAMTimed, phase(RecordPhaseClose), true}, {CondPAMTimed, phase(RecordPhaseOpen), false}, {CondPAMTimed, nil, false},
-		{CondPAMRecordedStream, append(phase(RecordPhaseClose), sub("exec")), true}, {CondPAMRecordedStream, append(phase(RecordPhaseClose), sub("attach")), true},
-		{CondPAMRecordedStream, append(phase(RecordPhaseClose), sub("portforward")), true},
-		{CondPAMRecordedStream, phase(RecordPhaseClose), false}, // a watch closing
-		{CondPAMRecordedStream, append(phase(RecordPhaseClose), sub("log")), false},
-		{CondPAMRecordedStream, append(phase(RecordPhaseOpen), sub("exec")), false}, {CondPAMRecordedStream, []attribute.KeyValue{sub("exec")}, false},
-		{CondPAMRecorded, append(phase(RecordPhaseClose), sub("exec")), true}, {CondPAMRecorded, act(ActionPAMReplay), true},
-		{CondPAMRecorded, phase(RecordPhaseClose), false}, {CondPAMRecorded, act(ActionPAMRequest), false}, {CondPAMRecorded, phase(RecordPhaseOpen), false},
-		{CondPAMSession, append(act(ActionPAMStream), sub("exec")), true}, {CondPAMSession, act(ActionPAMReplay), true},
-		{CondPAMSession, act(ActionPAMStream), false}, // a watch
-		{CondPAMSession, append(act(ActionPAMRequest), sub("exec")), false}, {CondPAMSession, nil, false},
-		{CondPAMCaptureStored, capture("complete"), true}, {CondPAMCaptureStored, capture("terminated_at_cap"), true}, {CondPAMCaptureStored, capture("failed"), false}, {CondPAMCaptureStored, nil, false},
-		{CondPAMObjectStored, capture("complete"), true}, {CondPAMObjectStored, act(ActionPAMReplay), true}, {CondPAMObjectStored, capture("failed"), false},
-		{CondPAMContainerTarget, []attribute.KeyValue{sub("exec")}, true}, {CondPAMContainerTarget, []attribute.KeyValue{sub("log")}, true},
-		{CondPAMContainerTarget, []attribute.KeyValue{sub("status")}, false}, {CondPAMContainerTarget, nil, false},
+		{CondPAMTimed, row(kv(KeyRecordPhase, RecordPhaseRequest)), true}, {CondPAMTimed, row(kv(KeyRecordPhase, RecordPhaseClose)), true},
+		{CondPAMTimed, row(kv(KeyRecordPhase, RecordPhaseOpen)), false}, {CondPAMTimed, nil, false},
+		{CondPAMAnswered, row(kv(KeyOutcome, OutcomeSuccess)), true}, {CondPAMAnswered, row(kv(KeyOutcome, OutcomeFailure)), true},
+		{CondPAMAnswered, row(kv(KeyOutcome, OutcomeDenied)), false}, {CondPAMAnswered, nil, false},
+		// A recorded stream: a close, a recorded subresource, and answered.
+		{CondPAMRecordedStream, closeOf(OutcomeSuccess, "exec"), true}, {CondPAMRecordedStream, closeOf(OutcomeFailure, "attach"), true},
+		{CondPAMRecordedStream, closeOf(OutcomeSuccess, "portforward"), true},
+		{CondPAMRecordedStream, closeOf(OutcomeDenied, "exec"), false},                                            // a denied record closes nothing
+		{CondPAMRecordedStream, row(kv(KeyRecordPhase, RecordPhaseClose), kv(KeyOutcome, OutcomeSuccess)), false}, // a watch closing
+		{CondPAMRecordedStream, closeOf(OutcomeSuccess, "log"), false},
+		{CondPAMRecordedStream, row(kv(KeyRecordPhase, RecordPhaseOpen), kv(KeyOutcome, OutcomeSuccess), kv(KeyObjectSubresource, "exec")), false},
+		{CondPAMRecordedStream, row(kv(KeyObjectSubresource, "exec")), false},
+		// A served replay: a replay that succeeded.
+		{CondPAMServedReplay, row(kv(KeyAction, ActionPAMReplay), kv(KeyOutcome, OutcomeSuccess)), true},
+		{CondPAMServedReplay, row(kv(KeyAction, ActionPAMReplay), kv(KeyOutcome, OutcomeDenied)), false},
+		{CondPAMServedReplay, row(kv(KeyAction, ActionPAMReplay), kv(KeyOutcome, OutcomeFailure)), false},
+		{CondPAMServedReplay, row(kv(KeyAction, ActionPAMRequest), kv(KeyOutcome, OutcomeSuccess)), false},
+		{CondPAMSession, row(kv(KeyAction, ActionPAMStream), kv(KeyObjectSubresource, "exec")), true}, {CondPAMSession, row(kv(KeyAction, ActionPAMReplay)), true},
+		{CondPAMSession, row(kv(KeyAction, ActionPAMStream)), false}, // a watch
+		{CondPAMSession, row(kv(KeyAction, ActionPAMRequest), kv(KeyObjectSubresource, "exec")), false}, {CondPAMSession, nil, false},
+		// The session id is required on a recorded stream (any outcome) and a served replay.
+		{CondPAMSessionRequired, row(kv(KeyAction, ActionPAMStream), kv(KeyObjectSubresource, "exec")), true},
+		{CondPAMSessionRequired, row(kv(KeyAction, ActionPAMReplay), kv(KeyOutcome, OutcomeSuccess)), true},
+		{CondPAMSessionRequired, row(kv(KeyAction, ActionPAMReplay), kv(KeyOutcome, OutcomeDenied)), false}, // optional there
+		{CondPAMSessionRequired, row(kv(KeyAction, ActionPAMStream)), false},
+		// A recording is stored on a recorded stream's close with a stored capture.
+		{CondPAMCaptureStored, closeOf(OutcomeSuccess, "exec", capture("complete")), true},
+		{CondPAMCaptureStored, closeOf(OutcomeSuccess, "exec", capture("terminated_at_cap")), true},
+		{CondPAMCaptureStored, closeOf(OutcomeSuccess, "exec", capture("failed")), false}, {CondPAMCaptureStored, closeOf(OutcomeSuccess, "exec"), false},
+		{CondPAMCaptureStored, closeOf(OutcomeDenied, "exec", capture("complete")), false}, // a denied close stores nothing
+		{CondPAMCaptureStored, row(capture("complete")), false},                            // not a stream's close
+		{CondPAMObjectStored, closeOf(OutcomeSuccess, "exec", capture("complete")), true},
+		{CondPAMObjectStored, row(kv(KeyAction, ActionPAMReplay), kv(KeyOutcome, OutcomeSuccess)), true},
+		{CondPAMObjectStored, row(kv(KeyAction, ActionPAMReplay), kv(KeyOutcome, OutcomeDenied)), false},
+		{CondPAMObjectStored, closeOf(OutcomeSuccess, "exec", capture("failed")), false},
+		{CondPAMStdioStream, closeOf(OutcomeSuccess, "exec"), true}, {CondPAMStdioStream, closeOf(OutcomeSuccess, "attach"), true},
+		{CondPAMStdioStream, closeOf(OutcomeSuccess, "portforward"), false}, {CondPAMForwardStream, closeOf(OutcomeSuccess, "portforward"), true},
+		{CondPAMForwardStream, closeOf(OutcomeSuccess, "exec"), false},
+		{CondPAMSubresourceFits, row(kv(KeyAction, ActionPAMRequest), kv(KeyObjectSubresource, "exec")), false},
+		{CondPAMSubresourceFits, row(kv(KeyAction, ActionPAMRequest), kv(KeyObjectSubresource, "status")), true},
+		{CondPAMSubresourceFits, row(kv(KeyAction, ActionPAMStream), kv(KeyObjectSubresource, "exec")), true}, {CondPAMSubresourceFits, nil, true},
+		{CondPAMKeyExtensionMismatch, row(kv(KeyObjectSubresource, "exec"), kv(KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.pfwd")), true},
+		{CondPAMKeyExtensionMismatch, row(kv(KeyObjectSubresource, "portforward"), kv(KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast")), true},
+		{CondPAMKeyExtensionMismatch, row(kv(KeyObjectSubresource, "exec"), kv(KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast")), false},
+		{CondPAMKeyExtensionMismatch, row(kv(KeyObjectSubresource, "attach"), kv(KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast")), false},
+		{CondPAMKeyExtensionMismatch, row(kv(KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.pfwd")), false}, // a replay names no subresource
+		{CondPAMContainerTarget, row(kv(KeyObjectSubresource, "exec")), true}, {CondPAMContainerTarget, row(kv(KeyObjectSubresource, "log")), true},
+		{CondPAMContainerTarget, row(kv(KeyObjectSubresource, "status")), false}, {CondPAMContainerTarget, nil, false},
 	} {
 		if got := Holds(tc.c, tc.attrs); got != tc.want {
 			t.Errorf("%s on %v = %v, want %v", tc.c, tc.attrs, got, tc.want)

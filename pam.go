@@ -62,3 +62,23 @@ func captureStored(present map[string]attribute.Value) bool {
 	v, ok := present[KeyContentCapture]
 	return ok && v.Type() == attribute.STRING && (v.AsString() == ContentCaptureComplete || v.AsString() == ContentCaptureTerminatedAtCap)
 }
+
+// answered reports whether krateo.audit.outcome is success or failure: the
+// proxy forwarded the request, or failed in it, and answered with a status.
+func answered(present map[string]attribute.Value) bool {
+	v, ok := present[KeyOutcome]
+	return ok && v.Type() == attribute.STRING && (v.AsString() == OutcomeSuccess || v.AsString() == OutcomeFailure)
+}
+
+// recordedStream reports whether the record is the answered close record of a
+// stream the proxy recorded (condition pam_recorded_stream).
+func recordedStream(present map[string]attribute.Value) bool {
+	return phaseIs(present, RecordPhaseClose) && subresourceIs(present, recordedSubresources...) && answered(present)
+}
+
+// servedReplay reports whether the record is a replay that fetched a
+// recording (condition pam_served_replay).
+func servedReplay(present map[string]attribute.Value) bool {
+	v, ok := present[KeyOutcome]
+	return actionIs(present, ActionPAMReplay) && ok && v.Type() == attribute.STRING && v.AsString() == OutcomeSuccess
+}

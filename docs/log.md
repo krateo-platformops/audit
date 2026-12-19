@@ -13,40 +13,66 @@ timestamp: 2026-12-17T00:00:00Z
   changes, and no content hash; `schema_version` stays `"1"`.
   - A new writer class, `pam` (`audit.WriterPAM`), for the privileged-access
     proxy in front of the Kubernetes API: `krateo.action` `pam.request`,
-    `pam.stream` (an `open` and a `close` record) and `pam.replay`.
+    `pam.stream` (an `open` and a `close` record) and `pam.replay`. A
+    recording's bytes are never in a record, only an opaque object key and a
+    hash.
   - New keys, pam's only: `krateo.audit.request_id`,
     `krateo.audit.record_phase`, `krateo.audit.duration_ms`,
     `krateo.audit.pam.session_id`, `krateo.audit.pam.grant_id`,
     `krateo.audit.object_ref.container` and the recording's
     `krateo.audit.content.*` (`object_key`, `sha256`, `bytes.*`, `capture`).
-  - Four conditions the schema evaluates on the record: `pam_timed`,
-    `pam_closed`, `pam_recorded` and `pam_session`; and the population scope
+  - The schema evaluates the fourteen conditions `pam_timed`,
+    `pam_answered`, `pam_recorded_stream`, `pam_served_replay`,
+    `pam_session`, `pam_session_required`, `pam_stream_target`,
+    `pam_capture_stored`, `pam_object_stored`, `pam_stdio_stream`,
+    `pam_forward_stream`, `pam_subresource_fits`,
+    `pam_key_extension_mismatch` and `pam_container_target` on the record.
+  - pam's population scope is
     `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit`
-    (pam-hop).
+    (pam-hop). A scope is now a module path under an organisation the schema
+    lists (`scope_orgs`: `github.com/krateo-platformops` and
+    `github.com/krateo-agentiko`); only a population marked `historical` is
+    outside the rule, which is the one bare scope.
   - pam's denial reasons: `audience_mismatch`, `audience_missing`,
     `subject_invalid`, `grant_claim_invalid`, `grant_not_active`,
     `grant_not_approved`, `requester_mismatch`, `credential_invalid`,
     `credential_mismatch`, `credential_grant_mismatch`, `delegation_refused`,
-    `protocol_not_allowed`. A denial is pam-hop's own
-    refusal; a forwarded apiserver 403, the 503 and the 500 are failures.
-  - Nothing changes for an existing writer: its `Check` result, its
-    `RequiredKeys` and its live SQL columns are as in v0.17.0.
-  - A new format, `pam_object_key`, and `krateo.audit.pam.session_id` is a
-    UUID.
+    `protocol_not_allowed`. A denial is pam-hop's own refusal; a forwarded
+    apiserver 403, the 503 and the 500 are failures. The schema describes
+    them without naming an implementation's claim, prefix or annotation;
+    `docs/coverage.md` names those.
+  - Strict emit: pam is a strict writer (`audit.StrictEmit`). `Emit` never
+    writes a value its own `Check` refuses for pam (a key's format, enum or
+    bounds, pam's own format and bounds, an undeclared action). It omits the
+    value, never strips it (a query in `url.path` is not cut, the path is
+    left out), and names the gap in `krateo.audit.incomplete` by the key's own
+    marker, or by the new standalone marker `refused_value` for a key with
+    none. The LogRecord body of a strict writer is built by the library from
+    the record (action, phase, verb, outcome, denial reason, status);
+    `Event.Message` is ignored. Every other writer's `Emit` is unchanged.
+  - Review findings: pam's markers (`subresource`, `stream_id`,
+    `content_object_key`, `content_hash`, `refused_value` and `writer`) are valid in
+    `krateo.audit.incomplete` on a pam record only, so an existing writer's
+    record that carried one is again `bad-format`; `pam.session_id` has the
+    marker `stream_id`; `grant_id` is a Kubernetes object name; a served
+    `pam.replay` requires its object key and session id, and a refused or
+    failed one names no recording; the recording key's date is a calendar
+    date and its extension (`.cast` or `.pfwd`) fits the subresource;
+    `capture=failed`, a port-forward key on an exec close, forwarded bytes on
+    an exec, a plain `pam.request` addressing exec, attach or port-forward,
+    and content on a denied close are refused; a served pam record has a
+    status of 100 to 599, and a denied one none; pam's `user.name`,
+    `user_agent.original` and `url.path` are 1 to 1000 characters with no
+    control character, for pam alone (the shared formats and every other
+    writer are unchanged).
   - The schema language: a replaced (v0.3) key may take a writer out
-    (`writers: {pam: not_applicable}`); pam writes no v0.3 key.
-  - Review: a watch has no session and no content (`pam_recorded_stream`);
-    a stored recording's object key and hash are required and markable;
-    `denial_reason` is required on a denied pam record; the new pam values
-    `audience_missing`, `subject_invalid`, `grant_not_approved`,
-    `requester_mismatch`, `credential_invalid` and
-    `credential_grant_mismatch` (the PAM token has no groups claim, so there
-    is no step-up value; `grant_not_active`, `subject_invalid` and
-    `credential_invalid` are widened as their descriptions say); `grant_id` is identity;
-    `request_id` is the writer's `opaque_id`; `object_ref.container` is a
-    `dns_label` on exec, attach and log only; `on_behalf_of` and
-    `delegation` only on a denied pam record (a per-writer `only_when`); a
-    standalone marker `writer`; pam-hop's coverage rows.
+    (`writers: {pam: not_applicable}`); a writer may declare its own
+    `only_when`, `format`, `minimum` and `maximum` on a key; a key's marker
+    may be limited to some writers (`marker_only`); a writer may be strict
+    (`strict_emit`); the standalone markers `writer` and `refused_value`.
+  - Nothing changes for an existing writer: its `Check` result, its
+    `RequiredKeys`, its `Emit` output and its live SQL columns are as in
+    v0.18.0, which `go test` proves against the records v0.18.0 accepted.
   - `Emit` and `Event` write the pam records: `RequestID`, `RecordPhase`,
     `Duration`, `Container`, `PAM`, `Content`.
 - **2026-12-17**: v0.18.0. Additive: no record of an earlier release

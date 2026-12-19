@@ -77,10 +77,19 @@ var formatCases = map[string][]struct {
 		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast", true},
 		{"sessions/2026/01/01/00000000-0000-4000-8000-0000000000bb.pfwd", true},
 		{"sessions/2026/12/31/0a08bb91-090b-411f-95a0-45b6061bccc4.cast", true},
-		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.txt", false},        // another extension
-		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000BB.cast", false},       // an uppercase UUID
-		{"sessions/2026/13/17/00000000-0000-4000-8000-0000000000bb.cast", false},       // month 13
-		{"sessions/2026/12/32/00000000-0000-4000-8000-0000000000bb.cast", false},       // day 32
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.txt", false},  // another extension
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000BB.cast", false}, // an uppercase UUID
+		{"sessions/2026/13/17/00000000-0000-4000-8000-0000000000bb.cast", false}, // month 13
+		{"sessions/2026/12/32/00000000-0000-4000-8000-0000000000bb.cast", false}, // day 32
+		{"sessions/2026/02/30/00000000-0000-4000-8000-0000000000bb.cast", false}, // February 30
+		{"sessions/2026/02/29/00000000-0000-4000-8000-0000000000bb.cast", false}, // not a leap year
+		{"sessions/2024/02/29/00000000-0000-4000-8000-0000000000bb.cast", true},  // a leap year
+		{"sessions/2100/02/29/00000000-0000-4000-8000-0000000000bb.cast", false}, // a century that is no leap year
+		{"sessions/2000/02/29/00000000-0000-4000-8000-0000000000bb.pfwd", true},  // a century that is
+		{"sessions/2026/04/31/00000000-0000-4000-8000-0000000000bb.cast", false}, // April has 30
+		{"sessions/2026/04/30/00000000-0000-4000-8000-0000000000bb.cast", true},
+		{"sessions/2026/00/10/00000000-0000-4000-8000-0000000000bb.cast", false},       // month 0
+		{"sessions/2026/12/00/00000000-0000-4000-8000-0000000000bb.cast", false},       // day 0
 		{"sessions/26/12/17/00000000-0000-4000-8000-0000000000bb.cast", false},         // a two-digit year
 		{"sessions/2026/12/17/alice.cast", false},                                      // a name in the key
 		{"sessions/2026/12/17/example-ns/example-pod.cast", false},                     // a namespace and a pod
@@ -89,6 +98,18 @@ var formatCases = map[string][]struct {
 		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast\n", false},
 		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast/x", false},
 		{"", false},
+	},
+	// v0.19.0: the name of a grant, a Kubernetes object name.
+	FormatK8sObjectName: {
+		{"example-grant", true}, {"a", true}, {"a.b-c", true}, {strings.Repeat("a", 253), true}, {strings.Repeat("a", 254), false},
+		{"Example", false}, {"-a", false}, {"a-", false}, {"a b", false}, {"a_b", false}, {"", false}, {"a\n", false},
+		{"eyJhbGciOiJSUzI1NiJ9.SECRETPAYLOAD.sig", false}, // a token, not a name
+		{"alice@example.com", false},
+	},
+	// v0.19.0: free text with no control character, 1 to 1000 characters.
+	FormatPrintableText: {
+		{"kubectl/v1.31", true}, {"alice", true}, {"a b", true}, {"日本語", true}, {strings.Repeat("a", 1000), true}, {strings.Repeat("a", 1001), false},
+		{"", false}, {"a\x00b", false}, {"a\x1bb", false}, {"a\x7fb", false}, {"a\nb", false}, {"a\tb", false},
 	},
 	// v0.19.0: a container name.
 	FormatDNSLabel: {
@@ -173,6 +194,22 @@ func TestFormats_CheckAndTheExportsAgree(t *testing.T) {
 			keysOf[k.Format] = append(keysOf[k.Format], k)
 		}
 	}
+	// A format a writer applies to a key beside the key's own (v0.19.0), by
+	// writer; keys without a format of their own are checked against it here.
+	writerFormat := map[string][]struct {
+		k KeySpec
+		w Writer
+	}{}
+	for _, k := range Keys() {
+		for _, w := range Writers() {
+			if f := k.Writers[w].Format; f != "" {
+				writerFormat[f] = append(writerFormat[f], struct {
+					k KeySpec
+					w Writer
+				}{k, w})
+			}
+		}
+	}
 	for _, f := range Formats() {
 		rows := formatCases[f]
 		if len(rows) == 0 {
@@ -221,7 +258,20 @@ func TestFormats_CheckAndTheExportsAgree(t *testing.T) {
 		if valid == 0 || invalid == 0 {
 			t.Errorf("format %s: %d valid and %d invalid rows; the table needs both", f, valid, invalid)
 		}
-		if len(keysOf[f]) == 0 {
+		for _, kw := range writerFormat[f] {
+			if kw.k.Format != "" {
+				continue // beside the key's own format: TestPAM_FreeTextIsBoundedAndHasNoControlCharacter
+			}
+			for _, row := range rows {
+				reported := slices.ContainsFunc(Check(kw.w, []attribute.KeyValue{attribute.String(kw.k.Name, row.value)}), func(x Violation) bool {
+					return x.Key == kw.k.Name && (x.Reason == ReasonBadFormat || x.Reason == ReasonEmpty)
+				})
+				if reported == row.valid {
+					t.Errorf("Check(%s) on %s = %q: reports it %v, but the validators say valid %v", kw.w, kw.k.Name, row.value, reported, row.valid)
+				}
+			}
+		}
+		if len(keysOf[f]) == 0 && len(writerFormat[f]) == 0 {
 			t.Errorf("format %s: no key declares it, so Check never applies it", f)
 		}
 	}

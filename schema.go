@@ -115,6 +115,13 @@ type Requirement struct {
 	// writer's record (ReasonUnexpected). The key's own OnlyWhen holds for
 	// every writer.
 	OnlyWhen Condition
+	// Format, when set, is a format this writer's value must also be of,
+	// beside the key's own (v0.19.0: pam's free text has no control
+	// character). Min and Max bound an int key for this writer alone; Check
+	// reports a value outside them (ReasonOutOfRange).
+	Format string
+	Min    *int64
+	Max    *int64
 	// ActionValues is the closed set per krateo.action, for a key whose
 	// values depend on the record's action (krateo.audit.check_result): the
 	// values this writer may write on a record of that action. Such a key has
@@ -208,6 +215,9 @@ type Population struct {
 	Scope  string
 	Writer Writer
 	Who    string
+	// Historical marks a scope outside the module-path rule (ScopeOrgs),
+	// kept so its rows stay selectable.
+	Historical bool
 }
 
 // CredentialTarget is a Kubernetes target that carries a credential, as a
@@ -250,6 +260,23 @@ func Writers() []Writer { return slices.Clone(schemaWriters) }
 // Markers returns every name krateo.audit.incomplete may list, in the order a
 // record lists them.
 func Markers() []string { return slices.Clone(schemaMarkers) }
+
+// MarkerAllowed reports whether a record of writer w may list marker m in
+// krateo.audit.incomplete: every marker may be listed, except one the schema
+// restricts to some writers (v0.19.0: the markers of pam's own keys).
+func MarkerAllowed(m string, w Writer) bool {
+	ws, restricted := schemaMarkerWriters[m]
+	return !restricted || slices.Contains(ws, w)
+}
+
+// StrictEmit reports whether writer w is a strict writer: Emit never writes
+// a value its own Check refuses for w, omits it and marks the gap instead,
+// and builds the LogRecord body from the record, never from Event.Message.
+func StrictEmit(w Writer) bool { return schemaStrictEmit[w] }
+
+// ScopeOrgs returns the organisations whose module paths may declare a
+// population scope: a scope is <org>/<module>/audit, except a Historical one.
+func ScopeOrgs() []string { return slices.Clone(schemaScopeOrgs) }
 
 // Target returns the target rule.
 func Target() TargetRule {

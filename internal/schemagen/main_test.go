@@ -464,3 +464,53 @@ func TestParse_WriterOnlyWhenAndStandaloneMarkers(t *testing.T) {
 		})
 	}
 }
+
+// v0.19.0: the language that holds a strict writer, a writer's own format and
+// bounds, a marker limited to some writers, and the scope rule.
+func TestParse_StrictWriterFormatBoundsMarkersAndScopes(t *testing.T) {
+	raw, err := os.ReadFile("../../schema/v1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(raw)
+	for name, m := range map[string]struct{ from, to, err string }{
+		"a writer format that is not declared":         {"pam: {level: required, markable: true, format: printable_text}", "pam: {level: required, markable: true, format: printable_txt}", `format "printable_txt" is not a declared format`},
+		"a writer format on an int key":                {"pam: {level: conditional, when: the record is a request or a close, check: pam_timed}", "pam: {level: conditional, when: the record is a request or a close, check: pam_timed, format: printable_text}", "is not a declared format of a string key"},
+		"a writer bound on a string key":               {"pam: {level: conditional, when: the header was sent, format: printable_text}", "pam: {level: conditional, when: the header was sent, format: printable_text, minimum: 1}", "bound an int key"},
+		"a minimum above the maximum":                  {"minimum: 100, maximum: 599", "minimum: 600, maximum: 599", "is above maximum"},
+		"a marker_only writer that does not exist":     {"    marker_only: [pam]\n    description: >-\n      The addressed subresource", "    marker_only: [pamm]\n    description: >-\n      The addressed subresource", `marker_only names unknown writer "pamm"`},
+		"a standalone only writer that is unknown":     {"    only: [pam]\n    description: >-\n      a strict writer", "    only: [pamm]\n    description: >-\n      a strict writer", `only names unknown writer "pamm"`},
+		"a scope outside the organisations":            {"  - scope: github.com/krateo-platformops/snowplow/audit\n", "  - scope: github.com/someone-else/snowplow/audit\n", "a scope is a module path under one of"},
+		"a historical scope inside the rule":           {"    historical: true\n", "", "a scope is a module path under one of"},
+		"a replaced key override with a writer format": {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable}\n", "    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, format: dns_label}}\n", "may only override a writer to not_applicable or not_established"},
+		"a replaced key override with a bound":         {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable}\n", "    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, minimum: 1}}\n", "may only override a writer to not_applicable or not_established"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := strings.Replace(src, m.from, m.to, 1)
+			if bad == src {
+				t.Fatalf("precondition: mutation %q does not apply", name)
+			}
+			_, err := parse([]byte(bad))
+			if err == nil {
+				t.Fatal("parse accepted it")
+			}
+			if !strings.Contains(err.Error(), m.err) {
+				t.Errorf("got %v, want %q", err, m.err)
+			}
+		})
+	}
+	// The control: the schema itself parses, with pam strict and the rule in force.
+	s := parseSchema(t, src)
+	strict := 0
+	for _, w := range s.Writers {
+		if w.StrictEmit {
+			strict++
+			if w.ID != "pam" {
+				t.Errorf("writer %s is strict", w.ID)
+			}
+		}
+	}
+	if strict != 1 || len(s.ScopeOrgs) == 0 {
+		t.Errorf("strict writers %d, scope orgs %v", strict, s.ScopeOrgs)
+	}
+}

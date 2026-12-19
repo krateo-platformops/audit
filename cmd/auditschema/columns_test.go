@@ -392,7 +392,17 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		if !audit.Holds(c, rich) {
 			continue // a condition this writer's rows never meet (caused, off the controller)
 		}
+		if !conditionMatters(w, c) {
+			continue // a condition no key of this writer reads
+		}
 		f, ok := falsified(w, rich, c)
+		if !ok && w == audit.WriterPAM {
+			// A pam condition that holds on a stream's close and needs the
+			// action to fail (pam_subresource_fits): a plain request that
+			// addresses the stream's subresource.
+			f = setKey(setKey(rich, attribute.String(audit.KeyAction, audit.ActionPAMRequest)), attribute.String(audit.KeyRecordPhase, audit.RecordPhaseRequest))
+			ok = !audit.Holds(c, f)
+		}
 		if !ok {
 			t.Fatalf("%s: no row derived from the schema makes condition %s false", w, c)
 		}
@@ -514,4 +524,18 @@ func TestSQL_CauseRefColumnsByHand(t *testing.T) {
 			}
 		}
 	}
+}
+
+// conditionMatters reports whether any key reads condition c for writer w: its
+// check, its only_when or not_when, or the writer's own only_when.
+func conditionMatters(w audit.Writer, c audit.Condition) bool {
+	for _, k := range audit.Keys() {
+		if k.Writers[w].Level <= audit.LevelNotEstablished {
+			continue
+		}
+		if k.Writers[w].Check == c || k.Writers[w].OnlyWhen == c || k.OnlyWhen == c || k.NotWhen == c {
+			return true
+		}
+	}
+	return false
 }
