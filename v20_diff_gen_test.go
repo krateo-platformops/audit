@@ -1,0 +1,228 @@
+package audit
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"math/rand"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.opentelemetry.io/otel/attribute"
+)
+
+// The compatibility corpus. It is generated, not stored: a seeded generator
+// that uses only what v0.19.0 already had (the attribute and Event shapes, Check,
+// RequiredKeys, the gap markers, Emit), so the same file runs against v0.19.0
+// to write testdata/v0.19.0/differential.json and against the working tree to
+// compare with it. Nothing here draws on a list the release changes (a writer's
+// denial reasons, the key list's length): the draws are the same on both sides.
+
+// diffPool is every string the corpus draws a value from: enum words of all
+// writers (the denial reasons of v0.19.0 only), well formed and malformed text.
+var diffPool = []string{"", "alice", "a b", "a\x00b", "\u202e", strings.Repeat("a", 1001),
+	"success", "failure", "denied", "get", "create", "update", "delete", "watch", "post", "POST", "_OTHER",
+	"human", "agent", "service", "controller", "public", "unknown",
+	"call", "authn.delegate", "authn.login", "grant.exchange", "token.exchange", "pam.request", "pam.stream", "pam.replay", "rest.write", "gateway.mcp",
+	"open", "close", "request", "agentiko", "example.com", "https://example.com/a", "s1", "00000000-0000-4000-8000-000000000001",
+	"grants", "credential", "Grant", "breakglass.krateo.io", "v1alpha1", "exec", "log", "actor,target", "actor", "session",
+	// every denial reason v0.19.0 knows, for any writer
+	"name_reserved", "name_claimed", "group_not_allowed", "delegation_not_allowed", "invalid_request", "audience_not_allowed",
+	"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved",
+	"requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused",
+	"protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed", "kept_existing_value", "kept_resource_policy",
+	"namespace_not_allowed", "ttl_exceeds_policy", "rbac_not_allowed", "step_up_required", "subject_not_a_person",
+	// not values of v0.19.0 for any writer
+	"grant_not_found", "grant_expired", "grant_revoked", "grant_missing", "Grant_Not_Found"}
+
+// diffNew is what the release adds: a record that uses it is outside the
+// differential for the writers whose rules it changes.
+var diffNewReasons = []string{"grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch"}
+
+const diffApproverKey = "krateo.audit.approver.user.name"
+
+func diffUsesNewReason(attrs []attribute.KeyValue) bool {
+	for _, kv := range attrs {
+		if string(kv.Key) == "krateo.audit.denial_reason" && slices.Contains(diffNewReasons, kv.Value.Emit()) {
+			return true
+		}
+	}
+	return false
+}
+
+func diffRecord(rnd *rand.Rand, w Writer) []attribute.KeyValue {
+	attrs := baseRecord(w)
+	n := rnd.Intn(8)
+	keys := slices.DeleteFunc(Keys(), func(k KeySpec) bool { return k.Name == diffApproverKey })
+	for i := 0; i < n; i++ {
+		switch rnd.Intn(3) {
+		case 0: // drop a key
+			if len(attrs) > 0 {
+				j := rnd.Intn(len(attrs))
+				attrs = slices.Delete(slices.Clone(attrs), j, j+1)
+			}
+		default: // set a key of the schema, well formed or not
+			k := keys[rnd.Intn(len(keys))]
+			s := diffPool[rnd.Intn(len(diffPool))]
+			s2 := diffPool[rnd.Intn(len(diffPool))]
+			i64 := []int64{0, 99, 100, 200, 201, 404, 599, 600}[rnd.Intn(8)]
+			b := rnd.Intn(2) == 0
+			var kv attribute.KeyValue
+			switch k.Type {
+			case TypeBool:
+				kv = attribute.Bool(k.Name, b)
+			case TypeInt:
+				kv = attribute.Int64(k.Name, i64)
+			case "string[]":
+				kv = attribute.StringSlice(k.Name, []string{s, s2})
+			default:
+				if len(k.Values) > 0 && rnd.Intn(2) == 0 {
+					s = k.Values[rnd.Intn(len(k.Values))]
+				}
+				kv = attribute.String(k.Name, s)
+			}
+			attrs = with(attrs, kv)
+		}
+	}
+	return attrs
+}
+
+func diffEvent(rnd *rand.Rand) Event {
+	p := func() string { return diffPool[rnd.Intn(len(diffPool))] }
+	ev := Event{Action: p(), Verb: p(), HTTPMethod: p(), Outcome: p(), UserName: p(), UserRoles: []string{p()}, ActorClass: Class(p()),
+		StatusCode: []int{0, 100, 200, 403, 600}[rnd.Intn(5)], URLPath: p(), RequestURI: p(), SourceIPs: []string{"10.0.0.1"}}
+	for i, n := 0, rnd.Intn(8); i < n; i++ {
+		switch rnd.Intn(14) {
+		case 0:
+			ev.DenialReason = p()
+		case 1:
+			ev.TokenAudience = p()
+		case 2:
+			ev.OnBehalfOf = p()
+		case 3:
+			ev.Delegation = []Link{{Class: Class(p()), Subject: p()}}
+		case 4:
+			ev.Namespace = p()
+		case 5:
+			ev.Group, ev.Version, ev.Resource, ev.Subresource, ev.Kind, ev.ObjectName = p(), p(), p(), p(), p(), p()
+		case 6:
+			ev.ObjectUID = p()
+		case 7:
+			ev.ServerAddress = p()
+		case 8:
+			ev.CheckResult = p()
+		case 9:
+			ev.IdentityClaim = p()
+		case 10:
+			ev.RequestID, ev.RecordPhase = p(), p()
+		case 11:
+			ev.Container = p()
+		case 12:
+			ev.Preview = Preview(rnd.Intn(3))
+		case 13:
+			ev.AffectedUser = p()
+		}
+	}
+	return ev
+}
+
+func shortDigest(parts ...string) string {
+	h := sha256.Sum256([]byte(strings.Join(parts, "\x1f")))
+	return hex.EncodeToString(h[:4])
+}
+
+// diffCorpus returns, per configuration, the concatenated digests (8 hex
+// characters each) of what the library says about each corpus record: for the
+// five writers, Check, RequiredKeys and the gap markers of a record, "--------"
+// where the release changes what the writer says (a new denial reason on the
+// request writer); for the five writers and a writer-less Emitter, what Emit
+// writes for an Event. mutate, when set, rewrites each attribute record
+// before it is judged (the control of TestDifferential_DetectsAChange).
+func diffCorpus(t *testing.T, records, events int, mutate func([]attribute.KeyValue) []attribute.KeyValue) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	rnd := rand.New(rand.NewSource(2020))
+	writers := []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
+	for _, w := range writers {
+		var b strings.Builder
+		for i := 0; i < records; i++ {
+			attrs := diffRecord(rnd, w)
+			if w == WriterRequest && diffUsesNewReason(attrs) {
+				b.WriteString("--------")
+				continue
+			}
+			if mutate != nil {
+				attrs = mutate(attrs)
+			}
+			var vs []string
+			for _, v := range Check(w, attrs) {
+				vs = append(vs, v.Key+":"+string(v.Reason))
+			}
+			b.WriteString(shortDigest(strings.Join(vs, ","), strings.Join(RequiredKeys(w, attrs), ","), strings.Join(missingMarkers([]Writer{w}, attrs), ",")))
+		}
+		out["check/"+string(w)] = b.String()
+	}
+	for _, w := range append([]Writer{""}, writers...) {
+		var opts []Option
+		if w != "" {
+			opts = append(opts, WithWriter(w))
+		}
+		e, rec := newEmitter(t, opts...)
+		er := rand.New(rand.NewSource(2021))
+		var b strings.Builder
+		for i := 0; i < events; i++ {
+			ev := diffEvent(er)
+			e.Emit(context.Background(), ev)
+			r := rec.records[len(rec.records)-1]
+			var lines []string
+			r.WalkAttributes(func(kv attribute.KeyValue) bool {
+				lines = append(lines, string(kv.Key)+"="+kv.Value.Emit())
+				return true
+			})
+			slices.Sort(lines)
+			b.WriteString(shortDigest(strings.Join(lines, "\n"), r.Body().String(), r.SeverityText()))
+		}
+		name := string(w)
+		if name == "" {
+			name = "writerless"
+		}
+		out["emit/"+name] = b.String()
+	}
+	return out
+}
+
+// Sized for the shared machine: 1000 attribute records per writer, 800 events
+// per Emitter configuration.
+const (
+	diffRecords = 1000
+	diffEvents  = 800
+)
+
+// AUDIT_WRITE_GOLDEN=<file> writes the golden file; run it against v0.19.0.
+func TestDifferential_WriteGolden(t *testing.T) {
+	path := os.Getenv("AUDIT_WRITE_GOLDEN")
+	if path == "" {
+		t.Skip("AUDIT_WRITE_GOLDEN is not set")
+	}
+	c := diffCorpus(t, diffRecords, diffEvents, nil)
+	var b strings.Builder
+	for _, k := range slices.Sorted(mapKeys(c)) {
+		fmt.Fprintf(&b, "%s %s\n", k, c[k])
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mapKeys(m map[string]string) func(func(string) bool) {
+	return func(yield func(string) bool) {
+		for k := range m {
+			if !yield(k) {
+				return
+			}
+		}
+	}
+}
