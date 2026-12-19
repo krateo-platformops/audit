@@ -849,11 +849,21 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   certificate does not match the token), `credential_grant_mismatch` (the
   Secret names another grant than the live one: a surviving credential
   presented for a re-created grant of the same name; security-relevant),
-  `delegation_refused` (the token carries `act`), `protocol_not_allowed`
-  (a non-WebSocket, SPDY, upgrade) and `subresource_not_allowed` (the proxy
-  does not allow this subresource). The last is a refusal made before any
-  stream existed, and its shape is its own: the record names the refused
-  subresource in `krateo.audit.object_ref.subresource` (required, any
+  `delegation_refused` (the token carries `act`) and three refusals made
+  before any stream existed, told apart by one boundary:
+  `subresource_not_allowed` (the proxy does not allow this subresource,
+  upgrade or not), `upgrade_not_allowed` (the proxy forwards no protocol
+  upgrade on this request, whatever the protocol) and `protocol_not_allowed`
+  (an upgrade is accepted here, but not with this protocol; the protocol a
+  proxy refuses, SPDY for pam-hop, is in `docs/coverage.md`). The order a
+  proxy applies when more than one fits (subresource, then upgrade, then
+  protocol) is the consumer's behaviour and is not enforced by the library.
+  All three carry no stream id, no content, no duration and no status (each
+  present is `unexpected`) and are valid on a denied record only;
+  `protocol_not_allowed` was looser before this release's review (a stream id
+  or a duration was allowed on it) and is now the same. `subresource_not_allowed`
+  has one more rule: the record names the refused
+  refused subresource in `krateo.audit.object_ref.subresource` (required, any
   well-formed subresource name: which one a proxy refuses is that proxy's
   coverage), the action follows what the path derives (exec, attach and
   portforward give a `pam.stream` record, with the phase `open`; `log` a

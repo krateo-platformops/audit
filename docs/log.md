@@ -32,14 +32,17 @@ timestamp: 2026-12-17T00:00:00Z
     `subject_invalid`, `grant_claim_invalid`, `grant_not_active`,
     `grant_not_approved`, `requester_mismatch`, `credential_invalid`,
     `credential_mismatch`, `credential_grant_mismatch`, `delegation_refused`,
-    `protocol_not_allowed`, `subresource_not_allowed`. A denial is pam-hop's own refusal; a forwarded
+    `protocol_not_allowed`, `subresource_not_allowed`, `upgrade_not_allowed`. A denial is pam-hop's own refusal; a forwarded
     apiserver 403, the 503 and the 500 are failures. The schema describes
     them without naming an implementation's claim, prefix or annotation;
     `docs/coverage.md` names those.
-  - Review round 3 adds the denial reason `subresource_not_allowed` (the proxy
-    does not allow this subresource), pam's only: valid on a denied record,
-    with `krateo.audit.object_ref.subresource` required and well formed (not
-    limited to the stream set), and no stream id, content, duration or status
+  - Review round 3 adds the denial reasons `subresource_not_allowed` (the proxy
+    does not allow this subresource) and `upgrade_not_allowed` (the proxy
+    forwards no protocol upgrade on this request), pam's only, and aligns
+    `protocol_not_allowed` with them (it no longer allows a stream id or a
+    duration: only the unreleased pam writer has the value). Valid on a denied record,
+    with, for `subresource_not_allowed`, `krateo.audit.object_ref.subresource` required and well formed (not
+    limited to the stream set); all three have no stream id, content, duration or status
     (the condition `pam_refused_before_stream`, which takes those keys out of
     `pam_timed`, `pam_session` and `pam_session_required`; `pam_stream_target`
     also holds for the reason, so the subresource is required).

@@ -281,7 +281,7 @@ conditions:
     description: "krateo.audit.record_phase is close and krateo.audit.outcome is denied: a close record of a stream the proxy refused to open."
   - id: pam_refused_before_stream
     go: CondPAMRefusedBeforeStream
-    description: "krateo.audit.denial_reason is subresource_not_allowed: the proxy refused before any stream existed, so the record has no stream id, no content, no duration and no status."
+    description: "krateo.audit.denial_reason is subresource_not_allowed, upgrade_not_allowed or protocol_not_allowed: the proxy refused before any stream existed, so the record has no stream id, no content, no duration and no status."
   - id: pam_delegated
     go: CondPAMDelegated
     description: "The record carries krateo.audit.delegation or krateo.audit.on_behalf_of.user.name (condition delegated), or its denial reason is delegation_refused: the token carried an act chain."
@@ -1270,17 +1270,25 @@ keys:
       #   the token) and credential_invalid (malformed state).
       #   delegation_refused: the token carries `act`: a delegated token may
       #   not use the proxy.
-      #   protocol_not_allowed: a non-WebSocket upgrade (SPDY) was asked for.
-      #   subresource_not_allowed: the proxy does not allow this subresource.
-      #   The record names it in krateo.audit.object_ref.subresource (required),
-      #   and, refused before any stream existed, carries no stream id, content,
-      #   duration or status.
+      #   Three refusals are made before any stream exists, and the boundary
+      #   between them is the schema's; the order a proxy applies when more
+      #   than one fits is not enforced here (docs/coverage.md has it):
+      #   subresource_not_allowed: the proxy does not allow this subresource,
+      #   upgrade or not. The record names the subresource in
+      #   krateo.audit.object_ref.subresource (required, any well-formed name).
+      #   upgrade_not_allowed: the proxy does not forward a protocol upgrade
+      #   on this request, whatever the protocol.
+      #   protocol_not_allowed: the proxy does not accept this upgrade
+      #   protocol on this request: an upgrade is accepted here, but not with
+      #   this protocol.
+      #   These three carry no stream id, no content, no duration and no
+      #   status, and are valid on a denied record only.
       # Only audience_mismatch is the request writer's value, with its meaning.
       # No other has exactly one of these meanings (session_credential_missing
       # and step_up_required are about a person's credential Secrets, not a
       # grant's or a claim; delegation_not_allowed is authn's rule), so none
       # is reused.
-      pam: {level: conditional, when: the record is denied, check: denied, values: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused, protocol_not_allowed, subresource_not_allowed]}
+      pam: {level: conditional, when: the record is denied, check: denied, values: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused, protocol_not_allowed, subresource_not_allowed, upgrade_not_allowed]}
 
   - name: krateo.audit.check_result
     go: CheckResult

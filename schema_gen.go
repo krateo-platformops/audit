@@ -689,6 +689,9 @@ const (
 	// DenialReasonSubresourceNotAllowed is "subresource_not_allowed", a
 	// krateo.audit.denial_reason value of writer pam.
 	DenialReasonSubresourceNotAllowed = "subresource_not_allowed"
+	// DenialReasonUpgradeNotAllowed is "upgrade_not_allowed", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonUpgradeNotAllowed = "upgrade_not_allowed"
 	// CheckResultAvailable is "available", a krateo.audit.check_result value of
 	// action authn.username.check (writer request).
 	CheckResultAvailable = "available"
@@ -1190,8 +1193,9 @@ const (
 	// to open.
 	CondPAMDeniedClose Condition = "pam_denied_close"
 	// CondPAMRefusedBeforeStream: krateo.audit.denial_reason is
-	// subresource_not_allowed: the proxy refused before any stream existed, so the
-	// record has no stream id, no content, no duration and no status.
+	// subresource_not_allowed, upgrade_not_allowed or protocol_not_allowed: the
+	// proxy refused before any stream existed, so the record has no stream id, no
+	// content, no duration and no status.
 	CondPAMRefusedBeforeStream Condition = "pam_refused_before_stream"
 	// CondPAMDelegated: The record carries krateo.audit.delegation or
 	// krateo.audit.on_behalf_of.user.name (condition delegated), or its denial
@@ -1763,7 +1767,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
-			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, Values: []string{"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "protocol_not_allowed", "subresource_not_allowed"}},
+			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, Values: []string{"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}},
 		},
 	},
 	{

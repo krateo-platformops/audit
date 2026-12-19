@@ -116,7 +116,7 @@ func intOf(present map[string]attribute.Value, k string) (int64, bool) {
 // refusalsBeforeAStream are the denial reasons of a refusal made before any
 // stream existed: the record has no stream id, no content, no duration and no
 // status (condition pam_refused_before_stream).
-var refusalsBeforeAStream = []string{DenialReasonSubresourceNotAllowed}
+var refusalsBeforeAStream = []string{DenialReasonSubresourceNotAllowed, DenialReasonUpgradeNotAllowed, DenialReasonProtocolNotAllowed}
 
 // RefusalsBeforeAStream returns the pam denial reasons of a refusal made
 // before any stream existed (v0.19.0).

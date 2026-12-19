@@ -104,3 +104,44 @@ func TestEmitPAM_ARefusalBeforeAStreamIsWrittenIntact(t *testing.T) {
 		}
 	}
 }
+
+// upgrade_not_allowed and protocol_not_allowed are refusals before a stream as
+// well, and the three are pinned alike: denied only, no stream id, content,
+// duration or status; the subresource optional, and agreeing with the path when
+// named (round 3, owner's last addition).
+func TestPAM_UpgradeAndProtocolRefusalsHaveTheSameShape(t *testing.T) {
+	for _, r := range []string{"upgrade_not_allowed", "protocol_not_allowed"} {
+		stream := func(more map[string]any) mod {
+			return refusal(r, "pam.stream", "open", "exec", podPath+"/exec", more)
+		}
+		runRecs(t, []rec{
+			{r + ": a denied request with a subresource", "denied", refusal(r, "pam.request", "request", "proxy", podPath+"/proxy/x", nil), "OK"},
+			{r + ": a denied request without one", "denied", refusal(r, "pam.request", "request", "", podPath, nil), "OK"},
+			{r + ": a denied stream", "denied", stream(nil), "OK"},
+			{r + ": on a success", "denied", refusal(r, "pam.request", "request", "", podPath, map[string]any{"krateo.audit.outcome": "success", "http.response.status_code": 200, "krateo.audit.token.audience": "pam-hop"}), subDenial + ":unexpected"},
+			{r + ": on a failure", "denied", refusal(r, "pam.request", "request", "", podPath, map[string]any{"krateo.audit.outcome": "failure", "http.response.status_code": 500, "krateo.audit.token.audience": "pam-hop"}), subDenial + ":unexpected"},
+			{r + ": with a status", "denied", stream(map[string]any{"http.response.status_code": 403}), "http.response.status_code:unexpected"},
+			{r + ": with a session id", "denied", stream(map[string]any{"krateo.audit.pam.session_id": "00000000-0000-4000-8000-0000000000aa"}), "krateo.audit.pam.session_id:unexpected"},
+			{r + ": with a content key", "denied", stream(map[string]any{"krateo.audit.content.object_key": keyCast}), "krateo.audit.content.object_key:unexpected"},
+			{r + ": with a capture", "denied", stream(map[string]any{"krateo.audit.content.capture": "complete"}), "krateo.audit.content.capture:unexpected"},
+			{r + ": with a duration", "denied", mod{set: stream(map[string]any{"krateo.audit.duration_ms": 5}).set}, "krateo.audit.duration_ms:unexpected"},
+			{r + ": a subresource the path does not derive", "denied", refusal(r, "pam.request", "request", "proxy", podPath+"/status", nil), "url.path:unexpected"},
+		})
+		for name, mutate := range map[string]func(*audit.Event){
+			"request with a subresource": func(e *audit.Event) { e.Subresource, e.URLPath = "proxy", podPath+"/proxy/x" },
+			"request without one":        func(e *audit.Event) {},
+			"stream": func(e *audit.Event) {
+				e.Action, e.RecordPhase, e.Subresource, e.URLPath = audit.ActionPAMStream, "open", "exec", podPath+"/exec"
+			},
+		} {
+			ev := deniedEvent()
+			ev.Duration = nil
+			ev.DenialReason = r
+			mutate(&ev)
+			err, attrs := emitCheckedRecord(t, audit.WriterPAM, ev)
+			if err != nil || hasKey(attrs, audit.KeyIncomplete) || len(audit.Check(audit.WriterPAM, attrs)) > 0 {
+				t.Errorf("%s, %s: written intact: err=%v marked=%v violations=%v", r, name, err, hasKey(attrs, audit.KeyIncomplete), audit.Check(audit.WriterPAM, attrs))
+			}
+		}
+	}
+}

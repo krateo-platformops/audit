@@ -389,6 +389,9 @@ func TestPAM_DenialReasons(t *testing.T) {
 		if r == DenialReasonDelegationRefused {
 			denied = pamDelegated() // the token's act chain is named on this denial
 		}
+		if slices.Contains(RefusalsBeforeAStream(), r) {
+			denied = without(denied, KeyDurationMS) // a refusal before any stream timed nothing
+		}
 		if got := Check(WriterPAM, with(denied, attribute.String(KeyDenialReason, r))); len(got) > 0 {
 			t.Errorf("%s: %v", r, got)
 		}
