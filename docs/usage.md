@@ -849,8 +849,19 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   certificate does not match the token), `credential_grant_mismatch` (the
   Secret names another grant than the live one: a surviving credential
   presented for a re-created grant of the same name; security-relevant),
-  `delegation_refused` (the token carries `act`) and `protocol_not_allowed`
-  (a non-WebSocket, SPDY, upgrade). The claim, prefix and annotation names
+  `delegation_refused` (the token carries `act`), `protocol_not_allowed`
+  (a non-WebSocket, SPDY, upgrade) and `subresource_not_allowed` (the proxy
+  does not allow this subresource). The last is a refusal made before any
+  stream existed, and its shape is its own: the record names the refused
+  subresource in `krateo.audit.object_ref.subresource` (required, any
+  well-formed subresource name: which one a proxy refuses is that proxy's
+  coverage), the action follows what the path derives (exec, attach and
+  portforward give a `pam.stream` record, with the phase `open`; `log` a
+  request or a stream; any other subresource, `proxy` included, a
+  `pam.request`), and it carries no stream id, no content, no duration and no
+  status; each of them present is `unexpected`. It is valid on a denied
+  record only. A strict consumer writes it with `EmitChecked`, which returns
+  nil for this shape. The claim, prefix and annotation names
   are pam-hop's, in `docs/coverage.md`, not the schema's. There is no
   `rbac_not_allowed`: pam-hop runs no authorization check of its own, so an
   apiserver 403 it forwards is `outcome` failure with the apiserver's status.

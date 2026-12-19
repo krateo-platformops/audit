@@ -465,6 +465,7 @@ branch and a test runs its records through `audittest.AssertConformant`.
 | pam-hop | a Kubernetes API request an administrator makes through the proxy, as a short-lived client certificate: one record per request | pam | the authn token, verified per request; a delegated token (`act`) is refused | not audited | [agentgateway-policies#266] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.request` (agentgateway-policies#266) | as the apiserver derives it | success; failure (the apiserver's status, a forwarded 403 included); denied (`audience_mismatch`, `audience_missing`, `subject_invalid`, `grant_claim_invalid`, `grant_not_active`, `grant_not_approved`, `requester_mismatch`, `credential_invalid`, `credential_mismatch`, `credential_grant_mismatch`, `delegation_refused`, `protocol_not_allowed`) |
 | pam-hop | a watch, and an exec, attach or port-forward stream: an `open` and a `close` record sharing `request_id`; an exec, attach or port-forward close also names its recording | pam | as above | not audited | [agentgateway-policies#266] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.stream` (agentgateway-policies#266) | create or get (a watch: watch) | as above |
 | pam-hop | a fetch of a stored session recording | pam | as above | not audited | [agentgateway-policies#266] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.replay` (agentgateway-policies#266) | get | as above |
+| pam-hop | a request the proxy refuses because of its subresource, before serving anything: one denied record, a `pam.stream` (phase `open`) for exec, attach and portforward, a `pam.request` for any other subresource (`log` may be either) | pam | as above | not audited | [agentgateway-policies#281] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.stream` (agentgateway-policies#281) | as the request's | denied (`subresource_not_allowed`) |
 
 ### What pam-hop's records describe
 
@@ -626,3 +627,4 @@ Each open question is asked on its owner's issue; the link goes to the comment. 
 [snowplow#1596]: https://github.com/krateo-platformops/snowplow/issues/1596
 [authn#207]: https://github.com/krateo-platformops/authn/issues/207
 [agentgateway-policies#266]: https://github.com/krateo-agentiko/agentgateway-policies/issues/266
+[agentgateway-policies#281]: https://github.com/krateo-agentiko/agentgateway-policies/issues/281

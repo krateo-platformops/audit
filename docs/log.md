@@ -21,7 +21,7 @@ timestamp: 2026-12-17T00:00:00Z
     `krateo.audit.pam.session_id`, `krateo.audit.pam.grant_id`,
     `krateo.audit.object_ref.container` and the recording's
     `krateo.audit.content.*` (`object_key`, `sha256`, `bytes.*`, `capture`).
-  - The schema evaluates the twenty-three conditions `pam_timed`, `pam_answered`, `pam_recorded_stream`, `pam_served_replay`, `pam_session`, `pam_session_required`, `pam_stream_target`, `pam_capture_stored`, `pam_object_stored`, `pam_stdio_stream`, `pam_forward_stream`, `pam_subresource_fits`, `pam_path_contradicts_record`, `pam_status_contradicts_outcome`, `pam_verb_contradicts_record`, `pam_method_contradicts_record`, `pam_denied_close`, `pam_delegated`, `pam_stdio_stored`, `pam_forward_stored`, `pam_null_digest`, `pam_key_extension_mismatch` and `pam_container_target` on the record.
+  - The schema evaluates the twenty-four conditions `pam_timed`, `pam_answered`, `pam_recorded_stream`, `pam_served_replay`, `pam_session`, `pam_session_required`, `pam_stream_target`, `pam_capture_stored`, `pam_object_stored`, `pam_stdio_stream`, `pam_forward_stream`, `pam_subresource_fits`, `pam_path_contradicts_record`, `pam_status_contradicts_outcome`, `pam_verb_contradicts_record`, `pam_method_contradicts_record`, `pam_denied_close`, `pam_refused_before_stream`, `pam_delegated`, `pam_stdio_stored`, `pam_forward_stored`, `pam_null_digest`, `pam_key_extension_mismatch` and `pam_container_target` on the record.
   - pam's population scope is
     `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit`
     (pam-hop). A scope is now a module path under an organisation the schema
@@ -32,10 +32,17 @@ timestamp: 2026-12-17T00:00:00Z
     `subject_invalid`, `grant_claim_invalid`, `grant_not_active`,
     `grant_not_approved`, `requester_mismatch`, `credential_invalid`,
     `credential_mismatch`, `credential_grant_mismatch`, `delegation_refused`,
-    `protocol_not_allowed`. A denial is pam-hop's own refusal; a forwarded
+    `protocol_not_allowed`, `subresource_not_allowed`. A denial is pam-hop's own refusal; a forwarded
     apiserver 403, the 503 and the 500 are failures. The schema describes
     them without naming an implementation's claim, prefix or annotation;
     `docs/coverage.md` names those.
+  - Review round 3 adds the denial reason `subresource_not_allowed` (the proxy
+    does not allow this subresource), pam's only: valid on a denied record,
+    with `krateo.audit.object_ref.subresource` required and well formed (not
+    limited to the stream set), and no stream id, content, duration or status
+    (the condition `pam_refused_before_stream`, which takes those keys out of
+    `pam_timed`, `pam_session` and `pam_session_required`; `pam_stream_target`
+    also holds for the reason, so the subresource is required).
   - Strict emit: pam is a strict writer (`audit.StrictEmit`). `Emit` omits
     any key `Check` would refuse for pam, for any reason except that the key
     is missing or incomplete: not in the schema, not for the writer, not for

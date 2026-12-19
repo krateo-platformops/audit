@@ -607,6 +607,18 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 		[]attribute.KeyValue{s(audit.KeyRecordPhase, audit.RecordPhaseClose), s(audit.KeyObjectSubresource, "portforward"), s(audit.KeyOutcome, audit.OutcomeFailure), s(audit.KeyContentCapture, "terminated_at_cap")},
 		[]attribute.KeyValue{s(audit.KeyRecordPhase, audit.RecordPhaseClose), s(audit.KeyObjectSubresource, "exec"), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyContentCapture, "failed")},
 	)
+	// A refusal before any stream existed, and another denial, on each shape that
+	// the conditions governed by it read.
+	for _, r := range []string{audit.DenialReasonSubresourceNotAllowed, audit.DenialReasonGrantNotActive} {
+		for _, ph := range []string{audit.RecordPhaseRequest, audit.RecordPhaseOpen, audit.RecordPhaseClose} {
+			for _, act := range []string{audit.ActionPAMStream, audit.ActionPAMRequest} {
+				for _, sub := range []string{"exec", "proxy"} {
+					rows = append(rows, []attribute.KeyValue{s(audit.KeyDenialReason, r), s(audit.KeyRecordPhase, ph), s(audit.KeyAction, act),
+						s(audit.KeyObjectSubresource, sub), s(audit.KeyVerb, "create"), s(audit.KeyOutcome, audit.OutcomeDenied)})
+				}
+			}
+		}
+	}
 	// Every client key alone, and source beside one other: the client
 	// conditions decide on which key is present.
 	for _, k := range audit.Keys() {

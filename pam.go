@@ -113,6 +113,19 @@ func intOf(present map[string]attribute.Value, k string) (int64, bool) {
 	return v.AsInt64(), true
 }
 
+// refusalsBeforeAStream are the denial reasons of a refusal made before any
+// stream existed: the record has no stream id, no content, no duration and no
+// status (condition pam_refused_before_stream).
+var refusalsBeforeAStream = []string{DenialReasonSubresourceNotAllowed}
+
+// RefusalsBeforeAStream returns the pam denial reasons of a refusal made
+// before any stream existed (v0.19.0).
+func RefusalsBeforeAStream() []string { return slices.Clone(refusalsBeforeAStream) }
+
+func refusedBeforeStream(present map[string]attribute.Value) bool {
+	return slices.Contains(refusalsBeforeAStream, strOf(present, KeyDenialReason))
+}
+
 // streamTarget reports whether the record is a pam.stream that is not a watch
 // (condition pam_stream_target).
 func streamTarget(present map[string]attribute.Value) bool {

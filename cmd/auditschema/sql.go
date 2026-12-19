@@ -22,32 +22,33 @@ const window = "Timestamp >= {start:DateTime64(9)} AND Timestamp < {end:DateTime
 // row. TestConditionSQLIsTotal fails when the schema gains a condition this
 // map does not name.
 var conditionSQL = map[audit.Condition]string{
-	audit.CondK8sTarget:          k8sTargetSQL,
-	audit.CondMethodOther:        "(" + attr(audit.KeyHTTPMethod) + " = '_OTHER')",
-	audit.CondWrite:              attr(audit.KeyVerb) + " IN " + inList(audit.WriteVerbs()),
-	audit.CondDelegated:          "(" + attr(audit.KeyDelegation) + " != '' OR " + attr(audit.KeyOnBehalfOf) + " != '')",
-	audit.CondImpersonated:       "(" + attr(audit.KeyImpersonatedUser) + " != '' OR " + attr(audit.KeyImpersonatedRoles) + " != '')",
-	audit.CondCaused:             "arrayExists(k -> startsWith(k, 'krateo.audit.cause_ref.'), mapKeys(LogAttributes))",
-	audit.CondDenied:             "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + ")",
-	audit.CondContentWrite:       attr(audit.KeyVerb) + " IN " + inList(audit.ContentWriteVerbs()),
-	audit.CondClientRejected:     "(" + attr(audit.KeyClientRejected) + " != '')",
-	audit.CondClientProvenance:   clientProvenanceSQL(),
-	audit.CondConfirmedSet:       "arrayExists(k -> startsWith(k, 'krateo.audit.client.confirmed_set.'), mapKeys(LogAttributes))",
-	audit.CondEndpointTarget:     "(" + attr(audit.KeyServerAddress) + " != '')",
-	audit.CondSucceeded:          "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
-	audit.CondKeptExistingValue:  "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonKeptExistingValue) + ")",
-	audit.CondPublicActor:        "(" + attr(audit.KeyActorClass) + " = " + lit(string(audit.ClassPublic)) + ")",
-	audit.CondPAMTimed:           "(" + attr(audit.KeyRecordPhase) + " IN " + inList([]string{audit.RecordPhaseRequest, audit.RecordPhaseClose}) + ")",
-	audit.CondPAMAnswered:        pamAnsweredSQL,
-	audit.CondPAMRecordedStream:  pamRecordedStreamSQL,
-	audit.CondPAMServedReplay:    pamServedReplaySQL,
-	audit.CondPAMSession:         "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + "))",
-	audit.CondPAMSessionRequired: "((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + ") OR " + pamServedReplaySQL + ")",
-	audit.CondPAMStreamTarget:    "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyVerb) + " NOT IN ('', 'watch'))",
-	audit.CondPAMCaptureStored:   "(" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ")",
-	audit.CondPAMObjectStored:    "((" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ") OR " + pamServedReplaySQL + ")",
-	audit.CondPAMStdioStream:     "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach'))",
-	audit.CondPAMForwardStream:   "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " = 'portforward')",
+	audit.CondK8sTarget:              k8sTargetSQL,
+	audit.CondMethodOther:            "(" + attr(audit.KeyHTTPMethod) + " = '_OTHER')",
+	audit.CondWrite:                  attr(audit.KeyVerb) + " IN " + inList(audit.WriteVerbs()),
+	audit.CondDelegated:              "(" + attr(audit.KeyDelegation) + " != '' OR " + attr(audit.KeyOnBehalfOf) + " != '')",
+	audit.CondImpersonated:           "(" + attr(audit.KeyImpersonatedUser) + " != '' OR " + attr(audit.KeyImpersonatedRoles) + " != '')",
+	audit.CondCaused:                 "arrayExists(k -> startsWith(k, 'krateo.audit.cause_ref.'), mapKeys(LogAttributes))",
+	audit.CondDenied:                 "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + ")",
+	audit.CondContentWrite:           attr(audit.KeyVerb) + " IN " + inList(audit.ContentWriteVerbs()),
+	audit.CondClientRejected:         "(" + attr(audit.KeyClientRejected) + " != '')",
+	audit.CondClientProvenance:       clientProvenanceSQL(),
+	audit.CondConfirmedSet:           "arrayExists(k -> startsWith(k, 'krateo.audit.client.confirmed_set.'), mapKeys(LogAttributes))",
+	audit.CondEndpointTarget:         "(" + attr(audit.KeyServerAddress) + " != '')",
+	audit.CondSucceeded:              "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondKeptExistingValue:      "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonKeptExistingValue) + ")",
+	audit.CondPublicActor:            "(" + attr(audit.KeyActorClass) + " = " + lit(string(audit.ClassPublic)) + ")",
+	audit.CondPAMTimed:               "(" + attr(audit.KeyRecordPhase) + " IN " + inList([]string{audit.RecordPhaseRequest, audit.RecordPhaseClose}) + " AND " + pamNotRefusedBeforeStreamSQL + ")",
+	audit.CondPAMRefusedBeforeStream: "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.RefusalsBeforeAStream()) + ")",
+	audit.CondPAMAnswered:            pamAnsweredSQL,
+	audit.CondPAMRecordedStream:      pamRecordedStreamSQL,
+	audit.CondPAMServedReplay:        pamServedReplaySQL,
+	audit.CondPAMSession:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + " AND " + pamNotRefusedBeforeStreamSQL + "))",
+	audit.CondPAMSessionRequired:     "((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + " AND " + pamNotRefusedBeforeStreamSQL + ") OR " + pamServedReplaySQL + ")",
+	audit.CondPAMStreamTarget:        "((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyVerb) + " NOT IN ('', 'watch')) OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonSubresourceNotAllowed) + ")",
+	audit.CondPAMCaptureStored:       "(" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ")",
+	audit.CondPAMObjectStored:        "((" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ") OR " + pamServedReplaySQL + ")",
+	audit.CondPAMStdioStream:         "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach'))",
+	audit.CondPAMForwardStream:       "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " = 'portforward')",
 	audit.CondPAMSubresourceFits: "NOT ((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMRequest) + " AND " + pamSubresourceSQL + ") OR (" +
 		"(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyVerb) + " NOT IN ('', 'watch')) AND " +
 		attr(audit.KeyObjectSubresource) + " != '' AND " + attr(audit.KeyObjectSubresource) + " NOT IN " + inList(audit.StreamSubresources()) + "))",
@@ -75,11 +76,12 @@ var conditionSQL = map[audit.Condition]string{
 
 // The pam conditions' pieces.
 var (
-	pamSubresourceSQL    = attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach', 'portforward')"
-	pamAnsweredSQL       = "(" + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeSuccess) + ", " + lit(audit.OutcomeFailure) + "))"
-	pamRecordedStreamSQL = "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + " AND " + pamSubresourceSQL + " AND " + pamAnsweredSQL + ")"
-	pamServedReplaySQL   = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")"
-	pamCaptureStoredSQL  = attr(audit.KeyContentCapture) + " IN (" + lit(audit.ContentCaptureComplete) + ", " + lit(audit.ContentCaptureTerminatedAtCap) + ")"
+	pamSubresourceSQL            = attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach', 'portforward')"
+	pamNotRefusedBeforeStreamSQL = "(" + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.RefusalsBeforeAStream()) + ")"
+	pamAnsweredSQL               = "(" + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeSuccess) + ", " + lit(audit.OutcomeFailure) + "))"
+	pamRecordedStreamSQL         = "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + " AND " + pamSubresourceSQL + " AND " + pamAnsweredSQL + ")"
+	pamServedReplaySQL           = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")"
+	pamCaptureStoredSQL          = attr(audit.KeyContentCapture) + " IN (" + lit(audit.ContentCaptureComplete) + ", " + lit(audit.ContentCaptureTerminatedAtCap) + ")"
 )
 
 var k8sTargetSQL = "(" + attr(audit.KeyNamespace) + " != '' OR arrayExists(k -> startsWith(k, 'krateo.audit.object_ref.'), mapKeys(LogAttributes)))"

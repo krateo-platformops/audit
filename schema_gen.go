@@ -686,6 +686,9 @@ const (
 	// DenialReasonProtocolNotAllowed is "protocol_not_allowed", a
 	// krateo.audit.denial_reason value of writer pam.
 	DenialReasonProtocolNotAllowed = "protocol_not_allowed"
+	// DenialReasonSubresourceNotAllowed is "subresource_not_allowed", a
+	// krateo.audit.denial_reason value of writer pam.
+	DenialReasonSubresourceNotAllowed = "subresource_not_allowed"
 	// CheckResultAvailable is "available", a krateo.audit.check_result value of
 	// action authn.username.check (writer request).
 	CheckResultAvailable = "available"
@@ -1091,8 +1094,9 @@ const (
 	// krateo.audit.denial_reason is audience_not_allowed: a token exchange that
 	// issued its token, or that refused the requested audience.
 	CondIssuedOrAudienceRefused Condition = "issued_or_audience_refused"
-	// CondPAMTimed: krateo.audit.record_phase is request or close (the record ends
-	// what it timed; an open record has not ended).
+	// CondPAMTimed: krateo.audit.record_phase is request or close, and the record
+	// is not pam_refused_before_stream (the record ends what it timed; an open
+	// record has not ended; a refusal before any stream timed nothing).
 	CondPAMTimed Condition = "pam_timed"
 	// CondPAMAnswered: krateo.audit.outcome is success or failure: the proxy
 	// forwarded the request or failed in it, and answered a status (a denied
@@ -1107,17 +1111,19 @@ const (
 	// success: a recording was fetched (a refused or failed replay names none).
 	CondPAMServedReplay Condition = "pam_served_replay"
 	// CondPAMSession: krateo.action is pam.replay, or pam.stream with
-	// krateo.audit.object_ref.subresource exec, attach or portforward: the record
-	// is about one recorded stream (any phase, any outcome); it may name the
-	// stream.
+	// krateo.audit.object_ref.subresource exec, attach or portforward and the
+	// record is not pam_refused_before_stream: the record is about one recorded
+	// stream (any phase, any outcome); it may name the stream.
 	CondPAMSession Condition = "pam_session"
 	// CondPAMSessionRequired: krateo.action is pam.stream with
-	// krateo.audit.object_ref.subresource exec, attach or portforward, or a served
-	// replay (pam_served_replay): the record must name the stream.
+	// krateo.audit.object_ref.subresource exec, attach or portforward and the
+	// record is not pam_refused_before_stream, or a served replay
+	// (pam_served_replay): the record must name the stream.
 	CondPAMSessionRequired Condition = "pam_session_required"
 	// CondPAMStreamTarget: krateo.action is pam.stream and krateo.audit.verb is
-	// present and not watch: a stream of a subresource (exec, attach, port-forward
-	// or log).
+	// present and not watch (a stream of a subresource: exec, attach, port-forward
+	// or log), or krateo.audit.denial_reason is subresource_not_allowed (the
+	// record must name the subresource refused).
 	CondPAMStreamTarget Condition = "pam_stream_target"
 	// CondPAMCaptureStored: The record is a recorded stream's close record
 	// (pam_recorded_stream) and krateo.audit.content.capture is complete or
@@ -1183,6 +1189,10 @@ const (
 	// krateo.audit.outcome is denied: a close record of a stream the proxy refused
 	// to open.
 	CondPAMDeniedClose Condition = "pam_denied_close"
+	// CondPAMRefusedBeforeStream: krateo.audit.denial_reason is
+	// subresource_not_allowed: the proxy refused before any stream existed, so the
+	// record has no stream id, no content, no duration and no status.
+	CondPAMRefusedBeforeStream Condition = "pam_refused_before_stream"
 	// CondPAMDelegated: The record carries krateo.audit.delegation or
 	// krateo.audit.on_behalf_of.user.name (condition delegated), or its denial
 	// reason is delegation_refused: the token carried an act chain.
@@ -1210,7 +1220,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "action", "verb", "method", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -1753,7 +1763,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
-			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, Values: []string{"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "protocol_not_allowed"}},
+			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, Values: []string{"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "protocol_not_allowed", "subresource_not_allowed"}},
 		},
 	},
 	{

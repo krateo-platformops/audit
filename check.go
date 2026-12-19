@@ -423,7 +423,9 @@ func evalCondition(c Condition, present map[string]attribute.Value) (holds, know
 		c, ok := present[KeyActorClass]
 		return ok && c.Type() == attribute.STRING && c.AsString() == string(ClassPublic), true
 	case CondPAMTimed:
-		return phaseIs(present, RecordPhaseRequest, RecordPhaseClose), true
+		return phaseIs(present, RecordPhaseRequest, RecordPhaseClose) && !refusedBeforeStream(present), true
+	case CondPAMRefusedBeforeStream:
+		return refusedBeforeStream(present), true
 	case CondPAMAnswered:
 		return answered(present), true
 	case CondPAMRecordedStream:
@@ -431,12 +433,11 @@ func evalCondition(c Condition, present map[string]attribute.Value) (holds, know
 	case CondPAMServedReplay:
 		return servedReplay(present), true
 	case CondPAMSession:
-		return actionIs(present, ActionPAMReplay) || actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...), true
+		return actionIs(present, ActionPAMReplay) || actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...) && !refusedBeforeStream(present), true
 	case CondPAMSessionRequired:
-		return actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...) || servedReplay(present), true
+		return actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...) && !refusedBeforeStream(present) || servedReplay(present), true
 	case CondPAMStreamTarget:
-		v, ok := present[KeyVerb]
-		return actionIs(present, ActionPAMStream) && ok && v.Type() == attribute.STRING && v.AsString() != "" && v.AsString() != "watch", true
+		return streamTarget(present) || strOf(present, KeyDenialReason) == DenialReasonSubresourceNotAllowed, true
 	case CondPAMCaptureStored:
 		return recordedStream(present) && captureStored(present), true
 	case CondPAMObjectStored:
