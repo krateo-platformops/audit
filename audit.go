@@ -901,9 +901,10 @@ const MarkerRefusedValue = "refused_value"
 //   - The second pass runs in rounds to a fixed point (v0.22.0), on the record
 //     as it will be written. A round reads the keys Check reports unexpected
 //     or not-for-action and sets aside the excused ones just named. It omits
-//     each reported key that is still reported, and not excused, when every
-//     other reported key and every excused key is removed from the record
-//     (forbidden by the rest of the record, not only by a key about to go).
+//     each that no single other reported or excused key explains, that is each
+//     still reported, and not excused, whatever one other such key is removed
+//     from the record (forbidden by the rest of the record, not only by a key
+//     about to go).
 //     If there is none, it omits each excused key whose removal frees a
 //     reported key (a key kept only on the chance that an omitted key allowed
 //     it never forbids a key that is valid without it), and if there is none
