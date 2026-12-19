@@ -37,6 +37,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/krateo-platformops/audit/internal/record"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
@@ -586,7 +587,7 @@ func (e *Emitter) dryRun(ev Event, attrs []attribute.KeyValue) (value, write boo
 	for _, kv := range attrs {
 		present[string(kv.Key)] = kv.Value
 	}
-	return false, mustWrite(schemaKeys[schemaIndex[KeyDryRun]].Writers[e.writer], present)
+	return false, mustWrite(schemaKeys[schemaIndex[KeyDryRun]].Writers[e.writer], record.New(present))
 }
 
 // actorOf is the record's actor: the Event's when it names one, else the
@@ -922,7 +923,7 @@ func strictAttributes(w Writer, attrs []attribute.KeyValue) (kept []attribute.Ke
 		if v.Reason != ReasonUnexpected && v.Reason != ReasonNotForAction {
 			continue
 		}
-		if _, here := present[v.Key]; here && !refusedBecauseOfOmitted(w, v, present, omitted) {
+		if _, here := present[v.Key]; here && !refusedBecauseOfOmitted(w, v, record.New(present), omitted) {
 			shape[v.Key] = true
 		}
 	}
@@ -935,7 +936,7 @@ func strictAttributes(w Writer, attrs []attribute.KeyValue) (kept []attribute.Ke
 // value is per action and the action was omitted, or a condition that governs
 // the key reads an omitted key (some value of it makes the condition decide
 // otherwise than its absence does).
-func refusedBecauseOfOmitted(w Writer, v Violation, present map[string]attribute.Value, omitted []attribute.KeyValue) bool {
+func refusedBecauseOfOmitted(w Writer, v Violation, present *record.Record, omitted []attribute.KeyValue) bool {
 	i, ok := schemaIndex[v.Key]
 	if !ok {
 		return false
@@ -963,7 +964,7 @@ func refusedBecauseOfOmitted(w Writer, v Violation, present map[string]attribute
 // condition that needs two of them (a close AND an answered outcome) is read
 // by both. Past maxJointProbes combinations it answers true: a key kept
 // because of that is written beside a record that says it does not conform.
-func conditionReads(c Condition, present map[string]attribute.Value, omitted []attribute.KeyValue) bool {
+func conditionReads(c Condition, present *record.Record, omitted []attribute.KeyValue) bool {
 	base, _ := evalCondition(c, present)
 	sets := make([][]attribute.Value, len(omitted))
 	total := 1
@@ -974,7 +975,7 @@ func conditionReads(c Condition, present map[string]attribute.Value, omitted []a
 			return true
 		}
 	}
-	with := maps.Clone(present)
+	with := present.Clone()
 	var walk func(i int) bool
 	walk = func(i int) bool {
 		if i == len(omitted) {
@@ -983,12 +984,12 @@ func conditionReads(c Condition, present map[string]attribute.Value, omitted []a
 		}
 		k := string(omitted[i].Key)
 		for _, p := range sets[i] {
-			with[k] = p
+			with.Set(k, p)
 			if walk(i + 1) {
 				return true
 			}
 		}
-		delete(with, k)
+		with.Delete(k)
 		return false
 	}
 	return walk(0)

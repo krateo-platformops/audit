@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"github.com/krateo-platformops/audit/internal/record"
 	"maps"
 	"regexp"
 	"slices"
@@ -37,14 +38,14 @@ const (
 )
 
 // actionIs reports whether krateo.action is one of actions.
-func actionIs(present map[string]attribute.Value, actions ...string) bool {
-	v, ok := present[KeyAction]
+func actionIs(present *record.Record, actions ...string) bool {
+	v, ok := present.Get(KeyAction)
 	return ok && v.Type() == attribute.STRING && slices.Contains(actions, v.AsString())
 }
 
 // phaseIs reports whether krateo.audit.record_phase is one of phases.
-func phaseIs(present map[string]attribute.Value, phases ...string) bool {
-	v, ok := present[KeyRecordPhase]
+func phaseIs(present *record.Record, phases ...string) bool {
+	v, ok := present.Get(KeyRecordPhase)
 	return ok && v.Type() == attribute.STRING && slices.Contains(phases, v.AsString())
 }
 
@@ -54,35 +55,35 @@ func phaseIs(present map[string]attribute.Value, phases ...string) bool {
 var recordedSubresources = []string{"exec", "attach", "portforward"}
 
 // subresourceIs reports whether krateo.audit.object_ref.subresource is one of subs.
-func subresourceIs(present map[string]attribute.Value, subs ...string) bool {
-	v, ok := present[KeyObjectSubresource]
+func subresourceIs(present *record.Record, subs ...string) bool {
+	v, ok := present.Get(KeyObjectSubresource)
 	return ok && v.Type() == attribute.STRING && slices.Contains(subs, v.AsString())
 }
 
 // captureStored reports whether krateo.audit.content.capture says a recording
 // was stored: complete, or terminated at the cap.
-func captureStored(present map[string]attribute.Value) bool {
-	v, ok := present[KeyContentCapture]
+func captureStored(present *record.Record) bool {
+	v, ok := present.Get(KeyContentCapture)
 	return ok && v.Type() == attribute.STRING && (v.AsString() == ContentCaptureComplete || v.AsString() == ContentCaptureTerminatedAtCap)
 }
 
 // answered reports whether krateo.audit.outcome is success or failure: the
 // proxy forwarded the request, or failed in it, and answered with a status.
-func answered(present map[string]attribute.Value) bool {
-	v, ok := present[KeyOutcome]
+func answered(present *record.Record) bool {
+	v, ok := present.Get(KeyOutcome)
 	return ok && v.Type() == attribute.STRING && (v.AsString() == OutcomeSuccess || v.AsString() == OutcomeFailure)
 }
 
 // recordedStream reports whether the record is the answered close record of a
 // stream the proxy recorded (condition pam_recorded_stream).
-func recordedStream(present map[string]attribute.Value) bool {
+func recordedStream(present *record.Record) bool {
 	return phaseIs(present, RecordPhaseClose) && subresourceIs(present, recordedSubresources...) && answered(present)
 }
 
 // servedReplay reports whether the record is a replay that fetched a
 // recording (condition pam_served_replay).
-func servedReplay(present map[string]attribute.Value) bool {
-	v, ok := present[KeyOutcome]
+func servedReplay(present *record.Record) bool {
+	v, ok := present.Get(KeyOutcome)
 	return actionIs(present, ActionPAMReplay) && ok && v.Type() == attribute.STRING && v.AsString() == OutcomeSuccess
 }
 
@@ -98,15 +99,15 @@ var streamSubresources = []string{"exec", "attach", "portforward", "log"}
 // watch (v0.19.0): exec, attach, portforward and log.
 func StreamSubresources() []string { return slices.Clone(streamSubresources) }
 
-func strOf(present map[string]attribute.Value, k string) string {
-	if v, ok := present[k]; ok && v.Type() == attribute.STRING {
+func strOf(present *record.Record, k string) string {
+	if v, ok := present.Get(k); ok && v.Type() == attribute.STRING {
 		return v.AsString()
 	}
 	return ""
 }
 
-func intOf(present map[string]attribute.Value, k string) (int64, bool) {
-	v, ok := present[k]
+func intOf(present *record.Record, k string) (int64, bool) {
+	v, ok := present.Get(k)
 	if !ok || v.Type() != attribute.INT64 {
 		return 0, false
 	}
@@ -122,13 +123,13 @@ var refusalsBeforeAStream = []string{DenialReasonSubresourceNotAllowed, DenialRe
 // before any stream existed (v0.19.0).
 func RefusalsBeforeAStream() []string { return slices.Clone(refusalsBeforeAStream) }
 
-func refusedBeforeStream(present map[string]attribute.Value) bool {
+func refusedBeforeStream(present *record.Record) bool {
 	return slices.Contains(refusalsBeforeAStream, strOf(present, KeyDenialReason))
 }
 
 // streamTarget reports whether the record is a pam.stream that is not a watch
 // (condition pam_stream_target).
-func streamTarget(present map[string]attribute.Value) bool {
+func streamTarget(present *record.Record) bool {
 	v := strOf(present, KeyVerb)
 	return actionIs(present, ActionPAMStream) && v != "" && v != "watch"
 }
@@ -136,7 +137,7 @@ func streamTarget(present map[string]attribute.Value) bool {
 // subresourceFits is condition pam_subresource_fits: a pam.request never
 // addresses a stream's subresource, and a pam.stream that is not a watch names
 // one of exec, attach, portforward or log.
-func subresourceFits(present map[string]attribute.Value) bool {
+func subresourceFits(present *record.Record) bool {
 	if actionIs(present, ActionPAMRequest) && subresourceIs(present, recordedSubresources...) {
 		return false
 	}
@@ -164,7 +165,7 @@ func subresourceFits(present map[string]attribute.Value) bool {
 //     requestinfo.go of kubernetes/kubernetes at tag v1.31.0, where the name
 //     is taken from a metadata.name field selector only for a GET or HEAD
 //     that becomes list or watch.
-func pathContradicts(present map[string]attribute.Value) bool {
+func pathContradicts(present *record.Record) bool {
 	if replayNamesOtherSession(present) {
 		return true
 	}
@@ -202,7 +203,7 @@ var uuidRE = regexp.MustCompile(UUIDPattern)
 // (the form of a session id), carries the record's own session id and no
 // other. A path with no UUID, or a record whose session id is no UUID,
 // claims nothing here.
-func replayNamesOtherSession(present map[string]attribute.Value) bool {
+func replayNamesOtherSession(present *record.Record) bool {
 	sid := strings.ToLower(strOf(present, KeyPAMSessionID))
 	if !actionIs(present, ActionPAMReplay) || !regexp.MustCompile("^"+UUIDPattern+"$").MatchString(sid) {
 		return false
@@ -223,7 +224,7 @@ func StatusRanges() map[string][2]int { return maps.Clone(statusRanges) }
 const statusUpgrade = 101
 
 // statusContradicts is condition pam_status_contradicts_outcome.
-func statusContradicts(present map[string]attribute.Value) bool {
+func statusContradicts(present *record.Record) bool {
 	st, ok := intOf(present, KeyHTTPStatusCode)
 	if !ok {
 		return false
@@ -267,7 +268,7 @@ const (
 	PAMReplayMethod = "GET"
 )
 
-func verbContradicts(present map[string]attribute.Value) bool {
+func verbContradicts(present *record.Record) bool {
 	verb, method := strOf(present, KeyVerb), strOf(present, KeyHTTPMethod)
 	// A verb outside the closed set is bad-enum already; it is not also a
 	// contradiction.
@@ -282,7 +283,7 @@ func verbContradicts(present map[string]attribute.Value) bool {
 }
 
 // methodContradicts is condition pam_method_contradicts_record.
-func methodContradicts(present map[string]attribute.Value) bool {
+func methodContradicts(present *record.Record) bool {
 	m := strOf(present, KeyHTTPMethod)
 	return actionIs(present, ActionPAMReplay) && m != "" && m != PAMReplayMethod
 }
@@ -291,13 +292,13 @@ func methodContradicts(present map[string]attribute.Value) bool {
 // session of (v0.19.0): exec, attach and portforward.
 func RecordedSubresources() []string { return slices.Clone(recordedSubresources) }
 
-func deniedClose(present map[string]attribute.Value) bool {
+func deniedClose(present *record.Record) bool {
 	return phaseIs(present, RecordPhaseClose) && strOf(present, KeyOutcome) == OutcomeDenied
 }
 
-func delegationRefused(present map[string]attribute.Value) bool {
-	_, d := present[KeyDelegation]
-	_, o := present[KeyOnBehalfOf]
+func delegationRefused(present *record.Record) bool {
+	_, d := present.Get(KeyDelegation)
+	_, o := present.Get(KeyOnBehalfOf)
 	return d || o || strOf(present, KeyDenialReason) == DenialReasonDelegationRefused
 }
 
@@ -309,7 +310,7 @@ var nullSHA256 = []string{strings.Repeat("0", 64), "e3b0c44298fc1c149afbf4c8996f
 // recording that had bytes.
 func NullSHA256() []string { return slices.Clone(nullSHA256) }
 
-func nullDigest(present map[string]attribute.Value) bool {
+func nullDigest(present *record.Record) bool {
 	if !slices.Contains(nullSHA256, strOf(present, KeyContentSHA256)) {
 		return false
 	}

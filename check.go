@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"github.com/krateo-platformops/audit/internal/record"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,7 +116,8 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 	}
 	var out []Violation
 	present := map[string]attribute.Value{}
-	var perAction []string // keys whose values depend on the action, with a value that passed checkValue
+	view := record.New(present) // what the conditions read; the map is Check's own
+	var perAction []string      // keys whose values depend on the action, with a value that passed checkValue
 	for _, kv := range attrs {
 		k := string(kv.Key)
 		if !utf8.ValidString(k) {
@@ -175,7 +177,7 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 	}
 	for i := range schemaKeys {
 		spec := &schemaKeys[i]
-		if _, here := present[spec.Name]; here && (unexpected(spec, present) || unexpectedFor(spec.Writers[w], present)) {
+		if _, here := present[spec.Name]; here && (unexpected(spec, view) || unexpectedFor(spec.Writers[w], view)) {
 			out = append(out, Violation{Key: spec.Name, Reason: ReasonUnexpected})
 		}
 	}
@@ -189,7 +191,7 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 	}
 	for i := range schemaKeys {
 		spec := &schemaKeys[i]
-		if _, here := present[spec.Name]; here || !mustWriteKey(spec, w, present) {
+		if _, here := present[spec.Name]; here || !mustWriteKey(spec, w, view) {
 			continue
 		}
 		if spec.Writers[w].Markable && marked[spec.Marker] {
@@ -262,7 +264,7 @@ func checkActionValue(sets map[string][]string, v, action attribute.Value) (Reas
 
 // unexpected reports whether a key spec, present on the record, is written
 // outside its only_when condition or under its not_when condition.
-func unexpected(spec *KeySpec, present map[string]attribute.Value) bool {
+func unexpected(spec *KeySpec, present *record.Record) bool {
 	if spec.OnlyWhen != "" {
 		if holds, _ := evalCondition(spec.OnlyWhen, present); !holds {
 			return true
@@ -279,7 +281,7 @@ func unexpected(spec *KeySpec, present map[string]attribute.Value) bool {
 // unexpectedFor reports whether the key is written outside the condition its
 // writer may write it under (Requirement.OnlyWhen) or writes it under
 // (Requirement.NotWhen).
-func unexpectedFor(r Requirement, present map[string]attribute.Value) bool {
+func unexpectedFor(r Requirement, present *record.Record) bool {
 	if r.OnlyWhen != "" {
 		if holds, _ := evalCondition(r.OnlyWhen, present); !holds {
 			return true
@@ -326,7 +328,7 @@ func RequiredKeys(w Writer, attrs []attribute.KeyValue) []string {
 	}
 	var out []string
 	for i := range schemaKeys {
-		if mustWriteKey(&schemaKeys[i], w, present) {
+		if mustWriteKey(&schemaKeys[i], w, record.New(present)) {
 			out = append(out, schemaKeys[i].Name)
 		}
 	}
@@ -338,7 +340,7 @@ func RequiredKeys(w Writer, attrs []attribute.KeyValue) []string {
 // reported as missing: Check names it unexpected when it is present, and a key
 // cannot be both required and forbidden here. A key's own only_when does not
 // take part: that is the check every writer had before v0.19.0, unchanged.
-func mustWriteKey(spec *KeySpec, w Writer, present map[string]attribute.Value) bool {
+func mustWriteKey(spec *KeySpec, w Writer, present *record.Record) bool {
 	r := spec.Writers[w]
 	if !mustWrite(r, present) {
 		return false
@@ -350,7 +352,7 @@ func mustWriteKey(spec *KeySpec, w Writer, present map[string]attribute.Value) b
 // carries present: it is required, or conditional and its condition holds,
 // or conditional on what the record cannot show and markable (so present or
 // marked).
-func mustWrite(r Requirement, present map[string]attribute.Value) bool {
+func mustWrite(r Requirement, present *record.Record) bool {
 	switch {
 	case r.Level == LevelRequired:
 		return true
@@ -371,56 +373,51 @@ func Holds(c Condition, attrs []attribute.KeyValue) bool {
 	for _, kv := range attrs {
 		present[string(kv.Key)] = kv.Value
 	}
-	holds, _ := evalCondition(c, present)
+	holds, _ := evalCondition(c, record.New(present))
 	return holds
 }
 
 // evalCondition evaluates c on the record's attributes. known is false for a
 // condition this checker has no rule for; a test keeps that set empty.
-func evalCondition(c Condition, present map[string]attribute.Value) (holds, known bool) {
-	has := func(k string) bool { _, ok := present[k]; return ok }
+func evalCondition(c Condition, present *record.Record) (holds, known bool) {
+	has := func(k string) bool { _, ok := present.Get(k); return ok }
 	switch c {
 	case CondK8sTarget:
 		return k8sTarget(present), true
 	case CondMethodOther:
-		m, ok := present[KeyHTTPMethod]
+		m, ok := present.Get(KeyHTTPMethod)
 		return ok && m.Type() == attribute.STRING && m.AsString() == "_OTHER", true
 	case CondWrite:
-		v, ok := present[KeyVerb]
+		v, ok := present.Get(KeyVerb)
 		return ok && v.Type() == attribute.STRING && slices.Contains(writeVerbs, v.AsString()), true
 	case CondDelegated:
 		return has(KeyDelegation) || has(KeyOnBehalfOf), true
 	case CondImpersonated:
 		return has(KeyImpersonatedUser) || has(KeyImpersonatedRoles), true
 	case CondCaused:
-		return hasPrefix(present, causeRefPrefix), true
+		return present.HasPrefix(causeRefPrefix), true
 	case CondDenied:
-		o, ok := present[KeyOutcome]
+		o, ok := present.Get(KeyOutcome)
 		return ok && o.Type() == attribute.STRING && o.AsString() == OutcomeDenied, true
 	case CondContentWrite:
-		v, ok := present[KeyVerb]
+		v, ok := present.Get(KeyVerb)
 		return ok && v.Type() == attribute.STRING && slices.Contains(contentWriteVerbs, v.AsString()), true
 	case CondClientRejected:
 		return has(KeyClientRejected), true
 	case CondClientProvenance:
-		for k := range present {
-			if strings.HasPrefix(k, clientPrefix) && k != KeyClientSource && k != KeyClientRejected {
-				return true, true
-			}
-		}
-		return false, true
+		return present.HasPrefixExcept(clientPrefix, KeyClientSource, KeyClientRejected), true
 	case CondConfirmedSet:
-		return hasPrefix(present, confirmedSetPrefix), true
+		return present.HasPrefix(confirmedSetPrefix), true
 	case CondEndpointTarget:
 		return has(KeyServerAddress), true
 	case CondSucceeded:
-		o, ok := present[KeyOutcome]
+		o, ok := present.Get(KeyOutcome)
 		return ok && o.Type() == attribute.STRING && o.AsString() == OutcomeSuccess, true
 	case CondKeptExistingValue:
-		r, ok := present[KeyDenialReason]
+		r, ok := present.Get(KeyDenialReason)
 		return ok && r.Type() == attribute.STRING && r.AsString() == DenialReasonKeptExistingValue, true
 	case CondPublicActor:
-		c, ok := present[KeyActorClass]
+		c, ok := present.Get(KeyActorClass)
 		return ok && c.Type() == attribute.STRING && c.AsString() == string(ClassPublic), true
 	case CondPAMTimed:
 		return phaseIs(present, RecordPhaseRequest, RecordPhaseClose) && !refusedBeforeStream(present), true
@@ -467,7 +464,7 @@ func evalCondition(c Condition, present map[string]attribute.Value) (holds, know
 	case CondPAMNullDigest:
 		return nullDigest(present), true
 	case CondPAMKeyExtensionMismatch:
-		v, ok := present[KeyContentObjectKey]
+		v, ok := present.Get(KeyContentObjectKey)
 		if !ok || v.Type() != attribute.STRING {
 			return false, true
 		}
@@ -476,11 +473,11 @@ func evalCondition(c Condition, present map[string]attribute.Value) (holds, know
 	case CondPAMContainerTarget:
 		return subresourceIs(present, "exec", "attach", "log"), true
 	case CondIssuedOrAudienceRefused:
-		o, ok := present[KeyOutcome]
+		o, ok := present.Get(KeyOutcome)
 		if ok && o.Type() == attribute.STRING && o.AsString() == OutcomeSuccess {
 			return true, true
 		}
-		r, ok := present[KeyDenialReason]
+		r, ok := present.Get(KeyDenialReason)
 		return ok && r.Type() == attribute.STRING && r.AsString() == DenialReasonAudienceNotAllowed, true
 	}
 	return false, false
@@ -511,21 +508,11 @@ var writeVerbs = []string{"create", "update", "patch", "delete", "deletecollecti
 func WriteVerbs() []string { return slices.Clone(writeVerbs) }
 
 // k8sTarget reports whether the record names a Kubernetes object.
-func k8sTarget(present map[string]attribute.Value) bool {
-	if _, ok := present[KeyNamespace]; ok {
+func k8sTarget(present *record.Record) bool {
+	if _, ok := present.Get(KeyNamespace); ok {
 		return true
 	}
-	return hasPrefix(present, objectRefPrefix)
-}
-
-// hasPrefix reports whether the record carries a key under prefix.
-func hasPrefix(present map[string]attribute.Value, prefix string) bool {
-	for k := range present {
-		if strings.HasPrefix(k, prefix) {
-			return true
-		}
-	}
-	return false
+	return present.HasPrefix(objectRefPrefix)
 }
 
 // targets counts the target keys of writer w the record carries.
@@ -595,7 +582,7 @@ func missingMarkers(ws []Writer, attrs []attribute.KeyValue) []string {
 				gap = false
 				break
 			}
-			if !mustWriteKey(spec, w, present) {
+			if !mustWriteKey(spec, w, record.New(present)) {
 				gap = false
 				break
 			}
