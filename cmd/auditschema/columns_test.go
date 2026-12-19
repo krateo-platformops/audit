@@ -94,6 +94,21 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyTokenAudience: attribute.StringValue("agentiko"),
 	// the group a membership action targeted.
 	audit.KeyMembershipGroup: attribute.StringValue("/org-a/dev"),
+	// v0.19.0: the pam writer's keys. The phase is per action (richRow sets
+	// it and krateo.action, for pam, to a stream's close).
+	audit.KeyRequestID:           attribute.StringValue("example-request"),
+	audit.KeyRecordPhase:         attribute.StringValue("per-action"),
+	audit.KeyDurationMS:          attribute.Int64Value(12),
+	audit.KeyPAMSessionID:        attribute.StringValue("00000000-0000-4000-8000-0000000000aa"),
+	audit.KeyPAMGrantID:          attribute.StringValue("example-grant"),
+	audit.KeyObjectContainer:     attribute.StringValue("example-container"),
+	audit.KeyContentObjectKey:    attribute.StringValue("sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast"),
+	audit.KeyContentSHA256:       attribute.StringValue("0a08bb91090b111f15a045b6061bccc4d0b8488d85f99ba57d8632e17061c277"),
+	audit.KeyContentBytesStdin:   attribute.Int64Value(10),
+	audit.KeyContentBytesStdout:  attribute.Int64Value(20),
+	audit.KeyContentBytesStderr:  attribute.Int64Value(30),
+	audit.KeyContentBytesForward: attribute.Int64Value(40),
+	audit.KeyContentCapture:      attribute.StringValue("complete"),
 }
 
 // firstActionValue is the first action, in sorted order, that declares a set
@@ -115,6 +130,7 @@ func firstActionValue(key string, w audit.Writer) (action, value string, ok bool
 var fixtureDenialReason = map[audit.Writer]string{
 	audit.WriterRequest:    audit.DenialReasonGroupNotAllowed,
 	audit.WriterController: audit.DenialReasonKeptExistingValue,
+	audit.WriterPAM:        audit.DenialReasonGrantNotApproved,
 }
 
 type fixtureRow struct {
@@ -149,6 +165,15 @@ func richRow(t *testing.T, w audit.Writer) []attribute.KeyValue {
 		if a, v, ok := firstActionValue(k.Name, w); ok {
 			cur[k.Name], cur[audit.KeyAction] = attribute.StringValue(v), attribute.StringValue(a)
 		}
+	}
+	if w == audit.WriterPAM { // the close record of a stream: every pam condition that reads the phase holds
+		cur[audit.KeyAction], cur[audit.KeyRecordPhase] = attribute.StringValue(audit.ActionPAMStream), attribute.StringValue(audit.RecordPhaseClose)
+		// A success, so the audience's condition (a token issued) holds too.
+		cur[audit.KeyOutcome] = attribute.StringValue(audit.OutcomeSuccess)
+		cur[audit.KeyObjectSubresource] = attribute.StringValue("exec") // a recorded stream
+	}
+	if w == audit.WriterController { // a membership change: its condition holds, so the group is allowed and required
+		cur[audit.KeyAction] = attribute.StringValue(audit.ActionMembershipJoin)
 	}
 	var out []attribute.KeyValue
 	for _, k := range audit.Keys() { // schema order, v0.3 keys after their replacements' values are known
@@ -227,6 +252,18 @@ func falsified(w audit.Writer, rich []attribute.KeyValue, c audit.Condition) (ro
 		}
 		if !replaced {
 			row = withoutKeys(row, map[string]bool{k: true})
+		}
+	}
+	// A condition that reads two keys (pam's: a phase and a subresource) holds
+	// on no one-key row: drop the rich row's keys until it stops holding.
+	for _, kv := range rich {
+		if !audit.Holds(c, row) {
+			break
+		}
+		if k := string(kv.Key); !slices.ContainsFunc(row, func(x attribute.KeyValue) bool { return string(x.Key) == k }) {
+			continue
+		} else if dropped := withoutKeys(row, map[string]bool{k: true}); !audit.Holds(c, dropped) {
+			row = dropped
 		}
 	}
 	return row, !audit.Holds(c, row)
@@ -311,8 +348,47 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			}
 			for _, v := range values {
 				if audit.Holds(c, []attribute.KeyValue{attribute.String(k, v)}) {
-					rows = append(rows, fixtureRow{"made " + string(c) + " by " + k + " = " + v, withValue(rich, k, v)})
+					made := withValue(rich, k, v)
+					rows = append(rows, fixtureRow{"made " + string(c) + " by " + k + " = " + v, made})
+					// And each key that condition requires, missing: the unmet_ column.
+					for _, d := range audit.Keys() {
+						if d.Writers[w].Check == c && slices.ContainsFunc(made, func(kv attribute.KeyValue) bool { return string(kv.Key) == d.Name }) {
+							rows = append(rows, fixtureRow{"made " + string(c) + ", without " + d.Name, dropKeys(made, func(x string) bool { return x == d.Name })})
+						}
+					}
 					break made
+				}
+			}
+		}
+	}
+	// A checked key with an only_when its row does not meet: made inside the
+	// only_when, with the key missing (the unmet_ column counts it there; Check
+	// does not report a key missing outside the only_when).
+	for _, d := range audit.Keys() {
+		r := d.Writers[w]
+		if r.Check == "" || !slices.ContainsFunc(rich, func(kv attribute.KeyValue) bool { return string(kv.Key) == d.Name }) {
+			continue
+		}
+		for _, o := range []audit.Condition{d.OnlyWhen, r.OnlyWhen} {
+			if o == "" || audit.Holds(o, rich) {
+				continue
+			}
+		again:
+			for _, spec := range audit.Keys() {
+				if spec.Type != audit.TypeString {
+					continue
+				}
+				values := slices.Clone(spec.Values)
+				for _, other := range audit.Writers() {
+					values = append(values, spec.Writers[other].Values...)
+				}
+				for _, v := range values {
+					if audit.Holds(o, []attribute.KeyValue{attribute.String(spec.Name, v)}) {
+						made := withValue(rich, spec.Name, v)
+						rows = append(rows, fixtureRow{"made " + string(o) + ", " + d.Name + " kept", made},
+							fixtureRow{"made " + string(o) + ", without " + d.Name, dropKeys(made, func(x string) bool { return x == d.Name })})
+						break again
+					}
 				}
 			}
 		}
@@ -321,18 +397,89 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		if !audit.Holds(c, rich) {
 			continue // a condition this writer's rows never meet (caused, off the controller)
 		}
+		if !conditionMatters(w, c) {
+			continue // a condition no key of this writer reads
+		}
 		f, ok := falsified(w, rich, c)
+		if !ok && w == audit.WriterPAM {
+			// A pam condition that holds on a stream's close and needs the
+			// action to fail (pam_subresource_fits): a plain request that
+			// addresses the stream's subresource.
+			f = setKey(setKey(rich, attribute.String(audit.KeyAction, audit.ActionPAMRequest)), attribute.String(audit.KeyRecordPhase, audit.RecordPhaseRequest))
+			ok = !audit.Holds(c, f)
+		}
 		if !ok {
 			t.Fatalf("%s: no row derived from the schema makes condition %s false", w, c)
 		}
 		rows = append(rows, fixtureRow{"not " + string(c) + ", dependent keys kept", f})
 		dependent := map[string]bool{}
 		for _, k := range audit.Keys() {
-			if k.Writers[w].Check == c || k.OnlyWhen == c {
+			if k.Writers[w].Check == c || k.OnlyWhen == c || k.Writers[w].OnlyWhen == c {
 				dependent[k.Name] = true
 			}
 		}
 		rows = append(rows, fixtureRow{"not " + string(c) + ", correct", withoutKeys(f, dependent)})
+	}
+	if w == audit.WriterPAM {
+		rows = append(rows, pamRows(rich)...)
+	}
+	return rows
+}
+
+// pamRows are the rows of pam's rules that no one-key variation of the rich row
+// reaches (v0.19.0): a path that agrees or contradicts the object and the
+// subresource, a status that contradicts the outcome, a verb its method
+// cannot mean, a port-forward stream, a null digest, a denied close, a
+// refused delegation.
+func pamRows(rich []attribute.KeyValue) []fixtureRow {
+	str := func(k string) string {
+		for _, kv := range rich {
+			if string(kv.Key) == k {
+				return kv.Value.AsString()
+			}
+		}
+		return ""
+	}
+	s := attribute.String
+	ns, res, name := str(audit.KeyNamespace), str(audit.KeyObjectResource), str(audit.KeyObjectName)
+	path := "/api/v1/namespaces/" + ns + "/" + res + "/" + name + "/exec"
+	agree := setKey(rich, s(audit.KeyURLPath, path))
+	forward := setKey(agree, s(audit.KeyObjectSubresource, "portforward"), s(audit.KeyURLPath, strings.TrimSuffix(path, "exec")+"portforward"),
+		s(audit.KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.pfwd"))
+	forward = dropKeys(forward, func(k string) bool { return k == audit.KeyObjectContainer })
+	rows := []fixtureRow{
+		{"path agrees", agree},
+		{"path of another namespace", setKey(agree, s(audit.KeyNamespace, "other-ns"))},
+		{"path of another name", setKey(agree, s(audit.KeyObjectName, "other-name"))},
+		{"path without the subresource", setKey(agree, s(audit.KeyURLPath, strings.TrimSuffix(path, "/exec")))},
+		{"path of a log, subresource exec", setKey(agree, s(audit.KeyURLPath, strings.TrimSuffix(path, "exec")+"log"))},
+		{"watch on an exec path", setKey(agree, s(audit.KeyVerb, "watch"), s(audit.KeyHTTPMethod, "GET"))},
+		{"path of a namespace object", setKey(dropKeys(agree, func(k string) bool { return k == audit.KeyObjectName || k == audit.KeyObjectSubresource }),
+			s(audit.KeyObjectResource, "namespaces"), s(audit.KeyURLPath, "/api/v1/namespaces/"+ns))},
+		{"resource, no name, a subresource", dropKeys(agree, func(k string) bool { return k == audit.KeyObjectName })},
+		{"resource, no name, no subresource", dropKeys(agree, func(k string) bool { return k == audit.KeyObjectName || k == audit.KeyObjectSubresource })},
+		{"resource and name, no subresource", dropKeys(setKey(agree, s(audit.KeyURLPath, strings.TrimSuffix(path, "/exec"))), func(k string) bool { return k == audit.KeyObjectSubresource })},
+		{"port-forward stream", forward},
+		{"port-forward stream, no forward count", dropKeys(forward, func(k string) bool { return k == audit.KeyContentBytesForward })},
+		{"success 404", setKey(rich, attribute.Int(audit.KeyHTTPStatusCode, 404))},
+		{"failure 200", setKey(rich, s(audit.KeyOutcome, audit.OutcomeFailure), attribute.Int(audit.KeyHTTPStatusCode, 200))},
+		{"failure 503", setKey(rich, s(audit.KeyOutcome, audit.OutcomeFailure), attribute.Int(audit.KeyHTTPStatusCode, 503))},
+		{"success 101 on a request", setKey(rich, s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyRecordPhase, audit.RecordPhaseRequest), attribute.Int(audit.KeyHTTPStatusCode, 101))},
+		{"success 101 on a stream", setKey(rich, attribute.Int(audit.KeyHTTPStatusCode, 101))},
+		{"get with POST", setKey(rich, s(audit.KeyVerb, "get"), s(audit.KeyHTTPMethod, "POST"))},
+		{"create with POST", setKey(rich, s(audit.KeyVerb, "create"), s(audit.KeyHTTPMethod, "POST"))},
+		{"delete with GET", setKey(rich, s(audit.KeyVerb, "delete"), s(audit.KeyHTTPMethod, "GET"))},
+		{"a verb outside the set", setKey(rich, s(audit.KeyVerb, "exec"), s(audit.KeyHTTPMethod, "GET"))},
+		{"deletecollection with DELETE", setKey(rich, s(audit.KeyVerb, "deletecollection"), s(audit.KeyHTTPMethod, "DELETE"))},
+		{"null digest, bytes", setKey(rich, s(audit.KeyContentSHA256, strings.Repeat("0", 64)))},
+		{"empty-input digest, bytes", setKey(rich, s(audit.KeyContentSHA256, audit.NullSHA256()[1]))},
+		{"null digest, no bytes", setKey(rich, s(audit.KeyContentSHA256, strings.Repeat("0", 64)), attribute.Int64(audit.KeyContentBytesStdin, 0),
+			attribute.Int64(audit.KeyContentBytesStdout, 0), attribute.Int64(audit.KeyContentBytesStderr, 0), attribute.Int64(audit.KeyContentBytesForward, 0))},
+		{"denied close", setKey(dropKeys(rich, func(k string) bool { return k == audit.KeyHTTPStatusCode || k == audit.KeyTokenAudience }), s(audit.KeyOutcome, audit.OutcomeDenied))},
+		{"delegation_refused, no chain", setKey(dropKeys(rich, func(k string) bool { return k == audit.KeyDelegation || k == audit.KeyOnBehalfOf }), s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonDelegationRefused))},
+		{"another denial, no chain", setKey(dropKeys(rich, func(k string) bool { return k == audit.KeyDelegation || k == audit.KeyOnBehalfOf }), s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonGrantNotActive))},
+		{"a stream of an unknown subresource", setKey(rich, s(audit.KeyObjectSubresource, "proxy"))},
+		{"a log stream", setKey(rich, s(audit.KeyObjectSubresource, "log"))},
 	}
 	return rows
 }
@@ -443,4 +590,18 @@ func TestSQL_CauseRefColumnsByHand(t *testing.T) {
 			}
 		}
 	}
+}
+
+// conditionMatters reports whether any key reads condition c for writer w: its
+// check, its only_when or not_when, or the writer's own only_when.
+func conditionMatters(w audit.Writer, c audit.Condition) bool {
+	for _, k := range audit.Keys() {
+		if k.Writers[w].Level <= audit.LevelNotEstablished {
+			continue
+		}
+		if k.Writers[w].Check == c || k.Writers[w].OnlyWhen == c || k.OnlyWhen == c || k.NotWhen == c {
+			return true
+		}
+	}
+	return false
 }

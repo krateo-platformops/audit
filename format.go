@@ -3,6 +3,7 @@ package audit
 import (
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -66,6 +67,11 @@ func formatRule(format string) (rule func(string) bool, ok bool) {
 		}, true
 	case FormatIdentityClaim:
 		return validIdentityClaim, true
+	case FormatIPAddress:
+		return func(v string) bool {
+			a, err := netip.ParseAddr(v)
+			return err == nil && a.Zone() == ""
+		}, true
 	case FormatTokenAudience:
 		return func(v string) bool { return validDNSSubdomain(v) || validHTTPSAudience(v) }, true
 	}

@@ -2,7 +2,10 @@ package main
 
 import (
 	"fmt"
+	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -12,7 +15,8 @@ import (
 
 // A tiny evaluator for the SQL the live queries put in a condition or a
 // countIf: comparisons of LogAttributes['k'] with literals (=, !=, IN),
-// arrayExists(k -> startsWith(k, '<prefix>'), mapKeys(LogAttributes)), AND,
+// arrayExists(k -> startsWith(k, '<prefix>'), mapKeys(LogAttributes)),
+// endsWith, match (RE2), concat and position, AND,
 // OR, NOT and parentheses, on one row (LogAttributes as a string map, a
 // missing key reading ''). It is written apart from sql.go, so a test can
 // execute the generated predicates on fixture rows and compare them with
@@ -21,6 +25,7 @@ import (
 type sqlEval struct {
 	toks []string
 	pos  int
+	env  map[string]string // names bound by arrayMap(name -> body, [value])[1]
 }
 
 func tokenizeSQL(s string) ([]string, error) {
@@ -129,6 +134,10 @@ func (e *sqlEval) unary(row map[string]string) (bool, error) {
 			err = e.eat(")")
 		}
 		return v, err
+	case "arrayMap":
+		// arrayMap(v -> <predicate>, [<term>])[1]: v is bound to the term in the
+		// predicate, as a name for a value computed once.
+		return e.arrayMap(row)
 	case "arrayExists":
 		// arrayExists(k -> startsWith(k, '<prefix>'), mapKeys(LogAttributes))
 		for _, t := range []string{"arrayExists", "(", "k", "->", "startsWith", "(", "k", ","} {
@@ -152,6 +161,49 @@ func (e *sqlEval) unary(row map[string]string) (bool, error) {
 			}
 		}
 		return false, nil
+	case "endsWith":
+		// endsWith(<term>, '<suffix>')
+		for _, t := range []string{"endsWith", "("} {
+			if err := e.eat(t); err != nil {
+				return false, err
+			}
+		}
+		v, err := e.term(row)
+		if err == nil {
+			err = e.eat(",")
+		}
+		var suffix string
+		if err == nil {
+			suffix, err = e.term(row)
+		}
+		if err == nil {
+			err = e.eat(")")
+		}
+		return err == nil && strings.HasSuffix(v, suffix), err
+	case "match":
+		// match(<term>, '<re2 pattern>'): ClickHouse's match is RE2, as Go's regexp.
+		for _, t := range []string{"match", "("} {
+			if err := e.eat(t); err != nil {
+				return false, err
+			}
+		}
+		v, err := e.term(row)
+		if err == nil {
+			err = e.eat(",")
+		}
+		pat := e.peek()
+		if err == nil && !strings.HasPrefix(pat, "'") {
+			err = fmt.Errorf("want a pattern literal, got %q", pat)
+		}
+		if err != nil {
+			return false, err
+		}
+		e.pos++
+		re, rerr := regexp.Compile(pat[1:])
+		if rerr != nil {
+			return false, rerr
+		}
+		return re.MatchString(v), e.eat(")")
 	case "has":
 		// has(splitByChar('<sep>', <term>), '<element>'): the marker test.
 		for _, t := range []string{"has", "(", "splitByChar", "("} {
@@ -226,6 +278,48 @@ func (e *sqlEval) term(row map[string]string) (string, error) {
 	if strings.HasPrefix(t, "'") {
 		e.pos++
 		return t[1:], nil
+	}
+	if t != "" && t[0] >= '0' && t[0] <= '9' { // a number, as the text it compares to
+		e.pos++
+		return t, nil
+	}
+	if v, ok := e.env[t]; ok {
+		e.pos++
+		return v, nil
+	}
+	switch t {
+	case "if", "multiIf":
+		return e.conditional(row)
+	case "extract", "replaceRegexpOne", "replaceRegexpAll", "decodeURLComponent", "lower", "replaceAll":
+		return e.function(row)
+	}
+	if t == "concat" || t == "position" {
+		e.pos++
+		if err := e.eat("("); err != nil {
+			return "", err
+		}
+		var args []string
+		for {
+			a, err := e.term(row)
+			if err != nil {
+				return "", err
+			}
+			args = append(args, a)
+			if e.peek() != "," {
+				break
+			}
+			e.pos++
+		}
+		if err := e.eat(")"); err != nil {
+			return "", err
+		}
+		if t == "concat" {
+			return strings.Join(args, ""), nil
+		}
+		if len(args) != 2 {
+			return "", fmt.Errorf("position takes a haystack and a needle")
+		}
+		return strconv.Itoa(strings.Index(args[0], args[1]) + 1), nil // 0 when absent, as ClickHouse
 	}
 	for _, w := range []string{"LogAttributes", "["} {
 		if err := e.eat(w); err != nil {
@@ -344,6 +438,190 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 			rows = append(rows, []attribute.KeyValue{s(k, v)})
 		}
 	}
+	for _, v := range []string{audit.ActionMembershipJoin, audit.ActionMembershipLeave, "call"} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, v)})
+	}
+	// Every action and phase pam declares, alone and together: the pam
+	// conditions decide on the phase and the action.
+	for _, v := range []string{audit.ActionPAMRequest, audit.ActionPAMStream, audit.ActionPAMReplay} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, v)})
+	}
+	for _, v := range []string{audit.RecordPhaseRequest, audit.RecordPhaseOpen, audit.RecordPhaseClose} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyRecordPhase, v)})
+	}
+	rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyRecordPhase, audit.RecordPhaseOpen)})
+	// pam's conditions on a close, a replay and a request, each outcome, and
+	// the recording's key: the answered, served, stored and extension rules.
+	for _, o := range []string{audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeDenied} {
+		for _, sr := range []string{"exec", "attach", "portforward", "log"} {
+			for _, capture := range []string{"", "complete", "failed"} {
+				row := []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyRecordPhase, audit.RecordPhaseClose), s(audit.KeyOutcome, o), s(audit.KeyObjectSubresource, sr)}
+				if capture != "" {
+					row = append(row, s(audit.KeyContentCapture, capture))
+				}
+				rows = append(rows, row)
+			}
+			for _, key := range []string{"a.cast", "a.pfwd"} {
+				rows = append(rows, []attribute.KeyValue{s(audit.KeyObjectSubresource, sr), s(audit.KeyContentObjectKey, key)})
+			}
+			rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyObjectSubresource, sr), s(audit.KeyOutcome, o)})
+		}
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMReplay), s(audit.KeyOutcome, o)})
+	}
+	// pam_stream_target decides on the verb of a pam.stream.
+	for _, v := range []string{"watch", "create", "get"} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyVerb, v)})
+	}
+	for _, sr := range []string{"exec", "attach", "portforward", "log", "status"} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyObjectSubresource, sr)},
+			[]attribute.KeyValue{s(audit.KeyObjectSubresource, sr), s(audit.KeyRecordPhase, audit.RecordPhaseClose)},
+			[]attribute.KeyValue{s(audit.KeyObjectSubresource, sr), s(audit.KeyAction, audit.ActionPAMStream)})
+	}
+	for _, c := range []string{"complete", "terminated_at_cap", "failed"} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyContentCapture, c)})
+	}
+	// pam's path, status, verb, digest and delegation conditions (v0.19.0).
+	const base = "/api/v1/namespaces/ns/pods/p"
+	obj := []attribute.KeyValue{s(audit.KeyNamespace, "ns"), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "p")}
+	for _, sub := range []string{"exec", "attach", "portforward", "log", "status", ""} {
+		for _, path := range []string{base, base + "/exec", base + "/log", "/apis/g/v1/namespaces/ns/pods/p/attach", "/api/v1/pods/p/portforward", "/api/v1/namespaces/ns/configmaps/exec", "/", ""} {
+			row := append([]attribute.KeyValue{}, obj...)
+			if sub != "" {
+				row = append(row, s(audit.KeyObjectSubresource, sub))
+			}
+			if path != "" {
+				row = append(row, s(audit.KeyURLPath, path))
+			}
+			rows = append(rows, row, append(append([]attribute.KeyValue{}, row...), s(audit.KeyVerb, "watch")))
+		}
+	}
+	rows = append(rows,
+		[]attribute.KeyValue{s(audit.KeyURLPath, base), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectSubresource, "status")},
+		[]attribute.KeyValue{s(audit.KeyURLPath, base), s(audit.KeyObjectResource, "pods"), s(audit.KeyNamespace, "other")},
+		[]attribute.KeyValue{s(audit.KeyURLPath, "/api/v1/namespaces/ns"), s(audit.KeyObjectResource, "namespaces"), s(audit.KeyObjectName, "ns"), s(audit.KeyNamespace, "ns")},
+		[]attribute.KeyValue{s(audit.KeyURLPath, base), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "p")},
+		[]attribute.KeyValue{s(audit.KeyURLPath, base), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "x")},
+		[]attribute.KeyValue{s(audit.KeyURLPath, base+"/status"), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "p"), s(audit.KeyObjectSubresource, "status")},
+	)
+	// The derivation of an object from url.path (third review): spellings of a
+	// path against the objects a record may name, by action and verb.
+	pods := []attribute.KeyValue{s(audit.KeyNamespace, "ns"), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "p")}
+	objects := [][]attribute.KeyValue{nil, pods, append(append([]attribute.KeyValue{}, pods...), s(audit.KeyObjectSubresource, "exec")),
+		append(append([]attribute.KeyValue{}, pods...), s(audit.KeyObjectSubresource, "log")),
+		append(append([]attribute.KeyValue{}, pods...), s(audit.KeyObjectSubresource, "proxy")),
+		{s(audit.KeyNamespace, "ns"), s(audit.KeyObjectResource, "pods")},
+		{s(audit.KeyNamespace, "ns"), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "x")},
+		{s(audit.KeyObjectResource, "namespaces"), s(audit.KeyObjectName, "ns")},
+		{s(audit.KeyNamespace, "ns"), s(audit.KeyObjectResource, "namespaces"), s(audit.KeyObjectName, "ns"), s(audit.KeyObjectSubresource, "status")},
+		{s(audit.KeyObjectResource, "nodes"), s(audit.KeyObjectName, "n1"), s(audit.KeyObjectSubresource, "proxy")}}
+	for _, path := range []string{
+		"/api/v1/namespaces/ns/pods/p", "/api/v1/namespaces/ns/pods/p/", "/api/v1/namespaces/ns/pods/p//exec", "/api/v1/namespaces/ns/pods/p/exec/",
+		"/k8s/c1/api/v1/namespaces/ns/pods/p/exec", "/api/v1/namespaces/ns/pods/p/%65xec", "/api/v1/namespaces/ns/pods/p/log", "/api/v1/namespaces/ns/pods/p/proxy/x/y",
+		"/api/v1/namespaces/ns/pods", "/api/v1/watch/namespaces/ns/pods", "/api/v1/proxy/namespaces/ns/pods/p/exec", "/api/v1/watch", "/apis/apps/v1/namespaces/ns/deployments/d/scale",
+		"/api/v1/namespaces/ns", "/api/v1/namespaces/ns/status", "/api/v1/namespaces/ns/finalize/x", "/api/v1/namespaces", "/api/v1/nodes/n1/proxy/stats", "/api/v1/nodes/n1",
+		"/api/v1/namespaces/ns/pods/p/EXEC", "/api/v1/namespaces/ns/pods/exec", "/sessions/x/replay", "/", "/api", "/api/api/v1/namespaces/ns/pods", "/api/v1/namespaces/ns/exec",
+	} {
+		for _, obj := range objects {
+			for _, av := range [][]attribute.KeyValue{nil, {s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyVerb, "get")}, {s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyVerb, "get")},
+				{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyVerb, "watch")}, {s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyVerb, "list")}, {s(audit.KeyAction, audit.ActionPAMReplay)}} {
+				row := append(append([]attribute.KeyValue{s(audit.KeyURLPath, path)}, obj...), av...)
+				rows = append(rows, row)
+			}
+		}
+	}
+	// What an action may be: a request is never a watch, a replay is a read, and
+	// a replay's path carries its own session id (third review, L1).
+	const sidA, sidB = "00000000-0000-4000-8000-0000000000aa", "00000000-0000-4000-8000-0000000000BB"
+	for _, a := range []string{audit.ActionPAMRequest, audit.ActionPAMStream, audit.ActionPAMReplay} {
+		for _, m := range []string{"GET", "POST", "HEAD"} {
+			for _, v := range []string{"get", "watch", "create", "list"} {
+				rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, a), s(audit.KeyHTTPMethod, m), s(audit.KeyVerb, v)})
+			}
+		}
+		for _, sid := range []string{"", sidA, "(not a uuid"} {
+			for _, path := range []string{"", "/sessions/" + sidA + "/replay", "/sessions/" + strings.ToUpper(sidA) + "/replay", "/sessions/" + sidB + "/replay",
+				"/sessions/" + sidA + "/x/" + sidB, "/sessions/x/replay", "/api/v1/namespaces/ns/pods/p"} {
+				row := []attribute.KeyValue{s(audit.KeyAction, a)}
+				if sid != "" {
+					row = append(row, s(audit.KeyPAMSessionID, sid))
+				}
+				if path != "" {
+					row = append(row, s(audit.KeyURLPath, path))
+				}
+				rows = append(rows, row)
+			}
+		}
+	}
+	// A stream's open record is opened by a protocol switch, or it was not.
+	for _, sr := range []string{"exec", "portforward", "log", ""} {
+		for _, ph := range []string{audit.RecordPhaseOpen, audit.RecordPhaseClose} {
+			for _, st := range []int64{101, 200} {
+				row := []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyRecordPhase, ph), s(audit.KeyOutcome, audit.OutcomeSuccess), attribute.Int64(audit.KeyHTTPStatusCode, st)}
+				if sr != "" {
+					row = append(row, s(audit.KeyObjectSubresource, sr))
+				}
+				rows = append(rows, row)
+			}
+		}
+	}
+	for _, o := range []string{audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeDenied} {
+		for _, st := range []int64{100, 101, 200, 399, 400, 404, 599, 600, 99, 0} {
+			for _, a := range []string{"", audit.ActionPAMRequest, audit.ActionPAMStream} {
+				row := []attribute.KeyValue{s(audit.KeyOutcome, o), attribute.Int64(audit.KeyHTTPStatusCode, st)}
+				if a != "" {
+					row = append(row, s(audit.KeyAction, a))
+				}
+				rows = append(rows, row)
+			}
+		}
+	}
+	rows = append(rows, []attribute.KeyValue{s(audit.KeyOutcome, audit.OutcomeSuccess)}, []attribute.KeyValue{attribute.Int64(audit.KeyHTTPStatusCode, 200)})
+	for m := range audit.VerbsOfMethod() {
+		for _, v := range []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection", "head", "post", "put", "options", "exec", "bogus"} {
+			rows = append(rows, []attribute.KeyValue{s(audit.KeyHTTPMethod, m), s(audit.KeyVerb, v)})
+		}
+	}
+	rows = append(rows, []attribute.KeyValue{s(audit.KeyHTTPMethod, "TRACE"), s(audit.KeyVerb, "get")}, []attribute.KeyValue{s(audit.KeyHTTPMethod, "GET")}, []attribute.KeyValue{s(audit.KeyVerb, "get")})
+	for _, h := range append(audit.NullSHA256(), "0a08bb91090b111f15a045b6061bccc4d0b8488d85f99ba57d8632e17061c277") {
+		for _, n := range []int64{0, 1, 4096} {
+			rows = append(rows, []attribute.KeyValue{s(audit.KeyContentSHA256, h), attribute.Int64(audit.KeyContentBytesStdout, n)},
+				[]attribute.KeyValue{s(audit.KeyContentSHA256, h), attribute.Int64(audit.KeyContentBytesForward, n), attribute.Int64(audit.KeyContentBytesStdin, 0)})
+		}
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyContentSHA256, h)})
+	}
+	for _, r := range []string{audit.DenialReasonDelegationRefused, audit.DenialReasonGrantNotActive} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyDenialReason, r)}, []attribute.KeyValue{s(audit.KeyDenialReason, r), s(audit.KeyOnBehalfOf, "example-user")},
+			[]attribute.KeyValue{s(audit.KeyDenialReason, r), attribute.StringSlice(audit.KeyDelegation, []string{"agent:a"})})
+	}
+	for _, o := range []string{audit.OutcomeDenied, audit.OutcomeSuccess} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyOutcome, o), s(audit.KeyRecordPhase, audit.RecordPhaseClose)}, []attribute.KeyValue{s(audit.KeyOutcome, o), s(audit.KeyRecordPhase, audit.RecordPhaseOpen)})
+	}
+	for _, sr := range []string{"exec", "attach", "portforward", "log", "status", "proxy"} {
+		for _, v := range []string{"watch", "get", ""} {
+			row := []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyObjectSubresource, sr)}
+			if v != "" {
+				row = append(row, s(audit.KeyVerb, v))
+			}
+			rows = append(rows, row)
+		}
+	}
+	rows = append(rows,
+		[]attribute.KeyValue{s(audit.KeyRecordPhase, audit.RecordPhaseClose), s(audit.KeyObjectSubresource, "exec"), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyContentCapture, "complete")},
+		[]attribute.KeyValue{s(audit.KeyRecordPhase, audit.RecordPhaseClose), s(audit.KeyObjectSubresource, "portforward"), s(audit.KeyOutcome, audit.OutcomeFailure), s(audit.KeyContentCapture, "terminated_at_cap")},
+		[]attribute.KeyValue{s(audit.KeyRecordPhase, audit.RecordPhaseClose), s(audit.KeyObjectSubresource, "exec"), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyContentCapture, "failed")},
+	)
+	// A refusal before any stream existed, and another denial, on each shape that
+	// the conditions governed by it read.
+	for _, r := range []string{audit.DenialReasonSubresourceNotAllowed, audit.DenialReasonGrantNotActive} {
+		for _, ph := range []string{audit.RecordPhaseRequest, audit.RecordPhaseOpen, audit.RecordPhaseClose} {
+			for _, act := range []string{audit.ActionPAMStream, audit.ActionPAMRequest} {
+				for _, sub := range []string{"exec", "proxy"} {
+					rows = append(rows, []attribute.KeyValue{s(audit.KeyDenialReason, r), s(audit.KeyRecordPhase, ph), s(audit.KeyAction, act),
+						s(audit.KeyObjectSubresource, sub), s(audit.KeyVerb, "create"), s(audit.KeyOutcome, audit.OutcomeDenied)})
+				}
+			}
+		}
+	}
 	// Every client key alone, and source beside one other: the client
 	// conditions decide on which key is present.
 	for _, k := range audit.Keys() {
@@ -412,4 +690,213 @@ func TestSQL_UnexpectedDenialReasonCountsWhatCheckReports(t *testing.T) {
 			}
 		}
 	}
+}
+
+// arrayMap evaluates arrayMap(v -> body, [term])[1] with v bound to the term.
+// The body is a predicate; it is read where it stands, after the term (the
+// array argument, which comes after it in the text) has been evaluated.
+func (e *sqlEval) arrayMap(row map[string]string) (bool, error) {
+	for _, t := range []string{"arrayMap", "("} {
+		if err := e.eat(t); err != nil {
+			return false, err
+		}
+	}
+	v := e.peek()
+	e.pos++
+	if err := e.eat("->"); err != nil {
+		return false, err
+	}
+	body := e.pos
+	for depth := 0; ; e.pos++ { // skip the body to its closing comma
+		switch tok := e.peek(); {
+		case tok == "":
+			return false, fmt.Errorf("arrayMap: no comma after the body")
+		case tok == "(" || tok == "[":
+			depth++
+		case tok == ")" || tok == "]":
+			depth--
+		case tok == "," && depth == 0:
+			goto bound
+		}
+	}
+bound:
+	for _, t := range []string{",", "["} {
+		if err := e.eat(t); err != nil {
+			return false, err
+		}
+	}
+	val, err := e.term(row)
+	if err == nil {
+		for _, t := range []string{"]", ")", "[", "1", "]"} {
+			if err = e.eat(t); err != nil {
+				break
+			}
+		}
+	}
+	if err != nil {
+		return false, err
+	}
+	after := e.pos
+	saved, had := e.env[v]
+	if e.env == nil {
+		e.env = map[string]string{}
+	}
+	e.env[v] = val
+	e.pos = body
+	res, err := e.or(row)
+	if err == nil && e.peek() != "," {
+		err = fmt.Errorf("arrayMap: body ends at %q", e.peek())
+	}
+	if had {
+		e.env[v] = saved
+	} else {
+		delete(e.env, v)
+	}
+	e.pos = after
+	return res, err
+}
+
+// conditional evaluates if(c, a, b) and multiIf(c1, a1, ..., default) over
+// strings.
+func (e *sqlEval) conditional(row map[string]string) (string, error) {
+	name := e.peek()
+	e.pos++
+	if err := e.eat("("); err != nil {
+		return "", err
+	}
+	for {
+		start := e.pos
+		c, err := e.or(row)
+		if err != nil || e.peek() != "," { // not a condition: the default
+			e.pos = start
+			v, terr := e.term(row)
+			if terr == nil {
+				terr = e.eat(")")
+			}
+			return v, terr
+		}
+		e.pos++
+		a, err := e.term(row)
+		if err != nil {
+			return "", err
+		}
+		if name == "if" {
+			if err := e.eat(","); err != nil {
+				return "", err
+			}
+			b, err := e.term(row)
+			if err == nil {
+				err = e.eat(")")
+			}
+			if c {
+				return a, err
+			}
+			return b, err
+		}
+		if err := e.eat(","); err != nil {
+			return "", err
+		}
+		if c {
+			// the rest is read and thrown away
+			for depth := 0; ; e.pos++ {
+				tok := e.peek()
+				if tok == "" {
+					return "", fmt.Errorf("multiIf: unterminated")
+				}
+				if tok == "(" || tok == "[" {
+					depth++
+				}
+				if tok == ")" || tok == "]" {
+					if depth == 0 {
+						e.pos++
+						return a, nil
+					}
+					depth--
+				}
+			}
+		}
+	}
+}
+
+// function evaluates extract(s, re) (the first group, or the whole match
+// without one; empty when nothing matches), replaceRegexpOne(s, re, template),
+// replaceRegexpAll and decodeURLComponent(s), with RE2 as ClickHouse has it and
+// \N in a template for group N.
+func (e *sqlEval) function(row map[string]string) (string, error) {
+	name := e.peek()
+	e.pos++
+	if err := e.eat("("); err != nil {
+		return "", err
+	}
+	var args []string
+	for {
+		a, err := e.term(row)
+		if err != nil {
+			return "", err
+		}
+		args = append(args, a)
+		if e.peek() != "," {
+			break
+		}
+		e.pos++
+	}
+	if err := e.eat(")"); err != nil {
+		return "", err
+	}
+	if name == "replaceAll" { // literal, as ClickHouse's
+		if len(args) != 3 {
+			return "", fmt.Errorf("replaceAll takes three arguments")
+		}
+		return strings.ReplaceAll(args[0], args[1], args[2]), nil
+	}
+	if name == "lower" {
+		if len(args) != 1 {
+			return "", fmt.Errorf("lower takes one argument")
+		}
+		return strings.ToLower(args[0]), nil
+	}
+	if name == "decodeURLComponent" {
+		if len(args) != 1 {
+			return "", fmt.Errorf("decodeURLComponent takes one argument")
+		}
+		if u, err := url.PathUnescape(args[0]); err == nil {
+			return u, nil
+		}
+		return args[0], nil
+	}
+	if len(args) < 2 {
+		return "", fmt.Errorf("%s takes a pattern", name)
+	}
+	re, err := regexp.Compile(args[1])
+	if err != nil {
+		return "", err
+	}
+	switch name {
+	case "extract":
+		m := re.FindStringSubmatch(args[0])
+		switch {
+		case m == nil:
+			return "", nil
+		case len(m) > 1:
+			return m[1], nil
+		}
+		return m[0], nil
+	case "replaceRegexpOne", "replaceRegexpAll":
+		if len(args) != 3 {
+			return "", fmt.Errorf("%s takes a template", name)
+		}
+		tmpl := args[2]
+		for n := 1; n <= 9; n++ {
+			tmpl = strings.ReplaceAll(tmpl, fmt.Sprintf(`\%d`, n), fmt.Sprintf("${%d}", n))
+		}
+		if name == "replaceRegexpAll" {
+			return re.ReplaceAllString(args[0], tmpl), nil
+		}
+		loc := re.FindStringSubmatchIndex(args[0])
+		if loc == nil {
+			return args[0], nil
+		}
+		return args[0][:loc[0]] + string(re.ExpandString(nil, tmpl, args[0], loc)) + args[0][loc[1]:], nil
+	}
+	return "", fmt.Errorf("unknown function %s", name)
 }

@@ -84,9 +84,25 @@ type schema struct {
 	// AuthorizationMetadata are the authorization-bearing annotations and
 	// labels: content, as the AUDIT-4 ruling counts it.
 	AuthorizationMetadata []authorizationKey `yaml:"authorization_metadata"`
-	Populations           []population       `yaml:"populations"`
-	LegacyControls        []population       `yaml:"legacy_controls"`
-	Keys                  []key              `yaml:"keys"`
+	// StandaloneMarkers are markers no key owns: a gap of the record as a
+	// whole (v0.19.0: a pam record written without the pam writer).
+	StandaloneMarkers []standaloneMarker `yaml:"standalone_markers"`
+	// ScopeOrgs are the organisations whose module paths may declare a
+	// population scope (v0.19.0): a scope is <org>/<module>/audit, and a
+	// population that is not is marked historical.
+	ScopeOrgs      []string     `yaml:"scope_orgs"`
+	Populations    []population `yaml:"populations"`
+	LegacyControls []population `yaml:"legacy_controls"`
+	Keys           []key        `yaml:"keys"`
+}
+
+// standaloneMarker is a marker that belongs to no key.
+type standaloneMarker struct {
+	ID          string `yaml:"id"`
+	Description string `yaml:"description"`
+	// Only lists the writers whose records may carry the marker; none means
+	// every writer's.
+	Only []string `yaml:"only"`
 }
 
 // authorizationKey is one authorization-bearing annotation or label.
@@ -135,6 +151,15 @@ type writer struct {
 	Code        string `yaml:"code"`
 	Go          string `yaml:"go"`
 	Description string `yaml:"description"`
+	// StrictEmit makes Emit never write a value its own Check would refuse
+	// for this writer (v0.19.0): it omits the value and marks the gap, and
+	// builds the LogRecord body from the record instead of Event.Message.
+	StrictEmit bool `yaml:"strict_emit"`
+	// ActionScoped says the writer's records carry only the krateo.action
+	// literals it declares in per-action closed sets (v0.19.0): an Emitter
+	// that names no writer does not count it among the writers a record of
+	// another action may belong to.
+	ActionScoped bool `yaml:"action_scoped"`
 }
 
 type condition struct {
@@ -169,6 +194,9 @@ type population struct {
 	// Note is how a reader selects the population's rows, when that is not
 	// obvious from the scope; docs/schema.md shows it under the table.
 	Note string `yaml:"note"`
+	// Historical marks a scope that is not <org>/<module>/audit and is kept
+	// so its rows stay selectable.
+	Historical bool `yaml:"historical"`
 }
 
 type key struct {
@@ -183,12 +211,15 @@ type key struct {
 	ValuesFrom string `yaml:"values_from"`
 	Format     string `yaml:"format"`
 	Marker     string `yaml:"marker"`
-	Identity   bool   `yaml:"identity"`
-	Asserted   bool   `yaml:"asserted"`
-	ReplacedBy string `yaml:"replaced_by"`
-	DualWrite  *bool  `yaml:"dual_write"`
-	OnlyWhen   string `yaml:"only_when"`
-	NotWhen    string `yaml:"not_when"`
+	// MarkerOnly lists the writers whose records may carry the key's marker in
+	// krateo.audit.incomplete (v0.19.0); none means every writer's.
+	MarkerOnly []string `yaml:"marker_only"`
+	Identity   bool     `yaml:"identity"`
+	Asserted   bool     `yaml:"asserted"`
+	ReplacedBy string   `yaml:"replaced_by"`
+	DualWrite  *bool    `yaml:"dual_write"`
+	OnlyWhen   string   `yaml:"only_when"`
+	NotWhen    string   `yaml:"not_when"`
 	// CredentialFree: never written on a record whose Kubernetes target is a
 	// credential target.
 	CredentialFree bool `yaml:"credential_free"`
@@ -213,6 +244,19 @@ type requirement struct {
 	Check    string   `yaml:"check"`
 	Markable bool     `yaml:"markable"`
 	Values   []string `yaml:"values"`
+	// OnlyWhen is a condition this writer may write the key under, and only
+	// under (v0.19.0): the key's own only_when holds for every writer, this
+	// one for this writer alone. Check reports the key anywhere else as
+	// unexpected.
+	OnlyWhen string `yaml:"only_when"`
+	// NotWhen is a condition this writer never writes the key under
+	// (v0.19.0), beside the key's own not_when.
+	NotWhen string `yaml:"not_when"`
+	// Format, Minimum and Maximum are this writer's own value rules for the
+	// key, beside the key's (v0.19.0): a stricter format, a bound.
+	Format  string `yaml:"format"`
+	Minimum *int64 `yaml:"minimum"`
+	Maximum *int64 `yaml:"maximum"`
 	// Actions is the closed set per krateo.action: the values this writer
 	// may write on a record of that action (krateo.audit.check_result).
 	Actions map[string][]string `yaml:"actions"`
@@ -222,7 +266,7 @@ type requirement struct {
 // the mapping by hand loses the decoder's KnownFields, so UnmarshalYAML checks
 // them itself: an unquoted comma in a flow mapping's `when` silently starts a
 // new, unknown field ({when: a, b} is when "a" and a field "b").
-var requirementFields = []string{"level", "when", "check", "markable", "values", "actions"}
+var requirementFields = []string{"level", "when", "check", "markable", "values", "only_when", "not_when", "format", "minimum", "maximum", "actions"}
 
 func (r *requirement) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.ScalarNode {
@@ -372,6 +416,16 @@ func (s *schema) validate() error {
 				return fmt.Errorf("key %q: values_from needs a string key with no values of its own", k.Name)
 			}
 		}
+		if len(k.MarkerOnly) > 0 {
+			if k.Marker == "" {
+				return fmt.Errorf("key %q: marker_only needs a marker", k.Name)
+			}
+			for _, w := range k.MarkerOnly {
+				if !writerIDs[w] {
+					return fmt.Errorf("key %q: marker_only names unknown writer %q", k.Name, w)
+				}
+			}
+		}
 		if k.Marker != "" {
 			if !markerName.MatchString(k.Marker) || markers[k.Marker] {
 				return fmt.Errorf("key %q: marker %q is malformed or duplicate", k.Name, k.Marker)
@@ -385,13 +439,51 @@ func (s *schema) validate() error {
 			return fmt.Errorf("key %q: only_when %q is not a declared condition", k.Name, k.OnlyWhen)
 		}
 		if k.ReplacedBy != "" {
-			if len(k.Writers) != 0 {
-				return fmt.Errorf("key %q: a replaced key takes its replacement's writer levels; list none", k.Name)
+			// A replaced key takes its replacement's writer levels. It may
+			// only take a writer out: name the writer not_applicable or
+			// not_established, which then holds for the replaced key alone.
+			for _, w := range slices.Sorted(maps.Keys(k.Writers)) {
+				r := k.Writers[w]
+				if !writerIDs[w] {
+					return fmt.Errorf("key %q: a replaced key's override names unknown writer %q", k.Name, w)
+				}
+				if (r.Level != "not_applicable" && r.Level != "not_established") || r.When != "" || r.Check != "" || r.Markable || r.Values != nil || r.Actions != nil || r.OnlyWhen != "" || r.NotWhen != "" || r.Format != "" || r.Minimum != nil || r.Maximum != nil {
+					return fmt.Errorf("key %q: a replaced key takes its replacement's writer levels; it may only override a writer to not_applicable or not_established", k.Name)
+				}
 			}
 			continue
 		}
 		if err := k.validateWriterValues(s.Writers); err != nil {
 			return err
+		}
+		for _, w := range s.Writers {
+			r := k.Writers[w.ID]
+			if r.Format != "" && ((k.Type != "string" && k.Type != "string[]") || !slices.ContainsFunc(s.Formats, func(f valueFormat) bool { return f.ID == r.Format })) {
+				return fmt.Errorf("key %q, writer %q: format %q is not a declared format of a string key", k.Name, w.ID, r.Format)
+			}
+			if (r.Minimum != nil || r.Maximum != nil) && k.Type != "int" {
+				return fmt.Errorf("key %q, writer %q: minimum and maximum bound an int key, not %s", k.Name, w.ID, k.Type)
+			}
+			if r.Minimum != nil && r.Maximum != nil && *r.Minimum > *r.Maximum {
+				return fmt.Errorf("key %q, writer %q: minimum %d is above maximum %d", k.Name, w.ID, *r.Minimum, *r.Maximum)
+			}
+			if r.NotWhen != "" {
+				if !condIDs[r.NotWhen] {
+					return fmt.Errorf("key %q, writer %q: not_when %q is not a declared condition", k.Name, w.ID, r.NotWhen)
+				}
+				if r.Level == "not_applicable" || r.Level == "not_established" || r.NotWhen == k.OnlyWhen || r.NotWhen == k.NotWhen || r.NotWhen == r.OnlyWhen {
+					return fmt.Errorf("key %q, writer %q: a writer's not_when needs a level that writes the key, and differs from its only_when and the key's own only_when and not_when", k.Name, w.ID)
+				}
+			}
+			if r.OnlyWhen == "" {
+				continue
+			}
+			if !condIDs[r.OnlyWhen] {
+				return fmt.Errorf("key %q, writer %q: only_when %q is not a declared condition", k.Name, w.ID, r.OnlyWhen)
+			}
+			if r.Level == "not_applicable" || r.Level == "not_established" || r.OnlyWhen == k.OnlyWhen || r.OnlyWhen == k.NotWhen {
+				return fmt.Errorf("key %q, writer %q: a writer's only_when needs a level that writes the key, and differs from the key's own only_when and not_when", k.Name, w.ID)
+			}
 		}
 		for w := range k.Writers {
 			if !writerIDs[w] {
@@ -441,6 +533,17 @@ func (s *schema) validate() error {
 		}
 	}
 
+	for _, m := range s.StandaloneMarkers {
+		if !markerName.MatchString(m.ID) || markers[m.ID] || m.ID == s.Target.Marker || m.Description == "" {
+			return fmt.Errorf("standalone marker %q: malformed, duplicate or undescribed", m.ID)
+		}
+		for _, w := range m.Only {
+			if !writerIDs[w] {
+				return fmt.Errorf("standalone marker %q: only names unknown writer %q", m.ID, w)
+			}
+		}
+		markers[m.ID] = true
+	}
 	if !markerName.MatchString(s.Target.Marker) || markers[s.Target.Marker] {
 		return fmt.Errorf("target: marker %q is malformed or duplicate", s.Target.Marker)
 	}
@@ -505,6 +608,12 @@ func (s *schema) validate() error {
 		if p.Scope == "" || !writerIDs[p.Writer] || p.Who == "" {
 			return fmt.Errorf("population %q: scope, a known writer and who are required", p.Scope)
 		}
+		// A new scope is a module path under a listed organisation. A scope
+		// outside the rule says so (historical) and is never a way to add one.
+		inOrg := slices.ContainsFunc(s.ScopeOrgs, func(o string) bool { return strings.HasPrefix(p.Scope, o+"/") })
+		if inOrg == p.Historical && !slices.Contains(s.LegacyControlScopes(), p.Scope) {
+			return fmt.Errorf("population %q: a scope is a module path under one of %v; only a historical scope is outside them, and a historical one must be", p.Scope, s.ScopeOrgs)
+		}
 		// One writer per scope: the live queries select a writer's rows by
 		// scope, so a shared scope would judge one writer's rows by another's
 		// rules.
@@ -524,9 +633,10 @@ func (s *schema) validate() error {
 }
 
 // validateWriterValues checks the per-writer and per-action closed sets of
-// k: a string key with no key-level values, whose sets are all per writer or
-// all per action, declared by every writer that may write the key, and by no
-// other.
+// k: a string key with no key-level values, whose sets are declared by every
+// writer that may write the key, and by no other. Each writer's sets are
+// either per writer or per action, never both; different writers of one key
+// may differ.
 func (k *key) validateWriterValues(writers []writer) error {
 	perWriter, perAction := false, false
 	for _, r := range k.Writers {
@@ -537,11 +647,13 @@ func (k *key) validateWriterValues(writers []writer) error {
 		return nil
 	}
 	kind := "per-writer values"
-	if perAction {
+	if !perWriter {
 		kind = "per-action values"
 	}
-	if perWriter && perAction {
-		return fmt.Errorf("key %q: per-writer values and per-action values exclude each other", k.Name)
+	for _, w := range writers {
+		if r := k.Writers[w.ID]; r.Values != nil && r.Actions != nil {
+			return fmt.Errorf("key %q, writer %q: per-writer values and per-action values exclude each other", k.Name, w.ID)
+		}
 	}
 	if k.Type != "string" {
 		return fmt.Errorf("key %q: %s need a string key, not %s", k.Name, kind, k.Type)
@@ -558,12 +670,12 @@ func (k *key) validateWriterValues(writers []writer) error {
 		if !writes {
 			continue
 		}
-		sets := map[string][]string{"": r.Values}
-		if perAction {
+		sets, writerPerAction := map[string][]string{"": r.Values}, r.Actions != nil
+		if writerPerAction {
 			sets = r.Actions
 		}
 		for action, values := range sets {
-			if perAction && !actionName.MatchString(action) {
+			if writerPerAction && !actionName.MatchString(action) {
 				return fmt.Errorf("key %q, writer %q: action %q is not a krateo.action literal (dot-separated lower_snake_case)", k.Name, w.ID, action)
 			}
 			if len(values) == 0 {
@@ -661,7 +773,20 @@ func (s *schema) markers() []string {
 			out = append(out, k.Marker)
 		}
 	}
+	for _, m := range s.StandaloneMarkers {
+		out = append(out, m.ID)
+	}
 	return append(out, s.Target.Marker)
+}
+
+// LegacyControlScopes is the scope of each legacy control: rows written
+// before this schema, outside the module-path rule.
+func (s *schema) LegacyControlScopes() []string {
+	var out []string
+	for _, p := range s.LegacyControls {
+		out = append(out, p.Scope)
+	}
+	return out
 }
 
 func (s *schema) key(name string) key {
@@ -681,6 +806,10 @@ func (s *schema) requirementsOf(k key) map[string]requirement {
 	}
 	out := map[string]requirement{}
 	for w, r := range s.key(k.ReplacedBy).Writers {
+		if o, ok := k.Writers[w]; ok {
+			out[w] = requirement{Level: o.Level}
+			continue
+		}
 		switch r.Level {
 		case "not_established", "not_applicable":
 			out[w] = requirement{Level: r.Level}
@@ -719,13 +848,19 @@ func render(s *schema) ([]byte, error) {
 		"condGo":   func(id string) string { return s.condGo(id) },
 		"reqs":     s.requirementsOf,
 		"markers":  s.markers,
-		"strs":     strs,
-		"consts":   s.valueConsts,
-		"actions":  actionSets,
-		"join":     strings.Join,
-		"deref":    func(p *int64) int64 { return *p },
-		"nosec":    nosecG101,
-		"authz":    s.authorizationKeys,
+		"excluded": func(k key) []string {
+			if k.ReplacedBy == "" {
+				return nil
+			}
+			return slices.Sorted(maps.Keys(k.Writers))
+		},
+		"strs":    strs,
+		"consts":  s.valueConsts,
+		"actions": actionSets,
+		"join":    strings.Join,
+		"deref":   func(p *int64) int64 { return *p },
+		"nosec":   nosecG101,
+		"authz":   s.authorizationKeys,
 	}
 	t, err := template.New("gen").Funcs(funcs).Parse(tmpl)
 	if err != nil {
@@ -904,8 +1039,37 @@ var schemaContentLabels = {{strs (authz "label")}}
 
 var schemaPopulations = []Population{
 {{- range .Populations}}
-	{Scope: {{q .Scope}}, Writer: {{writerGo .Writer}}, Who: {{q .Who}}},
+	{Scope: {{q .Scope}}, Writer: {{writerGo .Writer}}, Who: {{q .Who}}, Historical: {{.Historical}}},
 {{- end}}
+}
+
+var schemaScopeOrgs = {{strs .ScopeOrgs}}
+
+// schemaStrictEmit holds the writers whose Emit never writes a value its own
+// Check refuses.
+var schemaStrictEmit = map[Writer]bool{
+{{- range .Writers}}{{if .StrictEmit}}
+	{{.Go}}: true,
+{{- end}}{{end}}
+}
+
+// schemaActionScoped holds the writers whose records carry only the actions
+// they declare.
+var schemaActionScoped = map[Writer]bool{
+{{- range .Writers}}{{if .ActionScoped}}
+	{{.Go}}: true,
+{{- end}}{{end}}
+}
+
+// schemaMarkerWriters holds, for each marker only some writers may raise, the
+// writers that may.
+var schemaMarkerWriters = map[string][]Writer{
+{{- range .Keys}}{{if .MarkerOnly}}
+	{{q .Marker}}: { {{- range .MarkerOnly}}{{writerGo .}}, {{end -}} },
+{{- end}}{{end}}
+{{- range .StandaloneMarkers}}{{if .Only}}
+	{{q .ID}}: { {{- range .Only}}{{writerGo .}}, {{end -}} },
+{{- end}}{{end}}
 }
 
 var schemaLegacyControls = []Population{
@@ -927,6 +1091,7 @@ var schemaKeys = []KeySpec{
 		Asserted: {{.Asserted}},
 		ReplacedBy: {{q .ReplacedBy}},
 		DualWrite: {{.DualWrites}},
+		NoDualWrite: {{if excluded $k}}[]Writer{ {{- range excluded $k}}{{writerGo .}}, {{end -}} }{{else}}nil{{end}},
 		OnlyWhen: {{if .OnlyWhen}}{{condGo .OnlyWhen}}{{else}}""{{end}},
 		NotWhen: {{if .NotWhen}}{{condGo .NotWhen}}{{else}}""{{end}},
 		CredentialFree: {{.CredentialFree}},
@@ -941,6 +1106,11 @@ var schemaKeys = []KeySpec{
 				{{- if $w.When}}, When: {{q $w.When}}{{end}}
 				{{- if $w.Check}}, Check: {{condGo $w.Check}}{{end}}
 				{{- if $w.Markable}}, Markable: true{{end}}
+				{{- if $w.OnlyWhen}}, OnlyWhen: {{condGo $w.OnlyWhen}}{{end}}
+				{{- if $w.NotWhen}}, NotWhen: {{condGo $w.NotWhen}}{{end}}
+				{{- if $w.Format}}, Format: {{q $w.Format}}{{end}}
+				{{- if $w.Minimum}}, Min: minOf({{deref $w.Minimum}}){{end}}
+				{{- if $w.Maximum}}, Max: minOf({{deref $w.Maximum}}){{end}}
 				{{- if $w.Values}}, Values: {{strs $w.Values}}{{end}}
 				{{- if $w.Actions}}, ActionValues: {{actions $w.Actions}}{{end}}},
 {{- end}}

@@ -29,12 +29,16 @@ package audit
 
 import (
 	"context"
+	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
+	"github.com/krateo-platformops/audit/internal/record"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
@@ -104,7 +108,9 @@ type Link struct {
 // that is defence in depth, not permission to put a secret in any other field.
 // Never put identity in Message either: the affected user goes in AffectedUser.
 type Event struct {
-	Message string // LogRecord body
+	// Message is the LogRecord body. A strict writer's Emit (StrictEmit, v0.19.0:
+	// pam) ignores it and builds the body from the record.
+	Message string
 
 	// The actor: who performs the action. When UserName is empty and the
 	// Emitter has a WithActor principal, that principal is the actor and
@@ -157,8 +163,11 @@ type Event struct {
 	// per key, never a value.
 	AuthorizationKey string
 	// MembershipGroup is the group the action added the affected user to or
-	// removed them from, as its full path (krateo.audit.membership.group): the record names the group itself, whether or not the object
-	// that asked for the change still exists.
+	// removed them from, as its full path (krateo.audit.membership.group):
+	// the record names the group itself, whether or not the object that
+	// asked for the change still exists. Written only when it is of format
+	// group_path (ValidGroupPath); otherwise omitted and marked. Only on the
+	// actions ActionMembershipJoin and ActionMembershipLeave.
 	MembershipGroup string
 	// IdentityClaim is the verified identity's claim on a sign-in record
 	// (krateo.audit.identity.claim, v0.15.0): authn's
@@ -248,7 +257,75 @@ type Event struct {
 	// the request writer's third target form, e.g. "/debug/shadow-parity":
 	// never beside an object or ServerAddress. No query.
 	URLPath string
+
+	// The pam writer's keys (v0.19.0): the privileged-access proxy records one
+	// request, or the open and the close of a stream, and the recording of a
+	// session by reference. A record of any other writer leaves them unset
+	// (Check reports one that sets them: not-for-writer).
+
+	// RequestID is the gateway's id of the request -> krateo.audit.request_id.
+	// Stable across the writer's export retries; the open and the close record
+	// of one stream share it.
+	RequestID string
+	// RecordPhase is which record of a request this is ->
+	// krateo.audit.record_phase: RecordPhaseRequest, RecordPhaseOpen or
+	// RecordPhaseClose, as the Action declares.
+	RecordPhase string
+	// Duration is how long the request, or the stream from open to close, took
+	// -> krateo.audit.duration_ms (whole milliseconds). Nil omits the key,
+	// which an open record must; a zero duration is written as 0.
+	Duration *time.Duration
+	// Container is the container an exec or attach request targeted ->
+	// krateo.audit.object_ref.container, when the caller named one.
+	Container string
+	// PAM is the stream and the grant of a pam record.
+	PAM PAM
+	// Content is the stored recording of a session, by reference.
+	Content Content
 }
+
+// PAM is the stream and the break-glass grant a pam record names (v0.19.0).
+type PAM struct {
+	// SessionID is the exec, attach or port-forward stream id ->
+	// krateo.audit.pam.session_id, a UUID: on both records of a pam.stream and
+	// on a pam.replay. Not session.id, the baggage correlation id. Emit
+	// writes it only when it is of format uuid.
+	SessionID string
+	// GrantID is the approved break-glass grant that authorises the request
+	// -> krateo.audit.pam.grant_id, when the identity came from one. An opaque
+	// id, not identity.
+	GrantID string
+}
+
+// Content is a session recording's reference, never its bytes (v0.19.0): on
+// the close record of a pam.stream, and ObjectKey also on a pam.replay.
+type Content struct {
+	// ObjectKey is the opaque key of the stored recording ->
+	// krateo.audit.content.object_key, sessions/YYYY/MM/DD/<uuid>.cast or
+	// .pfwd. Emit writes it only when it is of format pam_object_key
+	// (ValidPAMObjectKey), so a name can never be written in it.
+	ObjectKey string
+	// SHA256 is the lowercase hex SHA-256 of the final stored bytes, set only
+	// after the store's locked commit -> krateo.audit.content.sha256. Written
+	// only when it is of format sha256_hex (ValidSHA256Hex).
+	SHA256 string
+	// Capture is how the capture ended -> krateo.audit.content.capture:
+	// ContentCaptureComplete, ContentCaptureTerminatedAtCap or
+	// ContentCaptureFailed.
+	Capture string
+	// Bytes are the byte counts of the recording; nil omits a count, a
+	// pointer to 0 writes 0.
+	Bytes ContentBytes
+}
+
+// ContentBytes are the recorded byte counts of a stream (v0.19.0):
+// krateo.audit.content.bytes.{stdin,stdout,stderr,forward}.
+type ContentBytes struct {
+	Stdin, Stdout, Stderr, Forward *int64
+}
+
+// Int64 returns a pointer to v, for the optional counts of ContentBytes.
+func Int64(v int64) *int64 { return &v }
 
 // CauseRef names the Kubernetes object a controller reconciled, as the
 // apiserver's objectRef names an object (Event.Cause). The zero value names
@@ -373,18 +450,93 @@ func New(logger log.Logger, opts ...Option) *Emitter {
 //     per process at WARN, and the record stays emitted. A nil Emitter or
 //     logger, or a disabled logger, marks and counts nothing.
 func (e *Emitter) Emit(ctx context.Context, ev Event) {
+	_ = e.emit(ctx, ev)
+}
+
+// EmitChecked is Emit that says whether anything was refused (v0.19.0). It runs
+// the same code and writes the same record, and returns what Emit discards.
+//
+// For a strict writer (StrictEmit) it returns a non-nil *EmitError when Emit
+// omitted a key it refused, or when the record it wrote does not conform for a
+// reason other than a gap (missing, incomplete): a consumer that must not
+// serve on a record that does not conform fails the request closed on it. The
+// record is written all the same, with the gap marked, so the refusal leaves a
+// trace. The error names keys and reasons and never a value: a refused value
+// may be the secret.
+//
+// For a writer that is not strict it always returns nil in this release. nil
+// there does not mean the record conforms: it means nothing was checked; run
+// Check for that.
+func (e *Emitter) EmitChecked(ctx context.Context, ev Event) error {
+	return e.emit(ctx, ev)
+}
+
+// EmitError is what EmitChecked returns for a strict writer's record that had
+// a key refused or does not conform: the keys Emit omitted and the violations
+// of the record as written, other than gaps. Keys and reasons, never values.
+type EmitError struct {
+	Writer     Writer
+	Omitted    []string
+	Violations []Violation
+}
+
+func (e *EmitError) Error() string {
+	var parts []string
+	if len(e.Omitted) > 0 {
+		parts = append(parts, "omitted "+strings.Join(e.Omitted, ", "))
+	}
+	if len(e.Violations) > 0 {
+		vs := make([]string, len(e.Violations))
+		for i, v := range e.Violations {
+			vs[i] = v.Key + ": " + string(v.Reason)
+		}
+		parts = append(parts, "does not conform: "+strings.Join(vs, ", "))
+	}
+	return "audit: strict writer " + string(e.Writer) + " refused a value: " + strings.Join(parts, "; ")
+}
+
+func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	if e == nil || e.logger == nil {
-		return
+		return nil
 	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
 	if dry, ok := e.dryRun(ev, attrs); ok {
 		attrs = append(attrs, attribute.Bool(KeyDryRun, dry))
 	}
-	attrs = WithLegacyKeys(attrs)
-	if markers := missingMarkers(e.markingWriters(), attrs); len(markers) > 0 {
+	attrs = withLegacyKeysFor(e.writer, attrs)
+	var refused []string
+	if StrictEmit(e.writer) {
+		attrs, refused = strictAttributes(e.writer, attrs)
+	}
+	markers := missingMarkers(e.markingWriters(attrs), attrs)
+	if e.writer != WriterPAM && ev.hasPAMFields() {
+		// pam fields, but not the pam writer's rules: nothing withheld the v0.3
+		// keys and no gap of pam's own was marked. Say so.
+		markers = insertMarker(markers, MarkerWriter)
+	}
+	if slices.ContainsFunc(refused, func(k string) bool {
+		i, ok := schemaIndex[k]
+		return !ok || schemaKeys[i].Marker == "" || !slices.Contains(markers, schemaKeys[i].Marker)
+	}) {
+		// A refused value whose gap the key's own marker does not name.
+		markers = insertMarker(markers, MarkerRefusedValue)
+	}
+	if len(markers) > 0 {
 		attrs = append(attrs, attribute.String(KeyIncomplete, strings.Join(markers, ",")))
 		for _, m := range markers {
 			e.incomplete.Add(ctx, 1, metric.WithAttributes(attribute.String("marker", m)))
+		}
+	}
+	var result error
+	if StrictEmit(e.writer) {
+		var bad []Violation
+		for _, v := range Check(e.writer, attrs) {
+			if v.Reason != ReasonMissing && v.Reason != ReasonIncomplete {
+				bad = append(bad, v)
+			}
+		}
+		if len(refused) > 0 || len(bad) > 0 {
+			result = &EmitError{Writer: e.writer, Omitted: slices.Clone(refused), Violations: bad}
 		}
 	}
 	for i, kv := range attrs {
@@ -396,7 +548,11 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 	rec.SetTimestamp(now)
 	rec.SetObservedTimestamp(now)
 	rec.SetEventName(EventName)
-	rec.SetBody(SanitizeValue(attribute.StringValue(ev.Message)))
+	if StrictEmit(e.writer) {
+		rec.SetBody(SanitizeValue(attribute.StringValue(strictBody(e.writer, attrs))))
+	} else {
+		rec.SetBody(SanitizeValue(attribute.StringValue(ev.Message)))
+	}
 	if ev.Outcome == OutcomeSuccess || ev.Outcome == "" {
 		rec.SetSeverity(log.SeverityInfo)
 		rec.SetSeverityText("INFO")
@@ -414,12 +570,13 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 	handed := e.logger.Enabled(ctx, log.EnabledParameters{Severity: rec.Severity(), EventName: EventName})
 	e.logger.Emit(ctx, rec)
 	if !handed {
-		return
+		return result
 	}
 	if reason := markRecorded(ctx); reason != "" {
 		e.unattached.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
 		warnUnattached(reason)
 	}
+	return result
 }
 
 // dryRun is the krateo.audit.dry_run value Emit writes, if any: true whenever
@@ -438,7 +595,7 @@ func (e *Emitter) dryRun(ev Event, attrs []attribute.KeyValue) (value, write boo
 	for _, kv := range attrs {
 		present[string(kv.Key)] = kv.Value
 	}
-	return false, mustWrite(schemaKeys[schemaIndex[KeyDryRun]].Writers[e.writer], present)
+	return false, mustWrite(schemaKeys[schemaIndex[KeyDryRun]].Writers[e.writer], record.New(present))
 }
 
 // actorOf is the record's actor: the Event's when it names one, else the
@@ -453,11 +610,27 @@ func (e *Emitter) actorOf(ev Event) principal {
 
 // markingWriters is the writer classes whose gaps Emit marks: the declared
 // one, or every class (missingMarkers then keeps the gaps all of them share).
-func (e *Emitter) markingWriters() []Writer {
+func (e *Emitter) markingWriters(attrs []attribute.KeyValue) []Writer {
 	if e.writer != "" {
 		return []Writer{e.writer}
 	}
-	return schemaWriters
+	// A writer-less Emitter marks what every writer that may have written
+	// the record would find a gap. A writer scoped to its own actions (pam,
+	// schema: action_scoped) is one of them only when the record's action is
+	// one of its own; every other writer always is, as before v0.19.0.
+	action := ""
+	for _, kv := range attrs {
+		if string(kv.Key) == KeyAction && kv.Value.Type() == attribute.STRING {
+			action = kv.Value.AsString()
+		}
+	}
+	var ws []Writer
+	for _, w := range schemaWriters {
+		if !ActionScoped(w) || slices.Contains(declaredActions(w), action) {
+			ws = append(ws, w)
+		}
+	}
+	return ws
 }
 
 // attributes builds the record's schema-v1 attributes from ev (no v0.3 keys,
@@ -505,7 +678,11 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyDenialReason, ev.DenialReason)
 	add(KeyCheckResult, ev.CheckResult)
 	add(KeyAuthorizationKey, ev.AuthorizationKey)
-	add(KeyMembershipGroup, ev.MembershipGroup)
+	// Only a full path: otherwise omitted, and the writer's own marker
+	// (membership_group) names the gap, the way Check expects it.
+	if ValidGroupPath(ev.MembershipGroup) {
+		add(KeyMembershipGroup, ev.MembershipGroup)
+	}
 	// The claim and the audience only when they are of their formats: Emit
 	// never writes a value its own Check refuses, and a malformed requested
 	// audience is recorded without the value.
@@ -559,6 +736,34 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 		add(KeyEndpointRefName, ev.EndpointRefName)
 	}
 	add(KeyURLPath, ev.URLPath)
+	add(KeyRequestID, ev.RequestID)
+	add(KeyRecordPhase, ev.RecordPhase)
+	if ev.Duration != nil {
+		attrs = append(attrs, attribute.Int64(KeyDurationMS, ev.Duration.Milliseconds()))
+	}
+	add(KeyObjectContainer, ev.Container)
+	add(KeyPAMGrantID, ev.PAM.GrantID)
+	// The stream id and the recording's reference only when they are of their
+	// formats: Emit never writes a name where an opaque id belongs.
+	if ValidUUID(ev.PAM.SessionID) {
+		add(KeyPAMSessionID, ev.PAM.SessionID)
+	}
+	if ValidPAMObjectKey(ev.Content.ObjectKey) {
+		add(KeyContentObjectKey, ev.Content.ObjectKey)
+	}
+	if ValidSHA256Hex(ev.Content.SHA256) {
+		add(KeyContentSHA256, ev.Content.SHA256)
+	}
+	add(KeyContentCapture, ev.Content.Capture)
+	for _, c := range []struct {
+		k string
+		v *int64
+	}{{KeyContentBytesStdin, ev.Content.Bytes.Stdin}, {KeyContentBytesStdout, ev.Content.Bytes.Stdout},
+		{KeyContentBytesStderr, ev.Content.Bytes.Stderr}, {KeyContentBytesForward, ev.Content.Bytes.Forward}} {
+		if c.v != nil {
+			attrs = append(attrs, attribute.Int64(c.k, *c.v))
+		}
+	}
 	attrs = append(attrs, ev.Client.attributes()...)
 
 	// TraceId/SpanId are LogRecord fields the SDK stamps from ctx, not
@@ -644,4 +849,354 @@ func hostPort(addr string) string {
 		return ""
 	}
 	return strings.TrimSuffix(u.Host, ":") // "host:" has an empty port
+}
+
+// MarkerRefusedValue is the standalone marker of a strict writer's record
+// whose Emit refused a value (v0.19.0) for a key with no marker of its own.
+const MarkerRefusedValue = "refused_value"
+
+// strictAttributes is attrs without the keys a strict writer omits, by this
+// rule, stated once (docs/usage.md repeats it word for word):
+//
+//   - First pass, on the record as given: omit every key whose own value Check
+//     refuses, that is every Check reason except missing, incomplete,
+//     unexpected and not-for-action: a key outside the schema or not for the
+//     writer, of the wrong type, set, format or bounds, a duplicate, a v0.3 key
+//     that disagrees with its replacement; and a krateo.action the writer
+//     declares no set for; and a value of a per-action key that NO action
+//     allows (Check cannot say so once the action is omitted, and it is wrong
+//     whatever the action was). A key omitted is never altered or stripped.
+//   - Second pass, on what remains: omit every key Check reports unexpected or
+//     not-for-action, that is a key the rest of the record forbids (content on
+//     an open record, a status beside a denial, a status that contradicts the
+//     outcome, a path that contradicts the record), EXCEPT a key that is
+//     forbidden only because a first-pass omission changed what forbids it:
+//     the action was omitted (not-for-action), or a condition that governs the
+//     key decides otherwise for some values the omitted keys could have had
+//     (conditionReads). That key is kept: its own value is fine, the record
+//     is written not conforming, with the gap marked, and EmitChecked returns
+//     an error. There is no third pass: omitting a key in the second pass
+//     never takes another.
+//
+// So no recording reference (a stream id, an object key, a hash, a capture)
+// whose own value is valid is dropped because of another key's fault. Every
+// key taken out is in refused.
+func strictAttributes(w Writer, attrs []attribute.KeyValue) (kept []attribute.KeyValue, refused []string) {
+	declared := declaredActions(w)
+	kept = slices.Clone(attrs)
+	var omitted []attribute.KeyValue
+	omit := func(drop func(string) bool) {
+		kept = slices.DeleteFunc(kept, func(kv attribute.KeyValue) bool {
+			if !drop(string(kv.Key)) {
+				return false
+			}
+			if !slices.Contains(refused, string(kv.Key)) {
+				refused = append(refused, string(kv.Key))
+			}
+			omitted = append(omitted, kv)
+			return true
+		})
+	}
+	own := map[string]bool{}
+	if i := slices.IndexFunc(kept, func(kv attribute.KeyValue) bool { return string(kv.Key) == KeyAction }); i >= 0 && len(declared) > 0 &&
+		(kept[i].Value.Type() != attribute.STRING || !slices.Contains(declared, kept[i].Value.AsString())) {
+		own[KeyAction] = true
+	}
+	for _, v := range Check(w, kept) {
+		switch v.Reason {
+		case ReasonMissing, ReasonIncomplete, ReasonUnexpected, ReasonNotForAction:
+		default:
+			own[v.Key] = true
+		}
+	}
+	// A per-action value outside every action's set is wrong by itself: with the
+	// action omitted, Check cannot say so (it reports the key not-for-action),
+	// and the value must not be kept for that reason.
+	for _, kv := range kept {
+		i, ok := schemaIndex[string(kv.Key)]
+		if !ok {
+			continue
+		}
+		sets := schemaKeys[i].Writers[w].ActionValues
+		if sets == nil {
+			continue
+		}
+		if kv.Value.Type() != attribute.STRING || !slices.ContainsFunc(slices.Collect(maps.Values(sets)), func(vs []string) bool { return slices.Contains(vs, kv.Value.AsString()) }) {
+			own[string(kv.Key)] = true
+		}
+	}
+	omit(func(k string) bool { return own[k] })
+
+	present := make(map[string]attribute.Value, len(kept))
+	for _, kv := range kept {
+		present[string(kv.Key)] = kv.Value
+	}
+	shape := map[string]bool{}
+	for _, v := range Check(w, kept) {
+		if v.Reason != ReasonUnexpected && v.Reason != ReasonNotForAction {
+			continue
+		}
+		if _, here := present[v.Key]; here && !refusedBecauseOfOmitted(w, v, record.New(present), omitted) {
+			shape[v.Key] = true
+		}
+	}
+	omit(func(k string) bool { return shape[k] })
+	return kept, refused
+}
+
+// refusedBecauseOfOmitted reports whether violation v (unexpected or
+// not-for-action) holds because of a key strictAttributes omitted: the key's
+// value is per action and the action was omitted, or a condition that governs
+// the key reads an omitted key (some value of it makes the condition decide
+// otherwise than its absence does).
+func refusedBecauseOfOmitted(w Writer, v Violation, present *record.Record, omitted []attribute.KeyValue) bool {
+	i, ok := schemaIndex[v.Key]
+	if !ok {
+		return false
+	}
+	spec := &schemaKeys[i]
+	if v.Reason == ReasonNotForAction {
+		return slices.ContainsFunc(omitted, func(kv attribute.KeyValue) bool { return string(kv.Key) == KeyAction })
+	}
+	for _, c := range []Condition{spec.OnlyWhen, spec.NotWhen, spec.Writers[w].OnlyWhen, spec.Writers[w].NotWhen} {
+		if c == "" {
+			continue
+		}
+		if conditionReads(c, present, omitted) {
+			return true
+		}
+	}
+	return false
+}
+
+// conditionReads reports whether condition c, evaluated on present, depends on
+// the keys strictAttributes omitted: it decides otherwise when some of them are
+// given values they could have had (the key's own original value, each value
+// its closed sets name, a few generic ones, or none) than with all of them
+// absent.
+//
+// The search varies only the omitted keys the condition actually READS. It
+// starts from what c reads with every omitted key absent, tries every
+// combination of values for those keys, and whenever some combination makes c
+// read another omitted key it adds that key and tries again, until c reads
+// nothing new. A key c never reads under any combination it was tried with
+// cannot change its answer, because c is a pure function of what it reads
+// (every read goes through internal/record). A prefix read counts every
+// omitted key under the prefix as read.
+//
+// The search is bounded by maxJointProbes combinations. Past it conditionReads
+// answers true: the key is kept, the record is written not conforming with the
+// gap marked, and EmitChecked returns an error.
+func conditionReads(c Condition, present *record.Record, omitted []attribute.KeyValue) bool {
+	with := present.Clone()
+	with.Trace()
+	base, _ := evalCondition(c, with)
+	touched := func() map[string]bool {
+		keys, prefixes := with.Reads()
+		out := map[string]bool{}
+		for _, kv := range omitted {
+			k := string(kv.Key)
+			hit := keys[k]
+			for p := range prefixes {
+				hit = hit || strings.HasPrefix(k, p)
+			}
+			if hit {
+				out[k] = true
+			}
+		}
+		return out
+	}
+	relevant := touched()
+	for {
+		var rel []attribute.KeyValue
+		for _, kv := range omitted {
+			if relevant[string(kv.Key)] {
+				rel = append(rel, kv)
+			}
+		}
+		sets := make([][]attribute.Value, len(rel)) // an invalid Value stands for "absent"
+		total := 1
+		for i, kv := range rel {
+			sets[i] = append([]attribute.Value{{}, kv.Value}, keyProbes(string(kv.Key))...)
+			total *= len(sets[i])
+			if total > jointProbeCap {
+				jointProbesCapped.Add(1)
+				noteJointProbes(total)
+				return true
+			}
+		}
+		noteJointProbes(total)
+		differs, grew := false, false
+		var walk func(i int)
+		walk = func(i int) {
+			if differs || grew {
+				return
+			}
+			if i == len(rel) {
+				got, _ := evalCondition(c, with)
+				if got != base {
+					differs = true
+					return
+				}
+				for k := range touched() {
+					if !relevant[k] {
+						relevant[k] = true
+						grew = true
+					}
+				}
+				return
+			}
+			k := string(rel[i].Key)
+			for _, p := range sets[i] {
+				if p.Type() == attribute.INVALID {
+					with.Delete(k)
+				} else {
+					with.Set(k, p)
+				}
+				walk(i + 1)
+			}
+			with.Delete(k)
+		}
+		walk(0)
+		if differs {
+			return true
+		}
+		if !grew {
+			return false
+		}
+	}
+}
+
+// maxJointProbes bounds conditionReads' search, in combinations of values of
+// the omitted keys (20000, as docs/usage.md says; a test keeps the two in
+// step). Past it conditionReads answers true: the key is KEPT, the record is
+// written not conforming with the gap marked, and EmitChecked returns an error.
+const maxJointProbes = 20000
+
+// jointProbeCap is the bound in force: maxJointProbes, lowered only by a test
+// in this package. jointProbesLargest and jointProbesCapped count, for the
+// tests, the largest number of combinations a search needed and the searches
+// that went past the bound.
+var (
+	jointProbeCap      = maxJointProbes
+	jointProbesLargest atomic.Int64
+	jointProbesCapped  atomic.Int64
+)
+
+func noteJointProbes(n int) {
+	for {
+		cur := jointProbesLargest.Load()
+		if int64(n) <= cur || jointProbesLargest.CompareAndSwap(cur, int64(n)) {
+			return
+		}
+	}
+}
+
+// keyProbes are the values conditionReads tries key k with: what the schema
+// says k may hold (its closed sets, per writer and per action, the actions
+// themselves for the action key), the stream subresources for a subresource,
+// "probe" (a string nothing compares with), the numbers a condition compares
+// a count or a status with, and the bools.
+func keyProbes(k string) []attribute.Value {
+	var out []attribute.Value
+	seen := map[string]bool{}
+	add := func(set ...string) {
+		for _, s := range set {
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, attribute.StringValue(s))
+			}
+		}
+	}
+	add("probe")
+	if i, ok := schemaIndex[k]; ok {
+		spec := &schemaKeys[i]
+		switch spec.Type {
+		case "int":
+			for _, n := range []int64{0, 1, 101, 200, 404} {
+				out = append(out, attribute.Int64Value(n))
+			}
+			return out
+		case "bool":
+			return []attribute.Value{attribute.BoolValue(true), attribute.BoolValue(false)}
+		}
+		add(spec.Values...)
+		for _, r := range spec.Writers {
+			add(r.Values...)
+			for a, vs := range r.ActionValues {
+				if k == KeyAction {
+					add(a)
+				}
+				add(vs...)
+			}
+		}
+	}
+	if k == KeyAction {
+		add(ActionPAMRequest, ActionPAMStream, ActionPAMReplay, ActionMembershipJoin, ActionMembershipLeave)
+	}
+	if k == KeyObjectSubresource {
+		add(streamSubresources...)
+	}
+	return out
+}
+
+// declaredActions are the krateo.action literals writer w declares: the
+// actions of every per-action closed set it has.
+func declaredActions(w Writer) []string {
+	var out []string
+	for i := range schemaKeys {
+		for a := range schemaKeys[i].Writers[w].ActionValues {
+			if !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// strictBody is the LogRecord body of a strict writer's record, built from
+// the record itself: its action, phase, verb, outcome, denial reason and
+// status code, each a value the writer's Check has already passed, so the
+// body is never free text.
+func strictBody(w Writer, attrs []attribute.KeyValue) string {
+	present := make(map[string]attribute.Value, len(attrs))
+	for _, kv := range attrs {
+		present[string(kv.Key)] = kv.Value
+	}
+	var parts []string
+	for _, k := range []string{KeyAction, KeyRecordPhase, KeyVerb, KeyOutcome, KeyDenialReason, KeyHTTPStatusCode} {
+		v, ok := present[k]
+		if !ok {
+			continue
+		}
+		switch v.Type() {
+		case attribute.STRING:
+			parts = append(parts, v.AsString())
+		case attribute.INT64:
+			parts = append(parts, strconv.FormatInt(v.AsInt64(), 10))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// MarkerWriter is the standalone marker of a pam record written by an Emitter
+// that does not declare WriterPAM (v0.19.0).
+const MarkerWriter = "writer"
+
+// hasPAMFields reports whether the Event sets a field only the pam writer
+// writes.
+func (ev Event) hasPAMFields() bool {
+	return ev.RequestID != "" || ev.RecordPhase != "" || ev.Duration != nil || ev.Container != "" ||
+		ev.PAM != (PAM{}) || ev.Content != (Content{})
+}
+
+// insertMarker adds marker m to markers, in the schema's marker order.
+func insertMarker(markers []string, m string) []string {
+	if slices.Contains(markers, m) {
+		return markers
+	}
+	out := append(slices.Clone(markers), m)
+	slices.SortStableFunc(out, func(a, b string) int { return slices.Index(schemaMarkers, a) - slices.Index(schemaMarkers, b) })
+	return out
 }

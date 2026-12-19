@@ -4,7 +4,7 @@ title: audit — coverage
 description: The cross-component audit inventory (AUDIT-4, installer#410). Every mutating path of every Krateo component, per writer class, with its identity source, status, owner issue, and the scope, action, verb and outcomes its records carry.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, coverage, inventory]
-timestamp: 2026-11-28T00:00:00Z
+timestamp: 2026-12-17T00:00:00Z
 ---
 
 # Coverage
@@ -24,7 +24,7 @@ records. Each row is one mutating path of one component.
 |---|---|
 | component | the process that performs the change |
 | path (what changes) | the route, tool or reconcile step, and the object or endpoint it changes |
-| writer class | `request`, `gateway`, `action` or `controller`, as defined in [schema.md](./schema.md#writers). `—` means no writer records this path, by decision |
+| writer class | `request`, `gateway`, `action`, `controller` or `pam`, as defined in [schema.md](./schema.md#writers). `—` means no writer records this path, by decision |
 | identity source | where the emit site gets the actor |
 | status | one of the five values below |
 | owner issue | the issue that closes the gap, or the issue that records the decision. Where a merged PR added the emit site, it follows as `emit:` |
@@ -298,6 +298,10 @@ audit v0.16.0 adds one more `/delegate` denial reason authn will write,
 `subject_not_a_person` ([authn#165]): a verified identity-provider subject
 token that carries no user session (a service account's). It changes no
 row's status until authn writes it.
+audit v0.18.0 adds three more denial reasons authn will write on the
+namespace-scoped `/delegate` refusals, `namespace_not_allowed`,
+`namespace_unavailable` and `ttl_exceeds_policy` ([authn#207]). It changes no
+row's status until authn writes them.
 
 | component | path (what changes) | writer class | identity source | status | owner issue | scope | krateo.action | verb | outcomes |
 |---|---|---|---|---|---|---|---|---|---|
@@ -447,10 +451,45 @@ the predicate drops, by reason.
 | identity-lifecycle | logout: revokes the account's IdP sessions | controller | as above | audited, non-conformant | [identity-lifecycle#24] | `github.com/krateo-platformops/audit` | | | |
 | identity-lifecycle | revoke: deletes the user's RoleBinding or ClusterRoleBinding (named exception) | controller | as above | audited, non-conformant | [identity-lifecycle#24] | `github.com/krateo-platformops/audit` | | | |
 | identity-lifecycle | revoke: deletes the user's downstream identity CR | controller | as above | audited, non-conformant | [identity-lifecycle#24] | `github.com/krateo-platformops/audit` | | | |
-| identity-lifecycle | group membership join: creates the `KeycloakUserGroupMembership` object (keycloak-config-kog >= 0.23.0) that asks the KOG to add the user to the group. Success means the membership REQUEST object was created, not that the user is in the group: the outcome is the KOG object's `status.member`, and the identity-provider call itself is a mutating call of the KOG's rest-dynamic-controller, recorded by it (the rest-dynamic-controller row above, which has its own status). A Kubernetes write: `object_ref` is the KOG object, `cause_ref` the `GroupMembership`, no `server.address`; the group (full path) is in `krateo.audit.membership.group`. Bodies: `membership requested`, `membership request failed`. Not recorded for a membership that already holds (counted `already_applied`) | controller | the controller's ServiceAccount | audited, conformance not yet proven | [identity-lifecycle#102] | `github.com/krateo-platformops/identity-lifecycle/audit` | `membership.join` | create | success, failure |
+| identity-lifecycle | group membership join: creates the `KeycloakUserGroupMembership` object (keycloak-config-kog >= 0.23.0) that asks the KOG to add the user to the group. Success means the membership REQUEST object was created, not that the user is in the group: the outcome is the KOG object's `status.member`, and the identity-provider call itself is a mutating call of the KOG's rest-dynamic-controller, recorded by it (the rest-dynamic-controller row above, which has its own status). A Kubernetes write: `object_ref` is the KOG object, `cause_ref` the `GroupMembership`, no `server.address`; the group (full path) is in `krateo.audit.membership.group`. Bodies: `membership requested`, `membership request failed`. Not recorded for a membership that already holds, or one adopted from an existing member (counted `already_applied`) | controller | the controller's ServiceAccount | audited, conformance not yet proven | [identity-lifecycle#102] | `github.com/krateo-platformops/identity-lifecycle/audit` | `membership.join` | create | success, failure |
 | identity-lifecycle | group membership leave: deletes that object, which asks the KOG to remove the user from the group (a deleted `GroupMembership`, or the leaver). Success means the delete of the request object was accepted; the KOG verifies the leave before the object is gone, and the identity-provider call is recorded by the KOG's rest-dynamic-controller. The group (full path) is in `krateo.audit.membership.group`, which `cause_ref` cannot supply once the `GroupMembership` is gone. Bodies: `membership withdrawn`, `membership withdrawal failed` | controller | as above | audited, conformance not yet proven | [identity-lifecycle#102] | `github.com/krateo-platformops/identity-lifecycle/audit` | `membership.leave` | delete | success, failure |
-| identity-lifecycle | AccessRequest tenant join: adds the new user to the tenant group with the identity provider's admin API (`PUT`). Its records do NOT carry `krateo.audit.membership.group`, `object_ref` or `cause_ref` to a membership object: an external write with `server.address`, bodies `membership added` / `membership add failed`, under the same action `membership.join` as the row above, so a reader of that action sees two shapes. Non-conformant because the group is not on the record and the write bypasses the KOG, the only writer of memberships. Moves onto a `GroupMembership` in [identity-lifecycle#101] | controller | as above | audited, non-conformant | [identity-lifecycle#101] | `github.com/krateo-platformops/identity-lifecycle/audit` | `membership.join` | | |
+| identity-lifecycle | AccessRequest tenant join: the join to the tenant group goes through a `GroupMembership` too (named after the request, with a `-join` suffix), so it has the same shape as every other membership above: the same action `membership.join`, the same `KeycloakUserGroupMembership` create as `object_ref`, `cause_ref` the `GroupMembership`, no `server.address`, the same bodies and the group (full path) in `krateo.audit.membership.group`. A reader of that action sees one shape. The join ADOPTS a user who is already a member of the group: an adopted membership is counted `already_applied` and writes NO `membership.join` record (nothing was added, so no record claims it) | controller | as above | audited, conformance not yet proven | [identity-lifecycle#101] | `github.com/krateo-platformops/identity-lifecycle/audit` | `membership.join` | create | success, failure |
 | identity-lifecycle | status writes, unchanged reconciles and idempotent no-ops | controller | as above | out of scope ([installer#413]; counted) | [identity-lifecycle#24] | | | | |
+
+## pam (P)
+
+pam-hop is the privileged-access proxy in front of the Kubernetes API (audit
+v0.19.0). Its status is "not audited" until its emit site is on its default
+branch and a test runs its records through `audittest.AssertConformant`.
+
+| component | path (what changes) | writer class | identity source | status | owner issue | scope | krateo.action | verb | outcomes |
+|---|---|---|---|---|---|---|---|---|---|
+| pam-hop | a Kubernetes API request an administrator makes through the proxy, as a short-lived client certificate: one record per request | pam | the authn token, verified per request; a delegated token (`act`) is refused | not audited | [agentgateway-policies#266] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.request` (agentgateway-policies#266) | as the apiserver derives it | success; failure (the apiserver's status, a forwarded 403 included); denied (`audience_mismatch`, `audience_missing`, `subject_invalid`, `grant_claim_invalid`, `grant_not_active`, `grant_not_approved`, `requester_mismatch`, `credential_invalid`, `credential_mismatch`, `credential_grant_mismatch`, `delegation_refused`, `protocol_not_allowed`) |
+| pam-hop | a watch, and an exec, attach or port-forward stream: an `open` and a `close` record sharing `request_id`; an exec, attach or port-forward close also names its recording | pam | as above | not audited | [agentgateway-policies#266] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.stream` (agentgateway-policies#266) | create or get (a watch: watch) | as above |
+| pam-hop | a fetch of a stored session recording | pam | as above | not audited | [agentgateway-policies#266] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.replay` (agentgateway-policies#266) | get | as above |
+| pam-hop | a request the proxy refuses because of its subresource, before serving anything: one denied record, a `pam.stream` (phase `open`) for exec, attach and portforward, a `pam.request` for any other subresource (`log` may be either) | pam | as above | not audited | [agentgateway-policies#281] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.stream` (agentgateway-policies#281) | as the request's | denied (`subresource_not_allowed`) |
+
+### What pam-hop's records describe
+
+Streams: the library's stream subresources are Kubernetes's (exec, attach, portforward and log); this table, not the schema, says which of them pam-hop serves, and it is the only place that does.
+
+The schema describes pam's denial reasons without naming an implementation.
+These are the names pam-hop uses for them:
+
+- the user prefix of a token's subject: `krateo:pam:user:` (`subject_invalid`:
+  a subject without it, or with an empty user after it; `requester_mismatch`:
+  the grant's requester against the user the subject names);
+- the grant claim: `pam_grant` (`grant_claim_invalid`, `credential_mismatch`);
+- the credential Secret's annotation naming the grant it was issued for:
+  `breakglass.krateo.io/grant-uid` (`credential_invalid`: missing;
+  `credential_grant_mismatch`: it differs from the live grant's UID);
+- the refusals made before a stream (`subresource_not_allowed`,
+  `upgrade_not_allowed`, `protocol_not_allowed`): the order pam-hop applies
+  when more than one fits is subresource, then upgrade, then protocol; the
+  library does not enforce it. The upgrade protocol `protocol_not_allowed`
+  refuses is SPDY (a WebSocket upgrade is accepted);
+- the step-up group the PAM token does not carry: `krateo:loa:2` (there is no
+  `step_up_required` or step-up value in pam's set).
 
 ## no writer
 
@@ -595,3 +634,6 @@ Each open question is asked on its owner's issue; the link goes to the comment. 
 [identity-lifecycle#102]: https://github.com/krateo-platformops/identity-lifecycle/issues/102
 [authn#165]: https://github.com/krateo-platformops/authn/issues/165
 [snowplow#1596]: https://github.com/krateo-platformops/snowplow/issues/1596
+[authn#207]: https://github.com/krateo-platformops/authn/issues/207
+[agentgateway-policies#266]: https://github.com/krateo-agentiko/agentgateway-policies/issues/266
+[agentgateway-policies#281]: https://github.com/krateo-agentiko/agentgateway-policies/issues/281

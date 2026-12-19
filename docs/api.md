@@ -26,6 +26,7 @@ const (
 
 func New(logger log.Logger, opts ...Option) *Emitter
 func (e *Emitter) Emit(ctx context.Context, ev Event) // nil-safe
+func (e *Emitter) EmitChecked(ctx context.Context, ev Event) error // v0.19.0: Emit that reports a strict writer's refusal (*EmitError: keys and reasons, never values); nil always for a writer that is not strict
 
 func WithActor(username string, class Class) Option // the actor of every record whose Event names none
 func WithWriter(w Writer) Option                    // which writer class's gaps Emit marks, and whether it writes dry_run=false
@@ -69,7 +70,7 @@ const MetricRecordedMarkerUnattached = "krateo.audit.recorded_marker.unattached"
 | `Outcome` | `krateo.audit.outcome` (+ `outcome`) | |
 | `DenialReason` | `krateo.audit.denial_reason` | on an `OutcomeDenied` record only; one of the writer class's own closed values, spelled through the generated `DenialReason*` constants (`DenialReasonNameClaimed`, `DenialReasonKeptResourcePolicy`, ...). No v0.3 key |
 | `AuthorizationKey` | `krateo.audit.authorization_key` | v0.14.0, controller only: the one authorization-bearing annotation or label a controller declined to overwrite, `<kind>:<key>` (build it with `AuthorizationKeyValue`). Exactly when `DenialReason` is `DenialReasonKeptExistingValue`; one record per key; never a value |
-| `MembershipGroup` | `krateo.audit.membership.group` | identity: the group the action added the affected user to or removed them from, always its full path (`/org-a/dev`), never a bare name. Controller writer only today (the request, action and gateway writers are `not_applicable`; widening later is additive). Never in a span or an ordinary log (the leak detector covers it) |
+| `MembershipGroup` | `krateo.audit.membership.group` | identity: the group the action added the affected user to or removed them from, always its full path (`/org-a/dev`), never a bare name. Only on the actions `ActionMembershipJoin` (`membership.join`) and `ActionMembershipLeave` (`membership.leave`), and required on them (condition `membership_change`). Written only when of format `group_path` (`ValidGroupPath`: a leading `/`, 1000 characters at most, no control character); otherwise omitted and marked `membership_group`. Controller writer only today (the request, action, gateway and pam writers are `not_applicable`; widening later is additive). Never in a span or an ordinary log |
 | `IdentityClaim` | `krateo.audit.identity.claim` | v0.15.0, request writer (authn's sign-ins): the verified identity's claim, exactly `storage.EncodeClaim(strategy, issuer, subject)`; identity. Written only when of format `identity_claim` (`ValidIdentityClaim`); never beside `ClassPublic` |
 | `TokenAudience` | `krateo.audit.token.audience` | v0.15.0, request writer (authn's `/delegate`): the issued token's audience on success, or the refused one with `DenialReasonAudienceNotAllowed`; written only when of format `token_audience` (`ValidTokenAudience`), so a malformed requested audience is never written |
 | `Preview` | `krateo.audit.preview` | `PreviewUnknown` (omitted, and marked for any Kubernetes object), `PreviewFalse` (also for a cluster-scoped object), `PreviewTrue`; `PreviewOf(bool)` |
@@ -84,6 +85,7 @@ const MetricRecordedMarkerUnattached = "krateo.audit.recorded_marker.unattached"
 | `RequestURI`, `SourceIPs`, `UserAgent`, `ReceivedTime` | `krateo.request.uri`, `krateo.request.source_ips`, `user_agent.original`, `krateo.request.received_time_unix_nano` | what a request-serving writer received; the User-Agent is cut at 1024 bytes on a character |
 | `RESTActionNamespace`, `RESTActionName`, `RESTActionStage` | `krateo.restaction.{namespace,name,stage}` | |
 | `EndpointRefNamespace`, `EndpointRefName` | `krateo.audit.endpoint_ref.{namespace,name}` | v0.12.0: the endpointRef a stage dialled `ServerAddress` through, only on a record whose target is `ServerAddress`. `Emit` never writes a name of a per-user clientconfig Secret (it embeds a username), nor any name not of format `endpoint_ref_name` |
+| `RequestID`, `RecordPhase`, `Duration`, `Container`, `PAM{SessionID,GrantID}`, `Content{ObjectKey,SHA256,Capture,Bytes}` | `krateo.audit.request_id`, `record_phase`, `duration_ms`, `object_ref.container`, `pam.session_id`, `pam.grant_id`, `content.*` | v0.19.0, pam writer only (privileged-access proxy). `Duration` is a `*time.Duration` written in ms (nil omits); the byte counts are `*int64` (`audit.Int64`; a pointer to 0 is written). `PAM.SessionID` is written only when a UUID, `Content.ObjectKey` only when of format `pam_object_key`, `Content.SHA256` only when `sha256_hex` |
 | `URLPath` | `url.path` | v0.12.0: the request writer's third target, a non-resource path it served (`/debug/shadow-parity`); never beside an object or `ServerAddress`; no query |
 | read from W3C baggage on `ctx` | `session.id` | |
 | set automatically | `krateo.audit.no_trace_context` | `true` when `ctx` carries no valid span |
@@ -94,7 +96,7 @@ Unset fields are omitted, never written empty.
 ## Schema
 
 ```go
-type Writer string // WriterRequest (H) | WriterGateway (G) | WriterAction (T) | WriterController (C)
+type Writer string // WriterRequest (H) | WriterGateway (G) | WriterAction (T) | WriterController (C) | WriterPAM (P, v0.19.0)
 type Class string  // ClassHuman | ClassAgent | ClassController | ClassService; (Class).Known(). ClassPublic (v0.15.0): not Known, the request writer's only
 type Preview uint8 // PreviewUnknown | PreviewFalse | PreviewTrue
 type Link struct{ Class Class; Subject string }
@@ -123,6 +125,9 @@ type Requirement struct {
 	Check    Condition // the condition Check evaluates for When, or ""
 	Markable bool      // omitted and named in krateo.audit.incomplete when not established
 	Values   []string  // this writer's own closed set, for a key whose values depend on the writer
+	OnlyWhen Condition // v0.19.0: the condition this writer may write the key under, and only under
+	Format   string    // v0.19.0: a format this writer's value is also of (pam: printable_text)
+	Min, Max *int64    // v0.19.0: this writer's bounds on an int key (pam's status: 100 to 599)
 	// ActionValues is the closed set per krateo.action, for a key whose
 	// values depend on the record's action (krateo.audit.check_result)
 	ActionValues map[string][]string
@@ -136,6 +141,9 @@ func Keys() []KeySpec                  // every key: type, semconv status, enum,
 func LookupKey(name string) (KeySpec, bool)
 func Writers() []Writer
 func Markers() []string                // what krateo.audit.incomplete may list
+func MarkerAllowed(m string, w Writer) bool // v0.19.0: whether w's record may list m (pam's own markers are valid on a pam record only)
+func StrictEmit(w Writer) bool         // v0.19.0: pam is strict, Emit never writes a value its Check refuses and builds the body itself
+func ScopeOrgs() []string              // v0.19.0: the organisations whose module paths may declare a scope (Population.Historical is outside)
 func Target() TargetRule               // object_ref.resource or server.address, per writer; TargetRule.KeysFor(w) adds w's own (url.path for request)
 func Conditions() []Condition          // the conditions Check evaluates on a record
 func CredentialTargets() []CredentialTarget                   // where a credential-free key is never written
