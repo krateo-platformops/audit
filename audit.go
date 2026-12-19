@@ -897,8 +897,19 @@ const MarkerRefusedValue = "refused_value"
 //     key decides otherwise for some values the omitted keys could have had
 //     (conditionReads). That key is kept: its own value is fine, the record
 //     is written not conforming, with the gap marked, and EmitChecked returns
-//     an error. There is no third pass: omitting a key in the second pass
-//     never takes another.
+//     an error.
+//   - The second pass runs in rounds to a fixed point (v0.22.0), on the record
+//     as it will be written. A round reads the keys Check reports unexpected
+//     or not-for-action and sets aside the excused ones just named. It omits
+//     each reported key that is still reported, and not excused, when every
+//     other reported key and every excused key is removed from the record
+//     (forbidden by the rest of the record, not only by a key about to go).
+//     If there is none, it omits each excused key whose removal frees a
+//     reported key (a key kept only on the chance that an omitted key allowed
+//     it never forbids a key that is valid without it), and if there is none
+//     either, every reported key. The next round judges what is left again.
+//     Each round only removes, so it ends, and it ends when nothing is
+//     reported.
 //
 // So no recording reference (a stream id, an object key, a hash, a capture)
 // whose own value is valid is dropped because of another key's fault. Every
@@ -949,21 +960,81 @@ func strictAttributes(w Writer, attrs []attribute.KeyValue) (kept []attribute.Ke
 	}
 	omit(func(k string) bool { return own[k] })
 
-	present := make(map[string]attribute.Value, len(kept))
-	for _, kv := range kept {
+	for {
+		present := make(map[string]attribute.Value, len(kept))
+		for _, kv := range kept {
+			present[string(kv.Key)] = kv.Value
+		}
+		var reported, excused []string // forbidden; forbidden only because of an omitted key (kept)
+		for _, v := range Check(w, kept) {
+			if v.Reason != ReasonUnexpected && v.Reason != ReasonNotForAction {
+				continue
+			}
+			if _, here := present[v.Key]; !here {
+				continue
+			}
+			if refusedBecauseOfOmitted(w, v, record.New(present), omitted) {
+				if !slices.Contains(excused, v.Key) {
+					excused = append(excused, v.Key)
+				}
+			} else if !slices.Contains(reported, v.Key) {
+				reported = append(reported, v.Key)
+			}
+		}
+		excused = slices.DeleteFunc(excused, func(k string) bool { return slices.Contains(reported, k) })
+		if len(reported) == 0 {
+			break
+		}
+		doubtful := append(slices.Clone(reported), excused...)
+		omitNow := map[string]bool{}
+		// A key forbidden by the rest of the record, with every other doubtful
+		// key removed, goes.
+		for _, k := range reported {
+			if stillForbidden(w, kept, k, doubtful, omitted) {
+				omitNow[k] = true
+			}
+		}
+		// Otherwise every reported key is forbidden by another doubtful key. A
+		// key kept only on the chance that an omitted key would have allowed it
+		// goes if its presence is all that forbids a reported key; a reported
+		// key goes only when no such key explains it.
+		if len(omitNow) == 0 {
+			for _, e := range excused {
+				if slices.ContainsFunc(reported, func(k string) bool { return !stillForbidden(w, withoutKey(kept, e), k, reported, omitted) }) {
+					omitNow[e] = true
+				}
+			}
+		}
+		if len(omitNow) == 0 {
+			for _, k := range reported {
+				omitNow[k] = true
+			}
+		}
+		omit(func(k string) bool { return omitNow[k] })
+	}
+	return kept, refused
+}
+
+// stillForbidden reports whether key k is still forbidden, and not excused by
+// an omitted key (refusedBecauseOfOmitted), on kept with every other key of
+// reported removed: k is forbidden by the rest of the record and not only by
+// a key that is itself about to be omitted.
+func stillForbidden(w Writer, kept []attribute.KeyValue, k string, reported []string, omitted []attribute.KeyValue) bool {
+	rest := slices.DeleteFunc(slices.Clone(kept), func(kv attribute.KeyValue) bool {
+		return string(kv.Key) != k && slices.Contains(reported, string(kv.Key))
+	})
+	present := make(map[string]attribute.Value, len(rest))
+	for _, kv := range rest {
 		present[string(kv.Key)] = kv.Value
 	}
-	shape := map[string]bool{}
-	for _, v := range Check(w, kept) {
-		if v.Reason != ReasonUnexpected && v.Reason != ReasonNotForAction {
-			continue
-		}
-		if _, here := present[v.Key]; here && !refusedBecauseOfOmitted(w, v, record.New(present), omitted) {
-			shape[v.Key] = true
-		}
-	}
-	omit(func(k string) bool { return shape[k] })
-	return kept, refused
+	return slices.ContainsFunc(Check(w, rest), func(v Violation) bool {
+		return v.Key == k && (v.Reason == ReasonUnexpected || v.Reason == ReasonNotForAction) && !refusedBecauseOfOmitted(w, v, record.New(present), omitted)
+	})
+}
+
+// withoutKey is kept without the key k.
+func withoutKey(kept []attribute.KeyValue, k string) []attribute.KeyValue {
+	return slices.DeleteFunc(slices.Clone(kept), func(kv attribute.KeyValue) bool { return string(kv.Key) == k })
 }
 
 // refusedBecauseOfOmitted reports whether violation v (unexpected or

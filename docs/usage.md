@@ -931,13 +931,25 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   that is a key the rest of the record forbids (content on an open record, a
   status beside a denial, a status that contradicts the outcome, a path that
   contradicts the record), EXCEPT a key that is forbidden only because a
-  first-pass omission changed what forbids it (the action was omitted, or a
+  omission changed what forbids it (the action was omitted, or a
   condition that governs the key decides otherwise for some values the omitted
   keys could have had): that key is kept, the record is written not
-  conforming with the gap marked, and `EmitChecked` returns an error. Nothing
-  else is omitted, nothing is altered, and no third pass runs, so no recording
+  conforming with the gap marked, and `EmitChecked` returns an error. The
+  second pass runs in rounds, to a fixed point, on the record as it will be
+  written: a round takes the keys Check reports `unexpected` or
+  `not-for-action` (those just excepted aside), and omits each that is still
+  reported, and not excepted, when every other reported key and every excepted
+  key is removed (it is forbidden by the rest of the record, not only by a key
+  that is itself about to go); if there is none, it omits each excepted key
+  whose removal frees a reported key (a key kept only on the chance that an
+  omitted key allowed it never forbids a key that is valid without it), and
+  if there is none either, every reported key; the next round judges what is
+  left again, and the rule stops when nothing is reported. Each round only
+  removes a key, so it ends. Nothing else is omitted and nothing is altered, so no recording
   reference (stream id, object key, hash, capture) whose own value is valid is
-  lost to another key's fault.
+  lost to another key's fault: a refusal reason on an answered stream open is
+  forbidden by the outcome and forbids a stream id in turn; the reason goes
+  (and is marked) and the stream id stays.
   The search for "a condition decides otherwise for some values the omitted
   keys could have had" varies only the omitted keys the condition actually
   reads: it starts from what the condition reads with every omitted key absent,

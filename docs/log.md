@@ -45,6 +45,18 @@ timestamp: 2026-12-19T00:00:00Z
     (tagged 2026-12-19), and its only writer, the agp PAM hop
     (agentgateway-policies#266), is unreleased, so no pam record exists
     outside tests.
+  - pam: the strict omit rule of `Emit` runs to a fixed point. A key that is
+    forbidden only because another key, itself omitted in the same emit, is
+    present is judged again against the record as it will be written and kept
+    if it is then valid. Under v0.19.0 a refusal reason on an answered stream
+    open (forbidden by the outcome) took the stream id with it, because both
+    were omitted in one step; now the reason is omitted and marked and the
+    stream id stays. `Emit` output changes only for a strict pam record that
+    carries both a true value and a value omitted for its own fault, which now
+    keeps the true value. v0.19.0's only writer, the agp PAM hop
+    (agentgateway-policies#266), is unreleased, so no released writer's
+    records change. The golden differential below does not change: none of
+    its pam events falls in this case.
   - Compatibility: for the generated corpus of `testdata/v0.19.0/differential.txt`,
     `Check`, `RequiredKeys`, the gap markers and `Emit` are identical to
     v0.19.0's for every record that does not use a new value, key or action,
