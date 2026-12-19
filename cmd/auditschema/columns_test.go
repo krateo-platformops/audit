@@ -22,6 +22,7 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyUserRoles:             attribute.StringSliceValue([]string{"example-group"}),
 	audit.KeyActorClass:            attribute.StringValue("human"),
 	audit.KeyOnBehalfOf:            attribute.StringValue("example-subject"),
+	audit.KeyApproverUserName:      attribute.StringValue("example-approver"),
 	audit.KeyDelegation:            attribute.StringSliceValue([]string{"agent:example-user", "human:example-subject"}),
 	audit.KeyImpersonatedUser:      attribute.StringValue("example-impersonated"),
 	audit.KeyImpersonatedRoles:     attribute.StringSliceValue([]string{"example-group"}),

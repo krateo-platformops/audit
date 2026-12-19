@@ -547,6 +547,9 @@ var actionLiterals = []actionLiteral{
 	{"controller", "composition.hub.delete", "core-provider deletes every hub Composition of a remote CompositionDefinition being deleted (core-provider@b1f9b5f, `controllers/compositionmirror/compositionmirror.go:303`, `:372`, `reconcileDelete` through `deleteAllHubCompositions`)"},
 	{"controller", "composition.migrate", "core-provider moves a Composition to a CompositionDefinition's new version, relabelled and written through the new version's endpoint (core-provider@b1f9b5f, `controllers/compositiondefinitions/helpers/getters/getters.go:381`, `UpdateCompositionsVersion` through `updateCompositionWithRetry`)"},
 	{"request", "authn.username.check", "authn's `POST /usernames/check`, whether a username is free; its result is `krateo.audit.check_result`"},
+	// The credential exchanges (the release after v0.19.0, authn#226). Each has its own literal, so a reader tells them apart from each other and from authn.delegate.
+	{"request", "grant.exchange", "a credential is exchanged for one bound to an approved grant; the grant is the record's target, and its approver, when the record may name one, is krateo.audit.approver.user.name"},
+	{"request", "token.exchange", "a person's own fresh credential is exchanged for a short token bound to one configured audience, with no delegation and no mapping object; the one audience issued is krateo.audit.token.audience"},
 	{"request", "debug.shadowParity", "snowplow's `POST /debug/shadow-parity`, which toggles a per-process dark parity measurement; its target is the non-resource path, `url.path` (v0.12.0)"},
 	// The privileged-access proxy's actions (v0.19.0). krateo.audit.record_phase declares them, per action.
 	{"pam", "pam.request", "a request the privileged-access proxy served, one record (phase request); a Kubernetes API request, authorised by the caller's authn token and made as a short-lived client certificate"},
