@@ -68,3 +68,22 @@ func TestEmitPAM_AKeyWrongOnItsOwnShapeIsStillOmitted(t *testing.T) {
 		t.Error("the stream id was dropped")
 	}
 }
+
+// A value that is wrong under every action is refused by itself, though the
+// action that Check would judge it by was omitted: the phase of a record
+// whose action is outside the set never reaches the record or its body.
+func TestEmitPAM_AValueOfNoActionIsOmittedWhenTheActionIs(t *testing.T) {
+	ev := closeEvent()
+	ev.Action = "watch"
+	ev.RecordPhase = "ZZ-hostile\x1b[31m"
+	rr, attrs := emitRecord(t, audit.WriterPAM, ev)
+	if hasKey(attrs, audit.KeyRecordPhase) {
+		t.Error("a phase no action allows is on the record")
+	}
+	if b := rr.Body().AsString(); strings.Contains(b, "ZZ") || strings.Contains(b, "\x1b") {
+		t.Errorf("the body carries the phase: %q", b)
+	}
+	if err, _ := emitCheckedRecord(t, audit.WriterPAM, ev); err == nil {
+		t.Error("EmitChecked is nil for an omitted action and phase")
+	}
+}

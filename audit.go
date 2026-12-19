@@ -888,6 +888,22 @@ func strictAttributes(w Writer, attrs []attribute.KeyValue) (kept []attribute.Ke
 			own[v.Key] = true
 		}
 	}
+	// A per-action value outside every action's set is wrong by itself: with the
+	// action omitted, Check cannot say so (it reports the key not-for-action),
+	// and the value must not be kept for that reason.
+	for _, kv := range kept {
+		i, ok := schemaIndex[string(kv.Key)]
+		if !ok {
+			continue
+		}
+		sets := schemaKeys[i].Writers[w].ActionValues
+		if sets == nil {
+			continue
+		}
+		if kv.Value.Type() != attribute.STRING || !slices.ContainsFunc(slices.Collect(maps.Values(sets)), func(vs []string) bool { return slices.Contains(vs, kv.Value.AsString()) }) {
+			own[string(kv.Key)] = true
+		}
+	}
 	omit(func(k string) bool { return own[k] })
 
 	present := make(map[string]attribute.Value, len(kept))
