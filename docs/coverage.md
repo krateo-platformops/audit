@@ -302,6 +302,47 @@ audit v0.18.0 adds three more denial reasons authn will write on the
 namespace-scoped `/delegate` refusals, `namespace_not_allowed`,
 `namespace_unavailable` and `ttl_exceeds_policy` ([authn#207]). It changes no
 row's status until authn writes them.
+audit v0.20.0 adds the grant exchange and the token exchange
+([authn#226] is the owner issue; the grant exchange's emit site is merged,
+[authn#225]): two `krateo.action` literals, `grant.exchange` and
+`token.exchange`, seven request-writer denial reasons (`grant_not_found`,
+`grant_expired`, `grant_revoked`, `grant_not_active`, `grant_not_approved`,
+`requester_mismatch`, `credential_grant_mismatch`) and one key,
+`krateo.audit.approver.user.name`. Until authn writes the reasons it records
+each as `invalid_request`, which stays valid. authn's printed 31-key success set conforms except for the approver, which
+authn adds in its next release. The grant exchange's key sets are
+as authn printed them from its own emitter, each run through
+`audit.CheckRecord` for the request writer with no violation (no trace
+context; verb `create`; object `breakglass.krateo.io/v1alpha1` `grants`,
+subresource `credential`, kind `Grant`; actor class `human`; `preview` false;
+no status code, on a success too, since authn issues the credential itself and
+no authority answers):
+
+- success, 31 keys: `event.name`, `http.request.method`, `k8s.object.uid`,
+  `k8s.resource.group`, `.kind`, `.name`, `.resource`, `.subresource`,
+  `.version`, `krateo.action`, `krateo.audit.actor_class`,
+  `krateo.audit.dry_run`, `krateo.audit.no_trace_context`,
+  `krateo.audit.object_ref.api_group`, `.api_version`, `.kind`, `.name`,
+  `.resource`, `.subresource`, `.uid`, `krateo.audit.outcome`,
+  `krateo.audit.preview`, `krateo.audit.schema_version`, `krateo.audit.verb`,
+  `krateo.request.received_time_unix_nano`, `krateo.request.source_ips`,
+  `krateo.request.uri`, `outcome`, `session.id`, `user.name`, `user.roles`.
+- denied after the grant was read, `grant_not_approved`, 32 keys: the success
+  set and `krateo.audit.denial_reason`.
+- denied before the grant is read (step-up missing), 30 keys: that set without
+  `k8s.object.uid` and `krateo.audit.object_ref.uid`.
+- denied `grant_not_found`, 30 keys, printed from authn's code later: the same
+  set as the step-up refusal (no uid keys).
+- failed, the grant read failed, 29 keys, printed from authn's code later: the
+  30-key set without `krateo.audit.denial_reason`.
+- failed after the grant read, 31 keys, printed from authn's code later: the
+  success set, outcome `failure`.
+
+`krateo.audit.approver.user.name` is on none of the printed sets: authn does not
+write it yet. It is the approver's username, required on a success (so the
+printed success set conforms once authn writes the approver) and, on a
+`grant_not_approved` refusal, optional: present only for a self-approval and
+absent when nobody approved.
 
 | component | path (what changes) | writer class | identity source | status | owner issue | scope | krateo.action | verb | outcomes |
 |---|---|---|---|---|---|---|---|---|---|
@@ -321,6 +362,8 @@ row's status until authn writes them.
 | authn | a ServiceAccount the TokenReview verified, refused or failed at the mapping lookup, on `/serviceaccount/login` and `/delegate`: names the mapping resource without a name, no verb. Emit: `internal/routes/auth/serviceaccount/login.go:104` and `internal/routes/delegate/delegate.go:126`, through `RecordUnmapped` (`serviceaccount/login.go:259-272`); recorder `internal/auditlog/mapping.go:41-68`. Conformance: `internal/routes/auth/serviceaccount/login_audit_test.go:93` (`TestRefusalsAfterVerificationAreRecorded`) and `internal/routes/delegate/delegate_test.go:427` (`TestActorRefusalsAfterVerificationAreRecorded`) run `AssertConformant` on the records the real routes write (at authn@3dd1695b) | request | the TokenReview's username; actor class, verb, method and preview marked incomplete by design | audited | [authn#119]; emit: [authn#133] | `github.com/krateo-platformops/authn/audit` | `authn.login.serviceaccount`, `authn.delegate` | none (marked) | denied (`no_mapping`, `ambiguous_mapping`, `not_a_service_account`, `mapping.go:16-27`), failure with the apiserver's answer to the lookup (`:62-64`) |
 | authn | OIDC step-up: creates or updates the user's step-up clientconfig Secret. Emit: `internal/routes/auth/oidc/stepup.go:260`; recorder `auditlog.go:88-116`; literal `auditlog.go:34`. Conformance: at authn@3dd1695b, `auditlogtest.Only` (`internal/auditlog/auditlogtest/auditlogtest.go:37-43`; `OnlyWriteFailed`, `:74-76`, calls it) runs `AssertConformant` on the record the real route writes: a granted step-up, `internal/routes/auth/oidc/stepup_test.go:278` (`TestStepUpGrantsAShortLivedCredential`, `:250`), its refusals and a failure, `:338`, allowedGroups checked first, `:429`, and the allowedGroups refusal of a step-up, `oidc/allowedgroups_test.go:125` | request | the identity the IdP verified, class human | audited | [authn#119]; emit: [authn#123]; post-verification refusals: [authn#133] | `github.com/krateo-platformops/authn/audit` | `authn.stepup.oidc` | the verb sent for the Secret | success, denied (`stepup_not_enabled`, `insufficient_assurance`, `stale_authentication`, `auditlog.go:279-282`), failure |
 | authn | `POST /delegate`: signs a delegated JWT for an actor its mapping admits; recorded as a create on the mapping's `token` subresource. Emit: `internal/routes/delegate/delegate.go:133`, `:142`, `:150`, `:168`, `:172`; recorder `internal/auditlog/delegate.go:49-97`; literal `auditlog.go:32`. Conformance: at authn@3dd1695b, `auditlogtest.Only` (`internal/auditlog/auditlogtest/auditlogtest.go:37-43`) runs `AssertConformant` on the record the real route writes, `internal/routes/delegate/delegate_test.go:185` (an issued token), `:277` (a signing failure), `:293`, `:373` (refusals); its mapping-lookup refusals, `:427` | request | the actor, of its mapping's class; the subject goes to `on_behalf_of`, the chain to `delegation` (`delegate.go:86-94`) | audited | [authn#119]; emit: [authn#123]; subject-token refusals: [authn#131] | `github.com/krateo-platformops/authn/audit` | `authn.delegate` | create | success, denied (`delegation_not_allowed`, `subject_token_expired`, `subject_token_invalid`, `delegation_too_deep`, `delegate.go:22-34`), failure |
+| authn | the grant exchange: a person exchanges a credential for one bound to an approved grant, recorded as a create on the grant's `credential` subresource (`breakglass.krateo.io/v1alpha1`, `grants`, kind `Grant`). Emit site merged as [authn#225] (authn@23172cc); the key sets, from authn's own emitter, are listed above the table. No status code, success included. Conformance: authn ran each printed set through `audit.CheckRecord` for the request writer, 0 violations, from a test run; the owner test and its file:line are not yet named here | request | the requester, the verified token's user, class human; the approver (`krateo.audit.approver.user.name`), required on a success (conforms once it writes the approver) and on a `grant_not_approved` self-approval only | audited, conformance not yet proven | [authn#226]; emit: [authn#225] | `github.com/krateo-platformops/authn/audit` | `grant.exchange` | create | success, denied (`grant_not_found`, `grant_expired`, `grant_revoked`, `grant_not_active`, `grant_not_approved`, `requester_mismatch`, `credential_grant_mismatch`; today `invalid_request`), failure (no denial reason) |
+| authn | the token exchange: a person's own fresh credential is exchanged for a short token bound to one configured audience, with no delegation and no mapping object. The record carries the one audience issued in `krateo.audit.token.audience`, required on a success. Written by authn 0.75.0 when an audience is configured (off by default). Key sets as authn printed them from its emitter, each passing `AssertConformant`: every outcome carries event.name, http.request.method, krateo.action, krateo.audit.actor_class, krateo.audit.dry_run, krateo.audit.no_trace_context, krateo.audit.outcome, krateo.audit.preview, krateo.audit.schema_version, krateo.audit.verb, krateo.request.received_time_unix_nano, krateo.request.source_ips, krateo.request.uri, outcome, session.id, url.path (`/exchange`, no query), user.name, user.roles (18); issued adds krateo.audit.token.audience (19); denied `audience_not_allowed` adds the denial reason and the requested audience (20); denied `step_up_required`, `stale_authentication` or `invalid_request` adds the denial reason (19); failed has the shared set (18). No object_ref or k8s.* key and no status code; no record when the bearer is missing or does not verify | request | the person whose credential is exchanged | audited, conformance not yet proven | [authn#226] | `github.com/krateo-platformops/authn/audit` | `token.exchange` | | success, denied, failure |
 | authn | `POST /usernames/check`: whether a username is free; a read of the checked name's clientconfig Secret, verb get. Merged as [authn#136], with the claimant's results from [authn#146]; at authn@3dd1695b (audit v0.14.0): route `internal/routes/usernames/check.go:129-204`, recorder `internal/auditlog/usernames.go:60-100`, literal `usernames.go:16`. Conformance: `internal/routes/usernames/check_audit_test.go:51` runs `AssertConformant` on every record the real route writes (`TestCheckRecords`, `TestCheckRefusalRecords`, `TestCheckMappingLookupRecords`, and the claimant's results, `claimant_test.go:126`, `TestCheckWithAClaimantRecords`) | request | the caller's mapping, of its declared class (`usernames.go:66-67`, `:81-82`); an unmapped caller as in the mapping-lookup row (`check.go:150`) | audited | [authn#136]; claimant results: [authn#146] | `github.com/krateo-platformops/authn/audit` | `authn.username.check` | get | success with `krateo.audit.check_result` (`check.go:195`, `checkResult` `:237-242`; with a claimant in the request, `name_claimed_by_claimant` or `name_claimed_by_another` for a claimed name (`claimedResults`, `:227-231`), never the claimant: the request's `claimant` (`:53-57`, `:64-68`), read by `readRequest` (`:267-291`) into a claim (`Claimant.claim`, `:79-87`) that `config.CheckUsernameFor` compares, `internal/helpers/kube/config/availability.go:94-162`, the comparison `:105-114`), denied (`username_check_not_allowed`, `check.go:163`; `invalid_request` for an unreadable body, one with no username, or a claimant that names no identity, `check.go:172`, naming the Secret resource with no name, and a derived name only as "Naming a derived credential Secret" says), failure (`check.go:180`, `:189`) |
 | kagent-controller | its REST writes (sessions, runs, agent edits), reached from the kagent UI through ui-token-hop and the agent gateway | request | the Krateo bearer ui-token-hop mints and swaps in | not audited | [kagent#31] | | | | |
 
@@ -635,5 +678,7 @@ Each open question is asked on its owner's issue; the link goes to the comment. 
 [authn#165]: https://github.com/krateo-platformops/authn/issues/165
 [snowplow#1596]: https://github.com/krateo-platformops/snowplow/issues/1596
 [authn#207]: https://github.com/krateo-platformops/authn/issues/207
+[authn#225]: https://github.com/krateo-platformops/authn/pull/225
+[authn#226]: https://github.com/krateo-platformops/authn/issues/226
 [agentgateway-policies#266]: https://github.com/krateo-agentiko/agentgateway-policies/issues/266
 [agentgateway-policies#281]: https://github.com/krateo-agentiko/agentgateway-policies/issues/281

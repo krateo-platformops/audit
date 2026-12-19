@@ -403,7 +403,7 @@ func TestPAM_DenialReasons(t *testing.T) {
 		if got := Check(WriterPAM, fail); !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonUnexpected}) {
 			t.Errorf("%s on a failure: %v", r, got)
 		}
-		if got := Check(WriterRequest, with(deniedRecord(baseRecord(WriterRequest)), attribute.String(KeyDenialReason, r))); r != DenialReasonAudienceMismatch && !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonBadEnum}) {
+		if got := Check(WriterRequest, with(deniedRecord(baseRecord(WriterRequest)), attribute.String(KeyDenialReason, r))); r != DenialReasonAudienceMismatch && !slices.Contains(grantExchangeReasons, r) && !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonBadEnum}) {
 			t.Errorf("%s on the request writer: %v", r, got)
 		}
 	}
@@ -416,6 +416,11 @@ func TestPAM_DenialReasons(t *testing.T) {
 	d, _ := LookupKey(KeyDenialReason)
 	for _, r := range []string{"grant_not_active", "credential_mismatch", "delegation_refused", "grant_claim_invalid", "protocol_not_allowed", "audience_missing", "subject_invalid", "credential_invalid", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch"} {
 		for _, w := range []Writer{WriterRequest, WriterController} {
+			// The grant exchange (the release after v0.19.0) gives the request
+			// writer the values it shares with pam: grant_exchange_test.go.
+			if w == WriterRequest && slices.Contains(grantExchangeReasons, r) {
+				continue
+			}
 			if slices.Contains(d.Writers[w].Values, r) {
 				t.Errorf("%s is a %s value", r, w)
 			}
@@ -876,6 +881,9 @@ func TestPAM_SubjectAndCredentialInvalid(t *testing.T) {
 			t.Errorf("%s with a status: %v", r, got)
 		}
 		for _, w := range []Writer{WriterRequest, WriterController} {
+			if w == WriterRequest && slices.Contains(grantExchangeReasons, r) {
+				continue // the request writer's value too, since the grant exchange
+			}
 			if got := Check(w, with(deniedRecord(baseRecord(w)), attribute.String(KeyDenialReason, r))); !slices.Contains(got, Violation{Key: KeyDenialReason, Reason: ReasonBadEnum}) {
 				t.Errorf("%s on %s: %v", r, w, got)
 			}

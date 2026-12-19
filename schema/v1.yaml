@@ -227,7 +227,26 @@ conditions:
       krateo.audit.outcome is success, or krateo.audit.denial_reason is
       audience_not_allowed: a token exchange that issued its token, or that
       refused the requested audience.
-  # Unreleased (identity-lifecycle#100).
+  # The release after v0.19.0: the grant exchange.
+  - id: grant_exchange_approved
+    go: CondGrantExchangeApproved
+    description: >-
+      krateo.action is grant.exchange and krateo.audit.outcome is success: a
+      credential bound to a grant was issued, so the grant was approved and
+      its approver is known.
+  - id: audience_exchange_issued
+    go: CondAudienceExchangeIssued
+    description: >-
+      krateo.action is token.exchange and krateo.audit.outcome is success: a
+      short token bound to one audience was issued.
+  - id: grant_exchange_approver
+    go: CondGrantExchangeApprover
+    description: >-
+      krateo.action is grant.exchange, and krateo.audit.outcome is success or
+      krateo.audit.denial_reason is grant_not_approved: an exchange that
+      issued a credential bound to a grant, or that refused a grant whose
+      approval was missing or was the requester's own.
+  # v0.21.0 (identity-lifecycle#100).
   - id: membership_change
     go: CondMembershipChange
     description: >-
@@ -388,7 +407,7 @@ formats:
       invisible operators (U+2060 to U+2064), the bidirectional isolates
       (U+2066 to U+2069) and the byte order mark. Free text a writer bounds
       for itself (v0.19.0: every text key of pam, each element of a list).
-  # Unreleased (identity-lifecycle#100).
+  # v0.21.0 (identity-lifecycle#100).
   - id: group_path
     go: GroupPath
     description: >-
@@ -792,6 +811,34 @@ keys:
       controller: optional
       pam: {level: conditional, when: "the token carries a signed act chain, or was refused as delegated", check: pam_delegated, only_when: denied, format: printable_text}
 
+  # The release after v0.19.0: the grant exchange. A grant is an approval
+  # object that authorises privileged access. The approver is who approved it.
+  - name: krateo.audit.approver.user.name
+    go: ApproverUserName
+    type: string
+    semconv: none
+    identity: true
+    marker: approver
+    marker_only: [request]
+    description: >-
+      The username of the person who approved the grant a grant.exchange
+      record is about, never a display name: 1 to 1000 characters with no
+      control or format character (format printable_text, the rule pam's
+      user.name has). Only on a grant.exchange record that succeeded, or that
+      was refused as grant_not_approved; on any other action or outcome it is
+      refused as unexpected. Required on a grant.exchange success (an exchanged
+      grant was approved, so its approver is known), or omitted and marked
+      approver. On grant_not_approved it is optional: present only for a
+      self-approval (the approver is the requester) and absent when nobody
+      approved. A writer that cannot write a well formed value omits it and
+      names the marker approver in krateo.audit.incomplete.
+    writers:
+      request: {level: conditional, when: "the action is grant.exchange and it succeeded (required, or marked approver); on a grant_not_approved refusal optional", check: grant_exchange_approved, markable: true, only_when: grant_exchange_approver, format: printable_text}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+
   - name: krateo.audit.impersonated_user.name
     go: ImpersonatedUser
     type: string
@@ -884,6 +931,13 @@ keys:
       and pam.replay: the closed set is held through
       krateo.audit.record_phase, which a pam record must carry and which
       declares its phases for those three actions only.
+      The request writer's credential exchanges (the release after v0.19.0),
+      each its own literal, so a reader tells them apart from each other and
+      from a delegated-token exchange (authn.delegate, which keeps its
+      own): grant.exchange (a credential is exchanged for one bound to an
+      approved grant) and token.exchange (a person's own fresh credential is
+      exchanged for a short token bound to one configured audience, with no
+      delegation and no mapping object).
     writers:
       request: {level: required, markable: true}
       gateway: required
@@ -1205,7 +1259,7 @@ keys:
       # Not denial reasons: a Secret the apiserver answered NotFound or
       # Forbidden for, a page-budget cut, and a refused 3xx redirect are
       # failures with the authority's code (or none), never denied.
-      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy]}
+      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy, grant_not_found, grant_expired, grant_revoked, grant_not_active, grant_not_approved, requester_mismatch, credential_grant_mismatch]}
       gateway: not_applicable
       action: not_applicable
       # kept_resource_policy: helm declined a delete because the object carries
@@ -1228,6 +1282,23 @@ keys:
       # only with exact naming on (backfill.go:157, exactUsernames.enabled,
       # off by default), so authn writes no such record on its default path.
       controller: {level: optional, values: [kept_resource_policy, kept_existing_value]}
+      # The grant exchange's refusals (the release after v0.19.0, authn#226):
+      # a person asks to exchange a credential for one bound to a grant, an
+      # approval object that authorises privileged access. Seven values,
+      # each the request writer's value only, on a denied record, never
+      # beside a status code: no authority answered. The names and meanings
+      # are the pam writer's where they overlap (grant_not_active,
+      # grant_not_approved, requester_mismatch, credential_grant_mismatch).
+      # authn owns the meaning of the first four, which the sentence below
+      # tells apart:
+      #   At a grant exchange the four reasons do not overlap. grant_not_found: no grant of that name exists. grant_revoked: the grant was revoked (by its revocation mark, or by its state). grant_expired: the grant's state is expired, or its expiry time has passed, or too little time remains to issue a credential that ends no later than the grant. grant_not_active: the grant exists, is neither revoked nor expired, and is not in its active state (still requested, approved but not yet activated, or denied), or it is being deleted, or it has no expiry time. Checks run in the order requester, revocation, expiry, state, approval, so a grant that fails several reports the first.
+      #   grant_not_approved: the grant is otherwise usable but its approver
+      #   is the requester or is empty: a separation-of-duties failure. Only
+      #   a self-approval names the approver (krateo.audit.approver.user.name).
+      #   requester_mismatch: the grant's requester is not the caller.
+      #   credential_grant_mismatch: a credential already stored under the
+      #   grant's name belongs to another grant (by UID), for example an
+      #   earlier grant of the same name; an administrator must remove it.
       # pam's refusals (v0.19.0). A denied pam record is the proxy's OWN refusal,
       # made before it forwarded anything, so it carries no status code. It
       # runs no authorization check of its own (no rbac_not_allowed): an
@@ -1379,7 +1450,7 @@ keys:
       controller: {level: conditional, when: the denial reason is kept_existing_value, check: kept_existing_value}
       pam: not_applicable
 
-  # Unreleased (identity-lifecycle#100): the group a record's action added the
+  # v0.21.0 (identity-lifecycle#100): the group a record's action added the
   # affected user to, or removed them from. Generic: any writer that grants or
   # revokes group membership, whatever the system that holds the group.
   - name: krateo.audit.membership.group
@@ -1435,6 +1506,8 @@ keys:
     go: TokenAudience
     type: string
     semconv: none
+    marker: audience
+    marker_only: [request]
     format: token_audience
     description: >-
       The audience of the token a /delegate exchange issued (on success), or
@@ -1445,14 +1518,17 @@ keys:
       strict DNS-1123 subdomain, with an optional port (1 to 65535) and a
       path of unreserved characters only (no userinfo, query, fragment,
       percent-encoding, empty, `.` or `..` segment). Absent when no
-      audience was requested, and on any other record. For the pam writer
+      audience was requested, and on any other record. On a token.exchange
+      record that issued its token (the release after v0.19.0) it is required,
+      or omitted and marked audience, and is the one audience the token was
+      issued for: a single value, never a list. For the pam writer
       (v0.19.0) it is the audience the authn token the request presented was
       issued for, on a record that succeeded: the presented token's `aud`
       (which must be pam's own), never an audience pam issued. A token with
       no `aud` is refused (audience_missing), not recorded here.
     only_when: issued_or_audience_refused
     writers:
-      request: {level: conditional, when: "the writer issued a token for a requested audience, or refused the requested audience (audience_not_allowed, always well formed: a malformed one is invalid_request)"}
+      request: {level: conditional, when: "the action is token.exchange and it issued its token (required, or marked audience); otherwise the writer issued a token for a requested audience, or refused the requested audience (audience_not_allowed, always well formed: a malformed one is invalid_request)", check: audience_exchange_issued, markable: true}
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable

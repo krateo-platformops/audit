@@ -246,3 +246,41 @@ func TestEmit_MembershipGroupIsAdditive(t *testing.T) {
 		t.Errorf("%d attributes with the group, %d without; want exactly one more", len(with), len(without))
 	}
 }
+
+// Emit side of the marker's writer scoping: through an Emitter of each other
+// writer, an invalid group on a membership literal is omitted and NOT marked
+// (the marker is bad-format on those writers), so krateo.audit.incomplete is
+// exactly what it is without the group and Check finds nothing wrong with it.
+// The controller writer, the control, gets the marker.
+func TestEmit_MembershipGroupMarkerOnlyForTheController(t *testing.T) {
+	const marker = "membership_group"
+	for _, w := range Writers() {
+		for _, act := range []string{ActionMembershipJoin, ActionMembershipLeave} {
+			emit := func(group string) map[string]attribute.Value {
+				e, rec := newEmitter(t, WithWriter(w))
+				e.Emit(spanCtx(t), Event{Action: act, UserName: "example-user", AffectedUser: "example-user-2", MembershipGroup: group})
+				return attrs(only(t, rec))
+			}
+			bad, none := emit("not-a-path"), emit("")
+			if _, ok := bad[KeyMembershipGroup]; ok {
+				t.Errorf("%s %s: the invalid group was written", w, act)
+			}
+			marked := strings.Contains(bad[KeyIncomplete].AsString(), marker)
+			if want := w == WriterController; marked != want {
+				t.Errorf("%s %s: marker membership_group = %v, want %v (incomplete %q)", w, act, marked, want, bad[KeyIncomplete].AsString())
+			}
+			if w != WriterController {
+				if bad[KeyIncomplete].AsString() != none[KeyIncomplete].AsString() {
+					t.Errorf("%s %s: incomplete %q with an invalid group, %q without one", w, act, bad[KeyIncomplete].AsString(), none[KeyIncomplete].AsString())
+				}
+				var kvs []attribute.KeyValue
+				for k, v := range bad {
+					kvs = append(kvs, attribute.KeyValue{Key: attribute.Key(k), Value: v})
+				}
+				if slices.Contains(Check(w, kvs), Violation{Key: KeyIncomplete, Reason: ReasonBadFormat}) {
+					t.Errorf("%s %s: the record's incomplete is bad-format: %v", w, act, Check(w, kvs))
+				}
+			}
+		}
+	}
+}

@@ -113,7 +113,7 @@ var formatCases = map[string][]struct {
 		{"a\u0085b", false}, {"a\u009bb", false}, {"a\u2028b", false}, {"a\u2029b", false}, {"a\u202eb", false}, {"a\u2066b", false},
 		{"a\u200bb", false}, {"a\u200db", false}, {"a\u2060b", false}, {"a\ufeffb", false}, {"é ü ñ", true}, {"a\u00a0b", true},
 	},
-	// Unreleased (identity-lifecycle#100): the full path of a group.
+	// v0.21.0 (identity-lifecycle#100): the full path of a group.
 	FormatGroupPath: {
 		{"/org-a/dev", true}, {"/a", true}, {"/org a/dev team", true}, {"/日本語/é", true}, {"/" + strings.Repeat("a", 999), true}, {"/" + strings.Repeat("a", 1000), false},
 		{"dev", false}, {"org-a/dev", false}, {"/", false}, {"", false}, {" /a", false},

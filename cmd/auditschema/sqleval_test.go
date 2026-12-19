@@ -622,6 +622,24 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 			}
 		}
 	}
+	// The grant exchange's approver: the action, then the outcome or the reason.
+	for _, act := range []string{"", audit.ActionGrantExchange, audit.ActionTokenExchange, audit.ActionPAMRequest} {
+		for _, o := range []string{"", audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeDenied} {
+			for _, r := range []string{"", audit.DenialReasonGrantNotApproved, audit.DenialReasonGrantNotActive} {
+				row := []attribute.KeyValue{}
+				if act != "" {
+					row = append(row, s(audit.KeyAction, act))
+				}
+				if o != "" {
+					row = append(row, s(audit.KeyOutcome, o))
+				}
+				if r != "" {
+					row = append(row, s(audit.KeyDenialReason, r))
+				}
+				rows = append(rows, row)
+			}
+		}
+	}
 	// Every client key alone, and source beside one other: the client
 	// conditions decide on which key is present.
 	for _, k := range audit.Keys() {

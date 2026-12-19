@@ -131,6 +131,13 @@ type Event struct {
 	OnBehalfOf string // krateo.audit.on_behalf_of.user.name: a delegated token's sub
 	Delegation []Link // krateo.audit.delegation: the act chain, outermost first, ending with the subject
 
+	// ApproverUserName is the username of the person who approved the grant a
+	// grant.exchange record is about -> krateo.audit.approver.user.name. Never a
+	// display name. Emit writes it only when it is of format printable_text; a
+	// malformed value is omitted and the marker approver is named in
+	// krateo.audit.incomplete.
+	ApproverUserName string
+
 	ImpersonatedUser  string   // krateo.audit.impersonated_user.name
 	ImpersonatedRoles []string // krateo.audit.impersonated_user.roles
 
@@ -516,6 +523,12 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// the gap is named. An absent group is no gap (the key is optional).
 		markers = insertMarker(markers, "membership_group")
 	}
+	if ev.Action == ActionGrantExchange && ev.ApproverUserName != "" && !ValidPrintableText(ev.ApproverUserName) && (e.writer == "" || MarkerAllowed(MarkerApprover, e.writer)) {
+		// A malformed approver is left out; the gap is named only where the key
+		// could be required (a grant.exchange record). On any other action the
+		// value is simply not written.
+		markers = insertMarker(markers, MarkerApprover)
+	}
 	if e.writer != WriterPAM && ev.hasPAMFields() {
 		// pam fields, but not the pam writer's rules: nothing withheld the v0.3
 		// keys and no gap of pam's own was marked. Say so.
@@ -670,6 +683,9 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	}
 	add(KeyLegacyEndUserID, ev.EndUserID)
 	add(KeyOnBehalfOf, ev.OnBehalfOf)
+	if ValidPrintableText(ev.ApproverUserName) {
+		add(KeyApproverUserName, ev.ApproverUserName)
+	}
 	strs(KeyDelegation, delegation(ev.Delegation))
 	add(KeyImpersonatedUser, ev.ImpersonatedUser)
 	strs(KeyImpersonatedRoles, ev.ImpersonatedRoles)
