@@ -1,6 +1,10 @@
 package audit
 
-import "go.opentelemetry.io/otel/attribute"
+import (
+	"slices"
+
+	"go.opentelemetry.io/otel/attribute"
+)
 
 // WithLegacyKeys returns attrs with, for each attribute that replaced a v0.3
 // key, that v0.3 key added beside it with the same value, unless attrs already
@@ -13,6 +17,13 @@ import "go.opentelemetry.io/otel/attribute"
 // builds its own attributes calls it too. The release that closes W1 removes
 // the v0.3 keys, and this function.
 func WithLegacyKeys(attrs []attribute.KeyValue) []attribute.KeyValue {
+	return withLegacyKeysFor("", attrs)
+}
+
+// withLegacyKeysFor is WithLegacyKeys for a record of writer w ("" for any):
+// a v0.3 key the schema makes not applicable to w (the pam writer's, v0.19.0:
+// it has nothing to migrate) is not added.
+func withLegacyKeysFor(w Writer, attrs []attribute.KeyValue) []attribute.KeyValue {
 	have := make(map[attribute.Key]bool, len(attrs))
 	for _, kv := range attrs {
 		have[kv.Key] = true
@@ -21,6 +32,9 @@ func WithLegacyKeys(attrs []attribute.KeyValue) []attribute.KeyValue {
 	for _, kv := range attrs {
 		old := attribute.Key(legacyOf[string(kv.Key)])
 		if old == "" || have[old] {
+			continue
+		}
+		if w != "" && slices.Contains(schemaKeys[schemaIndex[string(old)]].NoDualWrite, w) {
 			continue
 		}
 		out = append(out, attribute.KeyValue{Key: old, Value: kv.Value})

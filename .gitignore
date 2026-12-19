@@ -1,0 +1,2 @@
+# Build output of cmd/auditschema, anchored so the cmd/auditschema directory is not matched.
+/auditschema

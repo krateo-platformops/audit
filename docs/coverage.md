@@ -24,7 +24,7 @@ records. Each row is one mutating path of one component.
 |---|---|
 | component | the process that performs the change |
 | path (what changes) | the route, tool or reconcile step, and the object or endpoint it changes |
-| writer class | `request`, `gateway`, `action` or `controller`, as defined in [schema.md](./schema.md#writers). `—` means no writer records this path, by decision |
+| writer class | `request`, `gateway`, `action`, `controller` or `pam`, as defined in [schema.md](./schema.md#writers). `—` means no writer records this path, by decision |
 | identity source | where the emit site gets the actor |
 | status | one of the five values below |
 | owner issue | the issue that closes the gap, or the issue that records the decision. Where a merged PR added the emit site, it follows as `emit:` |
@@ -454,6 +454,41 @@ the predicate drops, by reason.
 | identity-lifecycle | group membership: adds or removes the user from an IdP group | controller | as above | audited, non-conformant | [identity-lifecycle#24] | `github.com/krateo-platformops/audit` | | | |
 | identity-lifecycle | status writes, unchanged reconciles and idempotent no-ops | controller | as above | out of scope ([installer#413]; counted) | [identity-lifecycle#24] | | | | |
 
+## pam (P)
+
+pam-hop is the privileged-access proxy in front of the Kubernetes API (audit
+v0.19.0). Its status is "not audited" until its emit site is on its default
+branch and a test runs its records through `audittest.AssertConformant`.
+
+| component | path (what changes) | writer class | identity source | status | owner issue | scope | krateo.action | verb | outcomes |
+|---|---|---|---|---|---|---|---|---|---|
+| pam-hop | a Kubernetes API request an administrator makes through the proxy, as a short-lived client certificate: one record per request | pam | the authn token, verified per request; a delegated token (`act`) is refused | not audited | [agentgateway-policies#266] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.request` (agentgateway-policies#266) | as the apiserver derives it | success; failure (the apiserver's status, a forwarded 403 included); denied (`audience_mismatch`, `audience_missing`, `subject_invalid`, `grant_claim_invalid`, `grant_not_active`, `grant_not_approved`, `requester_mismatch`, `credential_invalid`, `credential_mismatch`, `credential_grant_mismatch`, `delegation_refused`, `protocol_not_allowed`) |
+| pam-hop | a watch, and an exec, attach or port-forward stream: an `open` and a `close` record sharing `request_id`; an exec, attach or port-forward close also names its recording | pam | as above | not audited | [agentgateway-policies#266] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.stream` (agentgateway-policies#266) | create or get (a watch: watch) | as above |
+| pam-hop | a fetch of a stored session recording | pam | as above | not audited | [agentgateway-policies#266] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.replay` (agentgateway-policies#266) | get | as above |
+| pam-hop | a request the proxy refuses because of its subresource, before serving anything: one denied record, a `pam.stream` (phase `open`) for exec, attach and portforward, a `pam.request` for any other subresource (`log` may be either) | pam | as above | not audited | [agentgateway-policies#281] | `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit` | planned: `pam.stream` (agentgateway-policies#281) | as the request's | denied (`subresource_not_allowed`) |
+
+### What pam-hop's records describe
+
+Streams: the library's stream subresources are Kubernetes's (exec, attach, portforward and log); this table, not the schema, says which of them pam-hop serves, and it is the only place that does.
+
+The schema describes pam's denial reasons without naming an implementation.
+These are the names pam-hop uses for them:
+
+- the user prefix of a token's subject: `krateo:pam:user:` (`subject_invalid`:
+  a subject without it, or with an empty user after it; `requester_mismatch`:
+  the grant's requester against the user the subject names);
+- the grant claim: `pam_grant` (`grant_claim_invalid`, `credential_mismatch`);
+- the credential Secret's annotation naming the grant it was issued for:
+  `breakglass.krateo.io/grant-uid` (`credential_invalid`: missing;
+  `credential_grant_mismatch`: it differs from the live grant's UID);
+- the refusals made before a stream (`subresource_not_allowed`,
+  `upgrade_not_allowed`, `protocol_not_allowed`): the order pam-hop applies
+  when more than one fits is subresource, then upgrade, then protocol; the
+  library does not enforce it. The upgrade protocol `protocol_not_allowed`
+  refuses is SPDY (a WebSocket upgrade is accepted);
+- the step-up group the PAM token does not carry: `krateo:loa:2` (there is no
+  `step_up_required` or step-up value in pam's set).
+
 ## no writer
 
 These paths have no writer, by decision. The portal is not a writer: every
@@ -596,3 +631,5 @@ Each open question is asked on its owner's issue; the link goes to the comment. 
 [authn#165]: https://github.com/krateo-platformops/authn/issues/165
 [snowplow#1596]: https://github.com/krateo-platformops/snowplow/issues/1596
 [authn#207]: https://github.com/krateo-platformops/authn/issues/207
+[agentgateway-policies#266]: https://github.com/krateo-agentiko/agentgateway-policies/issues/266
+[agentgateway-policies#281]: https://github.com/krateo-agentiko/agentgateway-policies/issues/281

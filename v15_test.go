@@ -255,6 +255,10 @@ func TestCheck_TokenAudience(t *testing.T) {
 			if r.Level != LevelConditional || r.Check != "" || len(r.Values) != 0 {
 				t.Errorf("request: %+v, want conditional on what the record can't show, bounded by format only", r)
 			}
+		} else if w == WriterPAM {
+			if r.Level != LevelConditional || r.Check != CondIssuedOrAudienceRefused || len(r.Values) != 0 {
+				t.Errorf("pam: %+v, want conditional on the same condition as the key's only_when", r)
+			}
 		} else if r.Level != LevelNotApplicable {
 			t.Errorf("%s: %v, want not applicable", w, r.Level)
 		}

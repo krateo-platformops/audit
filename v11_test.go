@@ -72,6 +72,70 @@ var formatCases = map[string][]struct {
 		{"name@example.com", false},
 	},
 	// v0.12.0 (audit#22).
+	// v0.19.0: the opaque key of a stored session recording.
+	FormatPAMObjectKey: {
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast", true},
+		{"sessions/2026/01/01/00000000-0000-4000-8000-0000000000bb.pfwd", true},
+		{"sessions/2026/12/31/0a08bb91-090b-411f-95a0-45b6061bccc4.cast", true},
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.txt", false},  // another extension
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000BB.cast", false}, // an uppercase UUID
+		{"sessions/2026/13/17/00000000-0000-4000-8000-0000000000bb.cast", false}, // month 13
+		{"sessions/2026/12/32/00000000-0000-4000-8000-0000000000bb.cast", false}, // day 32
+		{"sessions/2026/02/30/00000000-0000-4000-8000-0000000000bb.cast", false}, // February 30
+		{"sessions/2026/02/29/00000000-0000-4000-8000-0000000000bb.cast", false}, // not a leap year
+		{"sessions/2024/02/29/00000000-0000-4000-8000-0000000000bb.cast", true},  // a leap year
+		{"sessions/2100/02/29/00000000-0000-4000-8000-0000000000bb.cast", false}, // a century that is no leap year
+		{"sessions/2000/02/29/00000000-0000-4000-8000-0000000000bb.pfwd", true},  // a century that is
+		{"sessions/2026/04/31/00000000-0000-4000-8000-0000000000bb.cast", false}, // April has 30
+		{"sessions/2026/04/30/00000000-0000-4000-8000-0000000000bb.cast", true},
+		{"sessions/2026/00/10/00000000-0000-4000-8000-0000000000bb.cast", false},       // month 0
+		{"sessions/2026/12/00/00000000-0000-4000-8000-0000000000bb.cast", false},       // day 0
+		{"sessions/26/12/17/00000000-0000-4000-8000-0000000000bb.cast", false},         // a two-digit year
+		{"sessions/2026/12/17/alice.cast", false},                                      // a name in the key
+		{"sessions/2026/12/17/example-ns/example-pod.cast", false},                     // a namespace and a pod
+		{"sessions/alice/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast", false}, // a principal before the date
+		{"/sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast", false},
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast\n", false},
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast/x", false},
+		{"", false},
+	},
+	// v0.19.0: the name of a grant, a Kubernetes object name.
+	FormatK8sObjectName: {
+		{"example-grant", true}, {"a", true}, {"a.b-c", true}, {strings.Repeat("a", 253), true}, {strings.Repeat("a", 254), false},
+		{"Example", false}, {"-a", false}, {"a-", false}, {"a b", false}, {"a_b", false}, {"", false}, {"a\n", false},
+		{"eyJhbGciOiJSUzI1NiJ9.SECRETPAYLOAD.sig", false}, // a token, not a name
+		{"alice@example.com", false},
+	},
+	// v0.19.0: free text with no control character, 1 to 1000 characters.
+	FormatPrintableText: {
+		{"kubectl/v1.31", true}, {"alice", true}, {"a b", true}, {"日本語", true}, {strings.Repeat("a", 1000), true}, {strings.Repeat("a", 1001), false},
+		{"", false}, {"a\x00b", false}, {"a\x1bb", false}, {"a\x7fb", false}, {"a\nb", false}, {"a\tb", false},
+		{"a\u0085b", false}, {"a\u009bb", false}, {"a\u2028b", false}, {"a\u2029b", false}, {"a\u202eb", false}, {"a\u2066b", false},
+		{"a\u200bb", false}, {"a\u200db", false}, {"a\u2060b", false}, {"a\ufeffb", false}, {"é ü ñ", true}, {"a\u00a0b", true},
+	},
+	// v0.19.0: a UUID of RFC 4122's variant, lowercase.
+	FormatUUIDRFC4122: {
+		{"00000000-0000-4000-8000-0000000000aa", true}, {"0a08bb91-090b-411f-95a0-45b6061bccc4", true}, {"0190f3c0-0000-7000-bfff-000000000000", true},
+		{"00000000-0000-0000-0000-000000000000", false}, // the nil UUID
+		{"00000000-0000-4000-0000-0000000000aa", false}, // variant 0
+		{"00000000-0000-9000-8000-0000000000aa", false}, // version 9
+		{"00000000-0000-4000-8000-0000000000AA", false}, {"alice", false}, {"", false}, {"00000000-0000-4000-8000-0000000000aa\n", false},
+	},
+	// v0.19.0: the name of an object as one URL path segment.
+	FormatK8sNameSegment: {
+		{"web-0", true}, {"system:node", true}, {"a", true}, {"Web.v1", true}, {"user@example.com", true}, {strings.Repeat("a", 253), true}, {strings.Repeat("a", 254), false},
+		{"", false}, {"-a", false}, {"a/b", false}, {"a b", false}, {"a?x=y", false}, {"a%2fb", false}, {"a;b", false}, {"a\n", false}, {"..", false}, {"a\x00", false},
+	},
+	// v0.19.0: an IP address.
+	FormatIPAddress: {
+		{"10.0.0.1", true}, {"203.0.113.7", true}, {"2001:db8::1", true}, {"::1", true}, {"::ffff:10.0.0.1", true},
+		{"fe80::1%eth0", false}, {"10.0.0.1/8", false}, {"10.0.0", false}, {"256.0.0.1", false}, {"evil.example", false}, {"", false}, {" 10.0.0.1", false}, {"10.0.0.1\n", false},
+	},
+	// v0.19.0: a container name.
+	FormatDNSLabel: {
+		{"app", true}, {"sidecar-1", true}, {"a", true}, {strings.Repeat("a", 63), true},
+		{strings.Repeat("a", 64), false}, {"App", false}, {"a_b", false}, {"-a", false}, {"a-", false}, {"a.b", false}, {"", false}, {"a\n", false}, {"alice@example.com", false},
+	},
 	FormatK8sNamespace: {
 		{"example-ns", true}, {"a", true}, {strings.Repeat("a", 63), true},
 		{strings.Repeat("a", 64), false}, {"Example", false}, {"-ns", false}, {"ns-", false}, {"a.b", false}, {"", false}, {"ns\n", false},
@@ -150,6 +214,22 @@ func TestFormats_CheckAndTheExportsAgree(t *testing.T) {
 			keysOf[k.Format] = append(keysOf[k.Format], k)
 		}
 	}
+	// A format a writer applies to a key beside the key's own (v0.19.0), by
+	// writer; keys without a format of their own are checked against it here.
+	writerFormat := map[string][]struct {
+		k KeySpec
+		w Writer
+	}{}
+	for _, k := range Keys() {
+		for _, w := range Writers() {
+			if f := k.Writers[w].Format; f != "" {
+				writerFormat[f] = append(writerFormat[f], struct {
+					k KeySpec
+					w Writer
+				}{k, w})
+			}
+		}
+	}
 	for _, f := range Formats() {
 		rows := formatCases[f]
 		if len(rows) == 0 {
@@ -198,7 +278,24 @@ func TestFormats_CheckAndTheExportsAgree(t *testing.T) {
 		if valid == 0 || invalid == 0 {
 			t.Errorf("format %s: %d valid and %d invalid rows; the table needs both", f, valid, invalid)
 		}
-		if len(keysOf[f]) == 0 {
+		for _, kw := range writerFormat[f] {
+			if kw.k.Format != "" {
+				continue // beside the key's own format: TestPAM_FreeTextIsBoundedAndHasNoControlCharacter
+			}
+			for _, row := range rows {
+				val := attribute.String(kw.k.Name, row.value)
+				if kw.k.Type == TypeStringSlice {
+					val = attribute.StringSlice(kw.k.Name, []string{row.value})
+				}
+				reported := slices.ContainsFunc(Check(kw.w, []attribute.KeyValue{val}), func(x Violation) bool {
+					return x.Key == kw.k.Name && (x.Reason == ReasonBadFormat || x.Reason == ReasonEmpty)
+				})
+				if reported == row.valid {
+					t.Errorf("Check(%s) on %s = %q: reports it %v, but the validators say valid %v", kw.w, kw.k.Name, row.value, reported, row.valid)
+				}
+			}
+		}
+		if len(keysOf[f]) == 0 && len(writerFormat[f]) == 0 {
 			t.Errorf("format %s: no key declares it, so Check never applies it", f)
 		}
 	}
