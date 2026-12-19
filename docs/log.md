@@ -10,24 +10,48 @@ timestamp: 2026-12-19T00:00:00Z
 # Log
 
 - **2026-12-19**: v0.22.0. Additive: no content hash changes and
-  `schema_version` stays `"1"`; no other writer's judgement changes.
+  `schema_version` stays `"1"`; no other writer's judgement changes, and no
+  record of the request, gateway, action or controller writer.
   - pam: the denial reason `path_not_canonical` (the proxy refused a path
     that has an empty segment, a `.` or `..` segment, or a percent-encoded `/`
     or `.`), on `pam.request` and `pam.stream` and not on `pam.replay`, with
     the shape of the other refusals before a stream (denied only; no stream
     id, content, duration or status). A `pam.stream` refused for it does not
     need a subresource.
-  - The schema now evaluates the twenty-five conditions of pam: the
-    twenty-four of v0.19.0 and `pam_reason_contradicts_path` (the denial
-    reason says the path is not canonical and the record's own `url.path` is).
   - `audit.CanonicalPath` and `audit.NonCanonicalPathExpressions`: the one
     definition of a canonical path, used by the path reader and by the live
     SQL. The reader derives nothing from a path that is not canonical, where
-    it collapsed `//` before; condition `pam_path_contradicts_record` now also
-    refuses an answered record whose `url.path` is not canonical, and the new
-    condition `pam_reason_contradicts_path` refuses a `path_not_canonical`
-    denial whose `url.path` is canonical.
-
+    it collapsed `//` before.
+  - The schema now evaluates the twenty-five conditions of pam: the
+    twenty-four of v0.19.0 and `pam_reason_contradicts_path` (a
+    `path_not_canonical` denial whose `url.path` is canonical is refused).
+    `pam_path_contradicts_record` also refuses an answered record whose
+    `url.path` is not canonical, and has one equivalence: a denied record
+    that names the subresource `proxy` on a path in the deprecated
+    `/api/{version}/proxy/...` form (which RequestInfo reads as verb `proxy`
+    with no subresource, and the reader still does) does not contradict it,
+    because both forms reach the API server's proxy handler; on a record that
+    was not denied it does.
+  - A deliberate, narrow exception to the rule that a minor release never makes
+    a previously valid record invalid, of the same kind as v0.20.0's. Under
+    v0.19.0 the pam reader collapsed an empty segment, took `.` and `..` as
+    names, and decoded an encoded `/` or `.`, so an answered pam record whose
+    `url.path` had such a part, and named the object the collapsed or decoded
+    path gave, was valid. Now an answered pam record whose `url.path` is not
+    canonical is not: `Check` reports `url.path` `unexpected`. Nothing else
+    about it changes: a path that is canonical, with one trailing slash, a
+    prefix or any other escape, is read as before. The exception applies only
+    where no released writer has records that fail it: pam is new in v0.19.0
+    (tagged 2026-12-19), and its only writer, the agp PAM hop
+    (agentgateway-policies#266), is unreleased, so no pam record exists
+    outside tests.
+  - Compatibility: for the generated corpus of `testdata/v0.19.0/differential.txt`,
+    `Check`, `RequiredKeys`, the gap markers and `Emit` are identical to
+    v0.19.0's for every record that does not use a new value, key or action,
+    and, for the pam writer only, that does not carry a `url.path` that is not
+    canonical (the one change above: exactly one record of the corpus, the one whose `url.path` is `https://example.com/a`, and the test asserts that count). `path_not_canonical` is a value, not a
+    key: it is not in the corpus's pool of values, so the corpus draws exactly
+    what it drew before and never uses it.
 - **2026-12-19**: v0.21.0 (additive). A new optional key, `krateo.audit.membership.group`
   (`Event.MembershipGroup`, `audit.KeyMembershipGroup`): the group an action
   added the affected user to, or removed them from, as its full path

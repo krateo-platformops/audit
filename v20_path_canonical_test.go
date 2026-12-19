@@ -172,3 +172,36 @@ func TestPAM_LegacyProxyPathAndTheSubresourceProxy(t *testing.T) {
 	}
 	runRecs(t, recs)
 }
+
+// Records that conformed under v0.19.0: an answered pam request whose path,
+// once the reader collapsed the slashes or decoded it, named the object the
+// record names. They are refused now exactly when the path is not canonical,
+// and each canonical spelling beside them still conforms.
+func TestPAM_ARecordThatConformedBeforeIsRefusedOnlyForANonCanonicalPath(t *testing.T) {
+	const base = "/api/v1/namespaces/tenant-a/pods/web-0"
+	var recs []rec
+	for p, canonical := range map[string]bool{
+		base:                      true,
+		base + "/":                true,
+		"/k8s/clusters/c1" + base: true,
+		"/api/v1/namespaces/tenant-a/pods/%77eb-0": true,
+		"//api/v1/namespaces/tenant-a/pods/web-0":  false,
+		"/api/v1//namespaces/tenant-a/pods/web-0":  false,
+		"/api/v1/namespaces/tenant-a//pods/web-0":  false,
+		"/api/v1/namespaces/tenant-a/pods//web-0":  false,
+		base + "//": false,
+		"/api/v1/namespaces/tenant-a/pods/./web-0":    false,
+		"/api/v1/namespaces/tenant-a/pods/x/../web-0": false,
+		"/api/v1/namespaces/tenant-a/pods/web%2d0":    true,
+		"/api/v1/namespaces/tenant-a/pods/web%2e0":    false,
+		"/api/v1/namespaces/tenant-a/pods%2fweb-0":    false,
+		"/api/v1/namespaces/tenant-a/pods%2Fweb-0":    false,
+	} {
+		want := "OK"
+		if !canonical {
+			want = "url.path:unexpected"
+		}
+		recs = append(recs, rec{"an answered request, path " + p, "req", mod{set: map[string]any{"url.path": p}}, want})
+	}
+	runRecs(t, recs)
+}

@@ -1153,6 +1153,10 @@ valid except one that carried a path that is not canonical (below), which
   forms reach the API server's proxy handler. Naming any other subresource
   is refused as before, and so is a record that was not denied (a success or
   a failure) that names `proxy` on a path in the deprecated form.
+- **A deliberate exception** to "a release never makes a valid record
+  invalid", stated in docs/log.md: an answered pam record whose `url.path`
+  is not canonical was valid under v0.19.0 when it named what the collapsed
+  or decoded path gave, and is not now. pam has no released writer.
 
 ## Testing a writer
 
