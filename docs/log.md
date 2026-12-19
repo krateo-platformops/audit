@@ -105,7 +105,10 @@ timestamp: 2026-12-17T00:00:00Z
     own value is refused, then the keys refused only for the shape of the
     record, and never one governed by a key it omitted, so no valid recording
     reference is lost to an unrelated bad field; the record is written with
-    the gap marked. A `pam.request` is never a watch, a `pam.replay` is a
+    the gap marked. `EmitChecked` is `Emit` that returns an `*EmitError` (keys
+    and reasons, never a value) when a strict writer omitted a key or wrote a
+    record that does not conform beyond a gap; `Emit` is unchanged, and a
+    writer that is not strict always gets nil. A `pam.request` is never a watch, a `pam.replay` is a
     read (verb `get`, method `GET`, and a UUID in its path is its session's),
     and the open record of an exec, attach or portforward stream that
     succeeded has status 101. The verb and status tables are in Go and the

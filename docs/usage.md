@@ -893,9 +893,7 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   `content_object_key`, `content_hash`, `grant_id`, ...) and by the
   standalone marker `refused_value` when it has none. The record then may not
   conform: `Check` reports the omitted key `incomplete` or `missing`, and
-  a key kept for that reason `unexpected`, never a bad value; a caller that
-  must not write a record that does not conform checks it (`audit.Check`) and
-  fails closed. The LogRecord
+  a key kept for that reason `unexpected`, never a bad value. The LogRecord
   body of a pam record is built by Emit from the record (action, phase, verb,
   outcome, denial reason, status), and `Event.Message` is ignored, so a
   command line cannot reach the log through it. Emit keeps its other
@@ -906,22 +904,24 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   writer. Test an emit site with
   `audittest.AssertConformant(t, audit.WriterPAM, r)`,
   `AssertRequiredKeysDetected` and `AssertEnumsDetected`.
-  An Emitter that does not declare
-  `WriterPAM` but is given pam fields still writes the record, with the v0.3
-  keys, and marks it `writer` in `krateo.audit.incomplete`: declare the
-  writer. Test an emit site with
-  `audittest.AssertConformant(t, audit.WriterPAM, r)`,
-  `AssertRequiredKeysDetected` and `AssertEnumsDetected`.
   An `Emitter` that does not declare the pam writer is not strict, even when
-  it is given pam fields: it writes what it is given, as before. `Emit`
-  checks a record against pam's rules by one fixpoint: it drops a key, runs
-  `Check` again, and repeats until `Check` reports only a missing or
-  incomplete key.
+  it is given pam fields: it writes what it is given, as before.
+- **A strict consumer calls `EmitChecked` and fails closed.**
+  `EmitChecked(ctx, ev) error` runs exactly the code of `Emit` and writes the
+  same record; `Emit` discards what `EmitChecked` returns and its signature
+  and behaviour are unchanged. For a strict writer the error is non-nil
+  (an `*audit.EmitError`) when a key was refused and omitted, or when the
+  record written does not conform for a reason other than a gap (`missing`,
+  `incomplete`). The error names keys and reasons and never a value: a refused
+  value may be the secret. The record is written all the same, with the gap
+  marked. A consumer that must not serve on a record that does not conform
+  calls `EmitChecked` and fails the request closed on a non-nil error. For a
+  writer that is not strict `EmitChecked` always returns nil in this release:
+  nil there does not mean the record conforms, it means nothing was checked;
+  run `audit.Check` for that.
   `auditschema check -writer pam` only verifies records already written; it
   is not a way to write them. `auditschema sql` generates the live queries
-  for the scope
-  `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit`
-  (pam-hop).
+  for a scope (see the coverage table for the scope a consumer uses).
 - **Population scopes.** A scope is a module path under an organisation the
   schema lists (`audit.ScopeOrgs()`: `github.com/krateo-platformops`,
   `github.com/krateo-agentiko`) and ends in `/audit`; only a population

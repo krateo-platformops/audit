@@ -442,8 +442,54 @@ func New(logger log.Logger, opts ...Option) *Emitter {
 //     per process at WARN, and the record stays emitted. A nil Emitter or
 //     logger, or a disabled logger, marks and counts nothing.
 func (e *Emitter) Emit(ctx context.Context, ev Event) {
+	_ = e.emit(ctx, ev)
+}
+
+// EmitChecked is Emit that says whether anything was refused (v0.19.0). It runs
+// the same code and writes the same record, and returns what Emit discards.
+//
+// For a strict writer (StrictEmit) it returns a non-nil *EmitError when Emit
+// omitted a key it refused, or when the record it wrote does not conform for a
+// reason other than a gap (missing, incomplete): a consumer that must not
+// serve on a record that does not conform fails the request closed on it. The
+// record is written all the same, with the gap marked, so the refusal leaves a
+// trace. The error names keys and reasons and never a value: a refused value
+// may be the secret.
+//
+// For a writer that is not strict it always returns nil in this release. nil
+// there does not mean the record conforms: it means nothing was checked; run
+// Check for that.
+func (e *Emitter) EmitChecked(ctx context.Context, ev Event) error {
+	return e.emit(ctx, ev)
+}
+
+// EmitError is what EmitChecked returns for a strict writer's record that had
+// a key refused or does not conform: the keys Emit omitted and the violations
+// of the record as written, other than gaps. Keys and reasons, never values.
+type EmitError struct {
+	Writer     Writer
+	Omitted    []string
+	Violations []Violation
+}
+
+func (e *EmitError) Error() string {
+	var parts []string
+	if len(e.Omitted) > 0 {
+		parts = append(parts, "omitted "+strings.Join(e.Omitted, ", "))
+	}
+	if len(e.Violations) > 0 {
+		vs := make([]string, len(e.Violations))
+		for i, v := range e.Violations {
+			vs[i] = v.Key + ": " + string(v.Reason)
+		}
+		parts = append(parts, "does not conform: "+strings.Join(vs, ", "))
+	}
+	return "audit: strict writer " + string(e.Writer) + " refused a value: " + strings.Join(parts, "; ")
+}
+
+func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	if e == nil || e.logger == nil {
-		return
+		return nil
 	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
 	if dry, ok := e.dryRun(ev, attrs); ok {
@@ -471,6 +517,18 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 		attrs = append(attrs, attribute.String(KeyIncomplete, strings.Join(markers, ",")))
 		for _, m := range markers {
 			e.incomplete.Add(ctx, 1, metric.WithAttributes(attribute.String("marker", m)))
+		}
+	}
+	var result error
+	if StrictEmit(e.writer) {
+		var bad []Violation
+		for _, v := range Check(e.writer, attrs) {
+			if v.Reason != ReasonMissing && v.Reason != ReasonIncomplete {
+				bad = append(bad, v)
+			}
+		}
+		if len(refused) > 0 || len(bad) > 0 {
+			result = &EmitError{Writer: e.writer, Omitted: slices.Clone(refused), Violations: bad}
 		}
 	}
 	for i, kv := range attrs {
@@ -504,12 +562,13 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 	handed := e.logger.Enabled(ctx, log.EnabledParameters{Severity: rec.Severity(), EventName: EventName})
 	e.logger.Emit(ctx, rec)
 	if !handed {
-		return
+		return result
 	}
 	if reason := markRecorded(ctx); reason != "" {
 		e.unattached.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
 		warnUnattached(reason)
 	}
+	return result
 }
 
 // dryRun is the krateo.audit.dry_run value Emit writes, if any: true whenever

@@ -147,7 +147,10 @@ func subresourceFits(present map[string]attribute.Value) bool {
 //     came from the method and the query (a GET or HEAD with no name, which
 //     is a list, or a watch with `?watch=true`), so the path ends at the
 //     collection, the record's verb is list or watch, and the path does not
-//     carry the deprecated `/watch/` or `/proxy/` form.
+//     carry the deprecated `/watch/` or `/proxy/` form. Source:
+//     requestinfo.go of kubernetes/kubernetes at tag v1.31.0, where the name
+//     is taken from a metadata.name field selector only for a GET or HEAD
+//     that becomes list or watch.
 func pathContradicts(present map[string]attribute.Value) bool {
 	if replayNamesOtherSession(present) {
 		return true

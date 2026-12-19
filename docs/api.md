@@ -26,6 +26,7 @@ const (
 
 func New(logger log.Logger, opts ...Option) *Emitter
 func (e *Emitter) Emit(ctx context.Context, ev Event) // nil-safe
+func (e *Emitter) EmitChecked(ctx context.Context, ev Event) error // v0.19.0: Emit that reports a strict writer's refusal (*EmitError: keys and reasons, never values); nil always for a writer that is not strict
 
 func WithActor(username string, class Class) Option // the actor of every record whose Event names none
 func WithWriter(w Writer) Option                    // which writer class's gaps Emit marks, and whether it writes dry_run=false
