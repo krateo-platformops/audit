@@ -1,7 +1,7 @@
 ---
 type: Usage
 title: audit — usage
-description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0, v0.18.0 and v0.19.0, testing a writer against the schema, and checking the live table.
+description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0, v0.18.0, v0.19.0 and v0.20.0, testing a writer against the schema, and checking the live table.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, usage]
 timestamp: 2026-12-17T00:00:00Z
@@ -1009,7 +1009,92 @@ and every record an earlier release wrote stays valid. `schema_version` stays
 
 ## Adopting v0.20.0
 
-v0.20.0 is additive: a plain bump changes no record, no content hash and no
+v0.20.0 is additive: a plain bump changes no record and no content
+hash, and every record an earlier release wrote stays valid, `invalid_request`
+records included. `schema_version` stays `"1"`. It is the grant exchange and
+the token exchange of authn (authn#226).
+
+- **Two action literals**, the request writer's: `audit.ActionGrantExchange`
+  (`grant.exchange`: a credential is exchanged for one bound to an approved
+  grant) and `audit.ActionTokenExchange` (`token.exchange`: a person's own
+  fresh credential is exchanged for a short token bound to one configured
+  audience, with no delegation and no mapping object). A grant is an approval
+  object that authorises privileged access. Each has its own literal, so a
+  reader tells them apart from each other and from a delegated-token exchange,
+  whose records keep `authn.delegate`. `Check` enforces no `krateo.action`
+  value on the request writer; the literals are registered in
+  `docs/schema.md`.
+- **Seven denial reasons**, the request writer's, each on a denied record with
+  no status code (no authority answered; authn issues the credential itself):
+  `audit.DenialReasonGrantNotFound`, `GrantExpired`, `GrantRevoked`,
+  `GrantNotActive`, `GrantNotApproved`, `RequesterMismatch` and
+  `CredentialGrantMismatch`. The last four are pam's too, with the same names
+  and meanings; they were `bad-enum` on the request writer and are now valid
+  there: one vocabulary for both writers. At a grant exchange the four reasons grant_not_found,
+  grant_revoked, grant_expired and grant_not_active do not overlap, and the
+  checks run in the order requester, revocation, expiry, state, approval, so a
+  grant that fails several reports the first; the full sentence is in
+  `schema/v1.yaml`. A writer that has recorded these as `invalid_request` moves
+  to the specific reason in its own release; both stay valid.
+- **The approver**, `audit.Event.ApproverUserName` ->
+  `krateo.audit.approver.user.name` (identity). The approver's username, never
+  a display name, of format `printable_text` (1 to 1000 characters, no control
+  or format character; the format pam's `user.name` has). The request writer
+  only, and only on a `grant.exchange` record that succeeded or that was
+  refused as `grant_not_approved`; on any other record `Check` reports it
+  `unexpected`, and on any other writer `not-for-writer`. On
+  `grant_not_approved` write it only for a self-approval (the approver is the
+  requester), and leave it out when nobody approved. `Emit` omits a value that
+  is not of its format and names the marker `approver` in
+  `krateo.audit.incomplete`; the request writer is not strict, so nothing else
+  about the record changes. **Required on a `grant.exchange` success** (an
+  exchanged grant was approved, so its approver is known), or omitted and
+  marked `approver`; optional on a `grant_not_approved` refusal. This is the
+  one point where a record authn writes today stops conforming: authn's
+  printed success set (31 keys) has no approver, so `Check` reports it
+  `missing` until authn adopts this release and writes the key.
+- **The token exchange's audience.** On a `token.exchange` record that issued
+  its token, `krateo.audit.token.audience` is the one audience issued, as
+  v0.15.0 already holds it for a delegated token: a single value of format
+  `token_audience`, never a list, and only on a success. **Required on a
+  `token.exchange` success**, or omitted and marked `audience`
+  (`audit.MarkerAudience`); every other action's rule is as before. No
+  existing record carries `token.exchange`, so this tightens nothing that
+  exists.
+
+## Adopting v0.21.0
+
+Additive: a plain bump changes no record and no content hash, and a record the
+controller writer emits today stays valid.
+
+- **What it is.** `krateo.audit.membership.group` (`Event.MembershipGroup`)
+  names the group a user was added to, or removed from, as its full path
+  (`/org-a/dev`). It is identity data (never in a span or an ordinary log), and
+  is the controller writer's only.
+- **The two actions.** `audit.ActionMembershipJoin` (`membership.join`: a user
+  was added to a group) and `audit.ActionMembershipLeave` (`membership.leave`:
+  a user was removed from one). The key is allowed on those two actions and
+  refused on every other (`unexpected`). On them the controller writer SHOULD
+  write it, and a later release may require it. In this release it is
+  optional: a `membership.join` or `membership.leave` record without it
+  conforms, and Emit does not mark an absent group.
+- **The format.** A full path: a leading `/`, non-empty segments, no trailing
+  `/`, no `//`, valid UTF-8, at most 1000 characters, and no control, format
+  (soft hyphen, zero-width, bidirectional and tag characters) or line or
+  paragraph separator character. Nested paths, spaces and letters of any
+  script are fine. Validate with `audit.ValidGroupPath` before you set the
+  field. A value that is present but not a full path is omitted by Emit, never
+  written repaired, and the marker `membership_group` (valid on controller
+  records only) names the gap.
+- **Not strict.** The controller writer is not strict: Emit writes a group that
+  `Check` would refuse (on an action other than the two, `Check` reports it
+  `unexpected`), and a misspelt action literal (`membership.Join`) silently
+  drops the condition, since the match is exact. Test your records with
+  `audit.Check`.
+
+## Adopting v0.22.0
+
+v0.22.0 is additive: a plain bump changes no record, no content hash and no
 other writer's judgement, and every record an earlier release wrote stays
 valid except one that carried a path that is not canonical (below), which
 `Check` now reads differently. `schema_version` stays `"1"`.

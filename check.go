@@ -416,6 +416,8 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondKeptExistingValue:
 		r, ok := present.Get(KeyDenialReason)
 		return ok && r.Type() == attribute.STRING && r.AsString() == DenialReasonKeptExistingValue, true
+	case CondMembershipChange:
+		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave), true
 	case CondPublicActor:
 		c, ok := present.Get(KeyActorClass)
 		return ok && c.Type() == attribute.STRING && c.AsString() == string(ClassPublic), true
@@ -475,6 +477,19 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return subresourceIs(present, "exec", "attach") && strings.HasSuffix(k, ".pfwd") || subresourceIs(present, "portforward") && strings.HasSuffix(k, ".cast"), true
 	case CondPAMContainerTarget:
 		return subresourceIs(present, "exec", "attach", "log"), true
+	case CondGrantExchangeApproved:
+		return actionIs(present, ActionGrantExchange) && strOf(present, KeyOutcome) == OutcomeSuccess, true
+	case CondAudienceExchangeIssued:
+		return actionIs(present, ActionTokenExchange) && strOf(present, KeyOutcome) == OutcomeSuccess, true
+	case CondGrantExchangeApprover:
+		if !actionIs(present, ActionGrantExchange) {
+			return false, true
+		}
+		o, ok := present.Get(KeyOutcome)
+		if ok && o.Type() == attribute.STRING && o.AsString() == OutcomeSuccess {
+			return true, true
+		}
+		return strOf(present, KeyDenialReason) == DenialReasonGrantNotApproved, true
 	case CondIssuedOrAudienceRefused:
 		o, ok := present.Get(KeyOutcome)
 		if ok && o.Type() == attribute.STRING && o.AsString() == OutcomeSuccess {

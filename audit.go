@@ -131,6 +131,13 @@ type Event struct {
 	OnBehalfOf string // krateo.audit.on_behalf_of.user.name: a delegated token's sub
 	Delegation []Link // krateo.audit.delegation: the act chain, outermost first, ending with the subject
 
+	// ApproverUserName is the username of the person who approved the grant a
+	// grant.exchange record is about -> krateo.audit.approver.user.name. Never a
+	// display name. Emit writes it only when it is of format printable_text; a
+	// malformed value is omitted and the marker approver is named in
+	// krateo.audit.incomplete.
+	ApproverUserName string
+
 	ImpersonatedUser  string   // krateo.audit.impersonated_user.name
 	ImpersonatedRoles []string // krateo.audit.impersonated_user.roles
 
@@ -162,6 +169,13 @@ type Event struct {
 	// it): only with DenialReason DenialReasonKeptExistingValue, one record
 	// per key, never a value.
 	AuthorizationKey string
+	// MembershipGroup is the group the action added the affected user to or
+	// removed them from, as its full path (krateo.audit.membership.group):
+	// the record names the group itself, whether or not the object that
+	// asked for the change still exists. Written only when it is of format
+	// group_path (ValidGroupPath); otherwise omitted and marked. Only on the
+	// actions ActionMembershipJoin and ActionMembershipLeave.
+	MembershipGroup string
 	// IdentityClaim is the verified identity's claim on a sign-in record
 	// (krateo.audit.identity.claim, v0.15.0): authn's
 	// storage.EncodeClaim(strategy, issuer, subject), built after the
@@ -502,6 +516,19 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		attrs, refused = strictAttributes(e.writer, attrs)
 	}
 	markers := missingMarkers(e.markingWriters(attrs), attrs)
+	if ev.MembershipGroup != "" && !ValidGroupPath(ev.MembershipGroup) &&
+		(ev.Action == ActionMembershipJoin || ev.Action == ActionMembershipLeave) &&
+		(e.writer == "" || MarkerAllowed("membership_group", e.writer)) {
+		// A group the Event names that is not a full path: omitted above, and
+		// the gap is named. An absent group is no gap (the key is optional).
+		markers = insertMarker(markers, "membership_group")
+	}
+	if ev.Action == ActionGrantExchange && ev.ApproverUserName != "" && !ValidPrintableText(ev.ApproverUserName) && (e.writer == "" || MarkerAllowed(MarkerApprover, e.writer)) {
+		// A malformed approver is left out; the gap is named only where the key
+		// could be required (a grant.exchange record). On any other action the
+		// value is simply not written.
+		markers = insertMarker(markers, MarkerApprover)
+	}
 	if e.writer != WriterPAM && ev.hasPAMFields() {
 		// pam fields, but not the pam writer's rules: nothing withheld the v0.3
 		// keys and no gap of pam's own was marked. Say so.
@@ -656,6 +683,9 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	}
 	add(KeyLegacyEndUserID, ev.EndUserID)
 	add(KeyOnBehalfOf, ev.OnBehalfOf)
+	if ValidPrintableText(ev.ApproverUserName) {
+		add(KeyApproverUserName, ev.ApproverUserName)
+	}
 	strs(KeyDelegation, delegation(ev.Delegation))
 	add(KeyImpersonatedUser, ev.ImpersonatedUser)
 	strs(KeyImpersonatedRoles, ev.ImpersonatedRoles)
@@ -671,6 +701,10 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyDenialReason, ev.DenialReason)
 	add(KeyCheckResult, ev.CheckResult)
 	add(KeyAuthorizationKey, ev.AuthorizationKey)
+	// Only a full path; a value that is not one is omitted and marked by emit.
+	if ValidGroupPath(ev.MembershipGroup) {
+		add(KeyMembershipGroup, ev.MembershipGroup)
+	}
 	// The claim and the audience only when they are of their formats: Emit
 	// never writes a value its own Check refuses, and a malformed requested
 	// audience is recorded without the value.
@@ -1120,7 +1154,7 @@ func keyProbes(k string) []attribute.Value {
 		}
 	}
 	if k == KeyAction {
-		add(ActionPAMRequest, ActionPAMStream, ActionPAMReplay)
+		add(ActionPAMRequest, ActionPAMStream, ActionPAMReplay, ActionMembershipJoin, ActionMembershipLeave)
 	}
 	if k == KeyObjectSubresource {
 		add(streamSubresources...)

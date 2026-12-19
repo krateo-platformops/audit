@@ -252,8 +252,8 @@ func TestCheck_TokenAudience(t *testing.T) {
 	for _, w := range Writers() {
 		r := k.Writers[w]
 		if w == WriterRequest {
-			if r.Level != LevelConditional || r.Check != "" || len(r.Values) != 0 {
-				t.Errorf("request: %+v, want conditional on what the record can't show, bounded by format only", r)
+			if r.Level != LevelConditional || r.Check != CondAudienceExchangeIssued || !r.Markable || len(r.Values) != 0 {
+				t.Errorf("request: %+v, want conditional, required (or marked) on a token.exchange success only, bounded by format", r)
 			}
 		} else if w == WriterPAM {
 			if r.Level != LevelConditional || r.Check != CondIssuedOrAudienceRefused || len(r.Values) != 0 {

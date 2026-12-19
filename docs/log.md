@@ -4,12 +4,12 @@ title: audit — log
 description: Curated history of the audit package.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, log]
-timestamp: 2026-12-17T00:00:00Z
+timestamp: 2026-12-19T00:00:00Z
 ---
 
 # Log
 
-- **2026-12-19**: v0.20.0. Additive: no content hash changes and
+- **2026-12-19**: v0.22.0. Additive: no content hash changes and
   `schema_version` stays `"1"`; no other writer's judgement changes.
   - pam: the denial reason `path_not_canonical` (the proxy refused a path
     that has an empty segment, a `.` or `..` segment, or a percent-encoded `/`
@@ -28,6 +28,94 @@ timestamp: 2026-12-17T00:00:00Z
     condition `pam_reason_contradicts_path` refuses a `path_not_canonical`
     denial whose `url.path` is canonical.
 
+- **2026-12-19**: v0.21.0 (additive). A new optional key, `krateo.audit.membership.group`
+  (`Event.MembershipGroup`, `audit.KeyMembershipGroup`): the group an action
+  added the affected user to, or removed them from, as its full path
+  (`/org-a/dev`). It is identity-bearing (`identity: true`: never in a span
+  or an ordinary log).
+  - Two generic action literals: `membership.join` (a user was added to a
+    group) and `membership.leave` (a user was removed from one)
+    (`audit.ActionMembershipJoin`, `audit.ActionMembershipLeave`), and the
+    condition `membership_change` that holds on them. The key is allowed only
+    on them (`only_when: membership_change`, else `unexpected`) and is
+    optional for the controller writer there: a record of those actions
+    without it conforms, writers SHOULD write it, and a later release may
+    require it (`request`, `action`, `gateway` and `pam` are
+    `not_applicable`; widening later is additive).
+  - A new format, `group_path` (`audit.ValidGroupPath`, `audit.FormatGroupPath`):
+    `/` and non-empty segments (no trailing `/`, no `//`), valid UTF-8, 1000
+    characters at most (the bound `printable_text` and `url_path` already
+    use), and no control, format or line or paragraph separator character. A
+    value of another form is `bad-format` (`invalid-utf8` for invalid UTF-8)
+    in `Check`.
+  - A new marker, `membership_group`, valid on controller records only (on
+    any other writer's record it is `bad-format`, as before). `Emit` omits a
+    group that is present but not a full path, never writes a repaired form,
+    and marks the gap with it, on the two literals. An absent group is not a
+    gap and is not marked. The controller writer is not a strict writer: it
+    gets the format through `Check`, as before.
+  - What changes in `Emit` output: only a record whose action is one of the
+    two literals, and only by the marker `membership_group` when its
+    `MembershipGroup` is present and invalid (a controller or writer-less
+    Emitter); with the group valid or absent the record is the same as
+    before plus the key if written. Nothing else changes: no record of an
+    earlier release, no other action, no other writer, and no content hash.
+- **2026-12-19**: v0.20.0. The grant exchange and the token exchange of authn
+  (authn#226). Additive: no record of an earlier release changes, and no
+  content hash; `schema_version` stays `"1"`.
+  - The request writer gains seven denial reasons, denied records only and
+    never beside a status code: `grant_not_found`, `grant_expired`,
+    `grant_revoked`, `grant_not_active`, `grant_not_approved`,
+    `requester_mismatch` and `credential_grant_mismatch` (four are pam's too,
+    with the same names and meanings). A grant is an approval object that
+    authorises privileged access; the schema states how the first four are told
+    apart and in which order the checks run.
+  - Two `krateo.action` literals, the request writer's: `grant.exchange` and
+    `token.exchange`, each its own literal, so a reader tells them apart from
+    each other and from `/delegate` records, which keep theirs. They are
+    registered in `docs/schema.md`.
+  - The four reasons shared with pam (`grant_not_active`, `grant_not_approved`,
+    `requester_mismatch`, `credential_grant_mismatch`) were `bad-enum` on the
+    request writer and are now valid there: one vocabulary for both writers.
+  - A new key, `krateo.audit.approver.user.name` (`Event.ApproverUserName`,
+    identity): the approver's username, of format `printable_text`, the
+    request writer's only, and only on a `grant.exchange` that succeeded or was
+    refused as `grant_not_approved` (the condition `grant_exchange_approver`).
+    It is required on a `grant.exchange` success (condition
+    `grant_exchange_approved`), or omitted and marked `approver`; optional on
+    `grant_not_approved`. `Emit` omits a malformed value and names the marker.
+    authn's printed success set has no approver, so it stops conforming on that
+    one point until authn writes it.
+  - `krateo.audit.token.audience` is required (or omitted and marked the new
+    marker `audience`) on a `token.exchange` success (condition
+    `audience_exchange_issued`): the one audience issued. Every other action's
+    rule is as before; no existing record carries `token.exchange`.
+  - A deliberate, narrow exception to the rule that a minor release never makes
+    a previously valid record invalid. Under v0.18.0 and v0.19.0 the action
+    literal of a request record was free, so a record with action
+    `grant.exchange` or `token.exchange` was valid without the approver or the
+    audience. Now two shapes are not: a `grant.exchange` success without
+    `krateo.audit.approver.user.name`, and a `token.exchange` success without
+    `krateo.audit.token.audience` (each unless marked `approver` or `audience`).
+    An exchange success always has an approver and an audience; they are
+    required so the record proves who approved and for whom the token is. The
+    exception applies only where no released writer has records that fail it:
+    `grant.exchange` first appears in authn 0.74.0 (tagged 2026-12-19), which
+    writes it only when its privileged-access credentials namespace is set; no
+    earlier release carries it, and the only running cluster has no such
+    setting. `token.exchange` is written by authn 0.75.0 (tagged 2026-12-19),
+    off by default and set nowhere, and every success it writes carries the one
+    issued audience (a denial sets it only for `audience_not_allowed`), so the
+    audience requirement fails none of its records. The approver requirement is
+    the one authn adopts in its next release.
+  - The markers `approver` and `audience` are valid only on the request writer
+    (any other writer that lists one gets `bad-format` on the marker list).
+  - Compatibility: for a generated corpus, `Check`, `RequiredKeys` and the gap
+    markers of every record that does not use a new value, key or action, and `Emit`'s
+    output for each writer and for a writer-less `Emitter` (for events that do
+    not use the two new literals), are identical to
+    v0.19.0's (`testdata/v0.19.0/differential.txt`); records authn writes today,
+    with `invalid_request` as the reason, stay valid.
 - **2026-12-17**: v0.19.0. Additive: no record of an earlier release
   changes, and no content hash; `schema_version` stays `"1"`.
   - A new writer class, `pam` (`audit.WriterPAM`), for the privileged-access

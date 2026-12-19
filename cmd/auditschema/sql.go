@@ -41,6 +41,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPAMRefusedBeforeStream: "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.RefusalsBeforeAStream()) + ")",
 	audit.CondPAMAnswered:            pamAnsweredSQL,
 	audit.CondPAMRecordedStream:      pamRecordedStreamSQL,
+	audit.CondMembershipChange:       "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + ")",
 	audit.CondPAMServedReplay:        pamServedReplaySQL,
 	audit.CondPAMSession:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + " AND " + pamNotRefusedBeforeStreamSQL + "))",
 	audit.CondPAMSessionRequired:     "((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + " AND " + pamNotRefusedBeforeStreamSQL + ") OR " + pamServedReplaySQL + ")",
@@ -73,6 +74,10 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPAMContainerTarget: "(" + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach', 'log'))",
 	audit.CondIssuedOrAudienceRefused: "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
 		" OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonAudienceNotAllowed) + ")",
+	audit.CondGrantExchangeApproved:  "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantExchange) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondAudienceExchangeIssued: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionTokenExchange) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondGrantExchangeApprover: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantExchange) + " AND (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
+		" OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonGrantNotApproved) + "))",
 }
 
 // The pam conditions' pieces.

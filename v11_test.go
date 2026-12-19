@@ -113,6 +113,12 @@ var formatCases = map[string][]struct {
 		{"a\u0085b", false}, {"a\u009bb", false}, {"a\u2028b", false}, {"a\u2029b", false}, {"a\u202eb", false}, {"a\u2066b", false},
 		{"a\u200bb", false}, {"a\u200db", false}, {"a\u2060b", false}, {"a\ufeffb", false}, {"é ü ñ", true}, {"a\u00a0b", true},
 	},
+	// v0.21.0 (identity-lifecycle#100): the full path of a group.
+	FormatGroupPath: {
+		{"/org-a/dev", true}, {"/a", true}, {"/org a/dev team", true}, {"/日本語/é", true}, {"/" + strings.Repeat("a", 999), true}, {"/" + strings.Repeat("a", 1000), false},
+		{"dev", false}, {"org-a/dev", false}, {"/", false}, {"", false}, {" /a", false},
+		{"/a\x00b", false}, {"/a\nb", false}, {"/a\x7fb", false}, {"/a\u0085b", false}, {"/a\u200bb", false}, {"/a\u202eb", false}, {"/a\ufeffb", false},
+	},
 	// v0.19.0: a UUID of RFC 4122's variant, lowercase.
 	FormatUUIDRFC4122: {
 		{"00000000-0000-4000-8000-0000000000aa", true}, {"0a08bb91-090b-411f-95a0-45b6061bccc4", true}, {"0190f3c0-0000-7000-bfff-000000000000", true},
