@@ -529,7 +529,7 @@ These are the names pam-hop uses for them:
 - the refusals made before a stream (`subresource_not_allowed`,
   `upgrade_not_allowed`, `protocol_not_allowed`): the order pam-hop applies
   when more than one fits is subresource, then upgrade, then protocol; the
-  library does not enforce it. `path_not_canonical` (v0.20.0, a path with an
+  library does not enforce it. `path_not_canonical` (v0.22.0, a path with an
   empty segment, a `.` or `..` segment, or an encoded `/` or `.`) is a fourth
   of them; its place in that order is pam-hop's and is not stated here. The upgrade protocol `protocol_not_allowed`
   refuses is SPDY (a WebSocket upgrade is accepted);

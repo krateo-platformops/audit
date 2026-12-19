@@ -1368,7 +1368,7 @@ keys:
       #   Four refusals are made before any stream exists, and the boundary
       #   between them is the schema's; the order a proxy applies when more
       #   than one fits is not enforced here (docs/coverage.md has it):
-      #   path_not_canonical (v0.20.0): the request path is not in canonical
+      #   path_not_canonical (v0.22.0): the request path is not in canonical
       #   form: it has an empty segment (`//`), a `.` or `..` segment, or a
       #   percent-encoded `/` or `.` (`%2f`, `%2e`, in any case). One
       #   definition (audit.CanonicalPath) serves this reason, the checker

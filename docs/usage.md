@@ -850,9 +850,9 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   certificate does not match the token), `credential_grant_mismatch` (the
   Secret names another grant than the live one: a surviving credential
   presented for a re-created grant of the same name; security-relevant),
-  `delegation_refused` (the token carries `act`) and, since v0.20.0, a fourth
+  `delegation_refused` (the token carries `act`) and, since v0.22.0, a fourth
   refusal made before any stream existed, `path_not_canonical` (see Adopting
-  v0.20.0), beside three that are told apart by one boundary:
+  v0.22.0), beside three that are told apart by one boundary:
   `subresource_not_allowed` (the proxy does not allow this subresource,
   upgrade or not), `upgrade_not_allowed` (the proxy forwards no protocol
   upgrade on this request, whatever the protocol) and `protocol_not_allowed`

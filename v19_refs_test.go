@@ -44,7 +44,7 @@ func faults() []fault {
 		{"subresource", "", func(e *audit.Event) { e.Subresource = "Exec!" }},
 		{"object name", "", func(e *audit.Event) { e.ObjectName = "A B" }},
 		{"url path", "", func(e *audit.Event) { e.URLPath = "/x?q=1" }},
-		// v0.20.0: a path that is not canonical on an answered record, and a
+		// v0.22.0: a path that is not canonical on an answered record, and a
 		// legacy proxy path that derives no subresource. (A refusal reason on a
 		// record that was not denied, path_not_canonical or since v0.19.0
 		// subresource_not_allowed, takes the stream id of an open record with it,

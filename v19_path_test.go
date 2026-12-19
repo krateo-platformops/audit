@@ -18,7 +18,7 @@ func TestPAM_PathIsJudgedOnWhatKubernetesDerives(t *testing.T) {
 		{"a node proxy", "req", mod{set: map[string]any{"url.path": "/api/v1/nodes/n1/proxy/stats", "krateo.audit.object_ref.resource": "nodes", "krateo.audit.object_ref.name": "n1", "krateo.audit.object_ref.subresource": "proxy"}, del: []string{"k8s.namespace.name"}}, "OK"},
 		{"a trailing slash", "req", mod{set: path(pod + "/")}, "OK"},
 		{"a prefix", "req", mod{set: path("/k8s/clusters/c1" + pod)}, "OK"},
-		{"doubled slashes: not canonical, and the request was answered (v0.20.0; OK before)", "req", mod{set: path("//api/v1//namespaces/tenant-a/pods//web-0/")}, "url.path:unexpected"},
+		{"doubled slashes: not canonical, and the request was answered (v0.22.0; OK before)", "req", mod{set: path("//api/v1//namespaces/tenant-a/pods//web-0/")}, "url.path:unexpected"},
 		{"a get by name that is a list narrowed by a selector", "req", mod{set: map[string]any{"url.path": "/api/v1/namespaces/tenant-a/pods", "krateo.audit.verb": "list"}}, "OK"},
 		{"a watch narrowed to one name by a selector", "watch open", mod{set: map[string]any{"krateo.audit.object_ref.name": "web-0"}}, "OK"},
 		{"the legacy watch path", "watch open", mod{set: path("/api/v1/watch/namespaces/tenant-a/pods")}, "OK"},

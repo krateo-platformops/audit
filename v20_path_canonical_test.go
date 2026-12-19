@@ -20,7 +20,7 @@ func attrString(attrs []attribute.KeyValue, k, v string) bool {
 
 const notCanonical = "path_not_canonical"
 
-// path_not_canonical (v0.20.0): the proxy refused a request path that is not in
+// path_not_canonical (v0.22.0): the proxy refused a request path that is not in
 // canonical form, before it read anything else. The shape is the other
 // refusals before a stream: denied only, no stream id, content, duration or
 // status; valid on pam.request and pam.stream, not on pam.replay.

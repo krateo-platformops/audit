@@ -122,12 +122,12 @@ var nonCanonicalPathRegexps = func() []*regexp.Regexp {
 }()
 
 // NonCanonicalPathExpressions returns the RE2 expressions that define a path
-// that is not canonical (v0.20.0): a path is canonical when it matches none.
+// that is not canonical (v0.22.0): a path is canonical when it matches none.
 // They are what CanonicalPath applies, for the live SQL to apply the same.
 func NonCanonicalPathExpressions() []string { return slices.Clone(nonCanonicalPathExpressions) }
 
 // CanonicalPath reports whether a request path is in canonical form
-// (v0.20.0): the form in which every reader, the Kubernetes API server's and
+// (v0.22.0): the form in which every reader, the Kubernetes API server's and
 // a proxy's alike, takes it to name one thing. It is not canonical when it has
 //   - an empty segment (`//`, also doubled at the start or the end);
 //   - a `.` or a `..` segment;

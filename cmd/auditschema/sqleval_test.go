@@ -622,7 +622,7 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 			}
 		}
 	}
-	// A path that is canonical and one that is not (v0.20.0), on a record that
+	// A path that is canonical and one that is not (v0.22.0), on a record that
 	// was answered, one that was denied for the reason, for another, and one
 	// with no outcome, beside the object the path would derive.
 	for _, path := range []string{"/api/v1/namespaces/ns/pods/p", "/api/v1/namespaces/ns/pods/p/", "/api/v1/namespaces/ns/pods/p//exec", "//api/v1/pods", "/api/v1/namespaces/ns/pods/./p",
