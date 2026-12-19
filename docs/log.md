@@ -9,6 +9,33 @@ timestamp: 2026-12-17T00:00:00Z
 
 # Log
 
+- **next release**: the grant exchange and the token exchange of authn
+  (authn#226). Additive: no record of an earlier release changes, and no
+  content hash; `schema_version` stays `"1"`.
+  - The request writer gains seven denial reasons, denied records only and
+    never beside a status code: `grant_not_found`, `grant_expired`,
+    `grant_revoked`, `grant_not_active`, `grant_not_approved`,
+    `requester_mismatch` and `credential_grant_mismatch` (four are pam's too,
+    with the same names and meanings). A grant is an approval object that
+    authorises privileged access; the schema states how the first four are told
+    apart and in which order the checks run.
+  - Two `krateo.action` literals, the request writer's: `grant.exchange` and
+    `token.exchange`, each its own literal, so a reader tells them apart from
+    each other and from `/delegate` records, which keep theirs. They are
+    registered in `docs/schema.md`.
+  - A new key, `krateo.audit.approver.user.name` (`Event.ApproverUserName`,
+    identity): the approver's username, of format `printable_text`, the
+    request writer's only, and only on a `grant.exchange` that succeeded or was
+    refused as `grant_not_approved` (the new condition
+    `grant_exchange_approver`). `Emit` omits a malformed value and names the
+    new marker `approver`.
+  - `krateo.audit.token.audience` is, on a `token.exchange` that issued its
+    token, the one audience issued. The rule is v0.15.0's; only its text says so.
+  - Compatibility: for a generated corpus, `Check`, `RequiredKeys` and the gap
+    markers of every record that does not use a new value or key, and `Emit`'s
+    output for each writer and for a writer-less `Emitter`, are identical to
+    v0.19.0's (`testdata/v0.19.0/differential.txt`); records authn writes today,
+    with `invalid_request` as the reason, stay valid.
 - **2026-12-17**: v0.19.0. Additive: no record of an earlier release
   changes, and no content hash; `schema_version` stays `"1"`.
   - A new writer class, `pam` (`audit.WriterPAM`), for the privileged-access
