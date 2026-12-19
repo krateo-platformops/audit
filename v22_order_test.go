@@ -3,6 +3,7 @@ package audit_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math/rand"
 	"os"
 	"slices"
@@ -19,7 +20,8 @@ import (
 // which the attributes arrive (the rule has refinements and fallbacks that walk
 // the keys in turn): for every event of the counted corpus and of the hostile
 // fuzz, the kept keys with their values and the set of refused keys are the
-// same under several random permutations of the attribute list. The rule
+// same under several random permutations of the attribute list (the pure
+// cycle of TestEmitPAM_APureCycleOmitsEveryKeyOfIt is one of the events). The rule
 // iterates no map in a way that reaches the result, so the attribute order is
 // the only order there is.
 func TestEmitPAM_TheOmitRuleDoesNotDependOnTheOrderOfTheAttributes(t *testing.T) {
@@ -31,7 +33,9 @@ func TestEmitPAM_TheOmitRuleDoesNotDependOnTheOrderOfTheAttributes(t *testing.T)
 	r := rand.New(rand.NewSource(23))
 	var events []audit.Event
 	var names []string
-	for bn, base := range bases {
+	bnames := slices.Sorted(maps.Keys(bases))
+	for _, bn := range bnames {
+		base := bases[bn]
 		for i := range fs {
 			for j := i; j < len(fs); j++ {
 				ev := base
@@ -41,12 +45,16 @@ func TestEmitPAM_TheOmitRuleDoesNotDependOnTheOrderOfTheAttributes(t *testing.T)
 			}
 		}
 	}
+	cyc := deniedEvent()
+	cyc.DenialReason, cyc.Subresource, cyc.Duration = audit.DenialReasonPathNotCanonical, "failure", nil
+	events, names = append(events, cyc), append(names, "the pure cycle")
 	n := 300
 	if v, err := strconv.Atoi(os.Getenv("AUDIT_FUZZ_N")); err == nil && v > 0 {
 		n = v
 	}
 	for i := 0; i < n; i++ {
-		for bn, base := range bases {
+		for _, bn := range bnames {
+			base := bases[bn]
 			events, names = append(events, fuzzEvent(r, base)), append(names, fmt.Sprintf("fuzz %d on %s", i, bn))
 		}
 	}
@@ -66,9 +74,6 @@ func TestEmitPAM_TheOmitRuleDoesNotDependOnTheOrderOfTheAttributes(t *testing.T)
 		}
 	}
 	t.Logf("ORDER events=%d permutations_each=6 differing=%d fixed_point_cycles=%d", len(events), shown, audit.FixedPointCycles())
-	if c := audit.FixedPointCycles(); c != 0 {
-		t.Errorf("%d rounds fell back to omitting every reported key (a pure cycle): the schema now produces one, so it needs a row and a decision", c)
-	}
 	if shown > 0 {
 		t.Errorf("%d events gave a different result under a different attribute order", shown)
 	}
