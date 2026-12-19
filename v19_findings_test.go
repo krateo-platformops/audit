@@ -366,3 +366,21 @@ func TestPAM_AForbiddenKeyIsNeverAlsoMissing(t *testing.T) {
 		t.Errorf("only %d forbidden-key cases were probed", checked)
 	}
 }
+
+// A marker an existing writer cannot raise marks nothing there, and its
+// bad-format is reported where the list's own format always was: the record
+// is judged as before v0.19.0.
+func TestMarkers_AnUnraisableMarkerMarksNothing(t *testing.T) {
+	for _, w := range []Writer{WriterRequest, WriterGateway, WriterAction, WriterController} {
+		rec := with(baseRecord(w), attribute.String(KeyObjectSubresource, "status"), attribute.String(KeyIncomplete, "subresource"))
+		got := Check(w, rec)
+		if !slices.Equal(got, []Violation{{Key: KeyIncomplete, Reason: ReasonBadFormat}}) && !has(got, Violation{Key: KeyIncomplete, Reason: ReasonBadFormat}) {
+			t.Errorf("%s: %v", w, got)
+		}
+		for _, v := range got {
+			if v.Reason == ReasonMarkedButPresent {
+				t.Errorf("%s: %v", w, got)
+			}
+		}
+	}
+}

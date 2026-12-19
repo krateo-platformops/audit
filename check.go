@@ -139,6 +139,11 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 		}
 		if r, bad := checkValue(spec, spec.Writers[w], kv.Value); bad {
 			out = append(out, Violation{Key: k, Reason: r})
+		} else if k == KeyIncomplete && markerNotAllowed(w, kv.Value) {
+			// A marker this writer cannot raise makes the list itself bad
+			// (v0.19.0: the markers of pam's own keys on any other writer's
+			// record), reported where the list's own format is.
+			out = append(out, Violation{Key: k, Reason: ReasonBadFormat})
 		} else if spec.Writers[w].ActionValues != nil {
 			perAction = append(perAction, k)
 		}
@@ -150,14 +155,10 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 	}
 
 	marked := markersOf(present)
-	// A marker this writer cannot raise makes the list itself bad (v0.19.0:
-	// the markers of pam's own keys on any other writer's record).
-	if _, listed := present[KeyIncomplete]; listed && !slices.ContainsFunc(out, func(v Violation) bool { return v.Key == KeyIncomplete }) {
-		for _, m := range schemaMarkers {
-			if marked[m] && !MarkerAllowed(m, w) {
-				out = append(out, Violation{Key: KeyIncomplete, Reason: ReasonBadFormat})
-				break
-			}
+	for m := range marked {
+		if !MarkerAllowed(m, w) {
+			// Listed, and refused above as a bad list: it marks nothing.
+			delete(marked, m)
 		}
 	}
 	for _, m := range schemaMarkers {
@@ -670,4 +671,18 @@ func stringList(v attribute.Value) []string {
 		out = append(out, e.AsString())
 	}
 	return out
+}
+
+// markerNotAllowed reports whether the krateo.audit.incomplete value v lists a
+// marker writer w cannot raise (MarkerAllowed).
+func markerNotAllowed(w Writer, v attribute.Value) bool {
+	if v.Type() != attribute.STRING {
+		return false
+	}
+	for _, m := range strings.Split(v.AsString(), ",") {
+		if !MarkerAllowed(m, w) {
+			return true
+		}
+	}
+	return false
 }
