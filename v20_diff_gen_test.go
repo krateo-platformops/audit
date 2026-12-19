@@ -55,8 +55,39 @@ func diffUsesNewAction(action string) bool {
 	return action == "grant.exchange" || action == "token.exchange"
 }
 
-func diffUsesNewReason(attrs []attribute.KeyValue) bool {
+// diffNonCanonicalPath reports whether a path has an empty segment, a `.` or
+// `..` segment, or a percent-encoded `/` or `.` (v0.22.0 refuses such a path on
+// a pam record that was answered). It is written here, by hand, and not with
+// the library's CanonicalPath, so that this file also compiles against v0.19.0.
+func diffNonCanonicalPath(p string) bool {
+	l := strings.ToLower(p)
+	if strings.Contains(l, "%2f") || strings.Contains(l, "%2e") || strings.Contains(p, "//") {
+		return true
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// diffPathExcluded collects the url.path of each record the corpus leaves out
+// for its non-canonical path (TestDifferential_V0190 asserts exactly which).
+var diffPathExcluded []string
+
+// diffUsesNewReason reports whether the record uses what the release adds:
+// the exchanges and their reasons, and, for the pam writer only, a url.path
+// that is not canonical (v0.22.0 judges it differently on an answered record).
+// The new denial reason of v0.22.0, path_not_canonical, is a value, not a key,
+// and is not in diffPool: the draws index the pool, so adding it would shift
+// every one of them; the corpus never draws it.
+func diffUsesNewReason(w Writer, attrs []attribute.KeyValue) bool {
 	for _, kv := range attrs {
+		if w == WriterPAM && string(kv.Key) == "url.path" && diffNonCanonicalPath(kv.Value.Emit()) {
+			diffPathExcluded = append(diffPathExcluded, kv.Value.Emit())
+			return true
+		}
 		if string(kv.Key) == "krateo.action" && diffUsesNewAction(kv.Value.Emit()) {
 			return true
 		}
@@ -164,7 +195,7 @@ func diffCorpus(t *testing.T, records, events int, mutate func([]attribute.KeyVa
 		var b strings.Builder
 		for i := 0; i < records; i++ {
 			attrs := diffRecord(rnd, w)
-			if diffUsesNewReason(attrs) {
+			if diffUsesNewReason(w, attrs) {
 				b.WriteString("--------")
 				continue
 			}
