@@ -36,29 +36,13 @@ func TestEmit_WriterlessMarksWhatV0180Marked(t *testing.T) {
 			Outcome: pick(OutcomeSuccess, OutcomeFailure, ""), URLPath: pick("/debug/x", "", "/api/v1/pods"),
 			RequestURI: pick("/debug/x", ""), SourceIPs: []string{"10.0.0.1"}, ServerAddress: pick("", "https://api.example.com/x"),
 			Namespace: pick("", "ns"), Version: pick("", "v1"), Resource: pick("", "pods"), ObjectName: pick("", "p")}
-		e, rec := newEmitter(t)
-		e.Emit(WithSessionIDForTest(t, spanCtx(t), "s-1"), ev)
-		r := only(t, rec)
-		var kvs, bare []attribute.KeyValue
-		var got []string
-		r.WalkAttributes(func(kv attribute.KeyValue) bool {
-			kvs = append(kvs, kv)
-			if string(kv.Key) == KeyIncomplete {
-				got = strings.Split(kv.Value.AsString(), ",")
-			} else {
-				bare = append(bare, kv)
+		// The five configurations of the review: each declared writer, and none.
+		for _, cfg := range append([]Writer{""}, old...) {
+			var opts []Option
+			if cfg != "" {
+				opts = append(opts, WithWriter(cfg))
 			}
-			return true
-		})
-		ws := old
-		if slices.Contains(declaredActions(WriterPAM), ev.Action) {
-			ws = schemaWriters
-		}
-		want := missingMarkers(ws, bare)
-		// The marker the writer-less Emitter adds for pam fields is not a gap.
-		got = slices.DeleteFunc(got, func(m string) bool { return m == "" })
-		if !slices.Equal(got, want) {
-			t.Fatalf("event %d (%q): the writer-less Emitter marked %v, v0.18.0 marked %v\nrecord: %v", i, ev.Action, got, want, kvs)
+			checkMarkers(t, i, ev, cfg, opts, old)
 		}
 	}
 	// The reviewer's reproduction, stated plainly: a record of a plain action
@@ -84,5 +68,36 @@ func TestActionScoped_OnlyPAM(t *testing.T) {
 		if got := ActionScoped(w); got != (w == WriterPAM) {
 			t.Errorf("ActionScoped(%s) = %v", w, got)
 		}
+	}
+}
+
+func checkMarkers(t *testing.T, i int, ev Event, cfg Writer, opts []Option, old []Writer) {
+	t.Helper()
+	e, rec := newEmitter(t, opts...)
+	e.Emit(WithSessionIDForTest(t, spanCtx(t), "s-1"), ev)
+	r := only(t, rec)
+	var kvs, bare []attribute.KeyValue
+	var got []string
+	r.WalkAttributes(func(kv attribute.KeyValue) bool {
+		kvs = append(kvs, kv)
+		if string(kv.Key) == KeyIncomplete {
+			got = strings.Split(kv.Value.AsString(), ",")
+		} else {
+			bare = append(bare, kv)
+		}
+		return true
+	})
+	ws := old
+	if cfg != "" {
+		ws = []Writer{cfg}
+	}
+	if cfg == "" && slices.Contains(declaredActions(WriterPAM), ev.Action) {
+		ws = schemaWriters
+	}
+	want := missingMarkers(ws, bare)
+	// The marker the writer-less Emitter adds for pam fields is not a gap.
+	got = slices.DeleteFunc(got, func(m string) bool { return m == "" })
+	if !slices.Equal(got, want) {
+		t.Fatalf("event %d (%q), writer %q: Emit marked %v, v0.18.0 marked %v\nrecord: %v", i, ev.Action, cfg, got, want, kvs)
 	}
 }
