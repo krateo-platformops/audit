@@ -142,6 +142,8 @@ func Writers() []Writer
 func Markers() []string                // what krateo.audit.incomplete may list
 func MarkerAllowed(m string, w Writer) bool // v0.19.0: whether w's record may list m (pam's own markers are valid on a pam record only)
 func StrictEmit(w Writer) bool         // v0.19.0: pam is strict, Emit never writes a value its Check refuses and builds the body itself
+func CanonicalPath(path string) bool         // v0.20.0: whether a request path is canonical (no empty, `.` or `..` segment, no encoded `/` or `.`); the path reader derives nothing from a path that is not
+func NonCanonicalPathExpressions() []string // v0.20.0: the RE2 expressions CanonicalPath applies, for the live SQL
 func ScopeOrgs() []string              // v0.19.0: the organisations whose module paths may declare a scope (Population.Historical is outside)
 func Target() TargetRule               // object_ref.resource or server.address, per writer; TargetRule.KeysFor(w) adds w's own (url.path for request)
 func Conditions() []Condition          // the conditions Check evaluates on a record

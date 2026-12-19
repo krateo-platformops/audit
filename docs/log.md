@@ -9,6 +9,25 @@ timestamp: 2026-12-17T00:00:00Z
 
 # Log
 
+- **2026-12-19**: v0.20.0. Additive: no content hash changes and
+  `schema_version` stays `"1"`; no other writer's judgement changes.
+  - pam: the denial reason `path_not_canonical` (the proxy refused a path
+    that has an empty segment, a `.` or `..` segment, or a percent-encoded `/`
+    or `.`), on `pam.request` and `pam.stream` and not on `pam.replay`, with
+    the shape of the other refusals before a stream (denied only; no stream
+    id, content, duration or status). A `pam.stream` refused for it does not
+    need a subresource.
+  - The schema now evaluates the twenty-five conditions of pam: the
+    twenty-four of v0.19.0 and `pam_reason_contradicts_path` (the denial
+    reason says the path is not canonical and the record's own `url.path` is).
+  - `audit.CanonicalPath` and `audit.NonCanonicalPathExpressions`: the one
+    definition of a canonical path, used by the path reader and by the live
+    SQL. The reader derives nothing from a path that is not canonical, where
+    it collapsed `//` before; condition `pam_path_contradicts_record` now also
+    refuses an answered record whose `url.path` is not canonical, and the new
+    condition `pam_reason_contradicts_path` refuses a `path_not_canonical`
+    denial whose `url.path` is canonical.
+
 - **2026-12-17**: v0.19.0. Additive: no record of an earlier release
   changes, and no content hash; `schema_version` stays `"1"`.
   - A new writer class, `pam` (`audit.WriterPAM`), for the privileged-access

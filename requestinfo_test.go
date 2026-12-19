@@ -40,10 +40,11 @@ func TestKubePath(t *testing.T) {
 		// What the apiserver treats as a stream, and what only looks like one.
 		{"exec", "/api/v1/namespaces/a/pods/p/exec", true, want{"a", "pods", "p", "exec", ""}},
 		{"exec, trailing slash", "/api/v1/namespaces/a/pods/p/exec/", true, want{"a", "pods", "p", "exec", ""}},
-		{"exec, doubled slash", "/api/v1/namespaces/a/pods/p//exec", true, want{"a", "pods", "p", "exec", ""}},
+		{"exec, doubled slash is not canonical (v0.20.0: collapsed before)", "/api/v1/namespaces/a/pods/p//exec", false, want{}},
 		{"exec, percent-encoded", "/api/v1/namespaces/a/pods/p/%65xec", true, want{"a", "pods", "p", "exec", ""}},
 		{"exec, behind a prefix", "/k8s/clusters/c1/api/v1/namespaces/a/pods/p/exec", true, want{"a", "pods", "p", "exec", ""}},
-		{"exec, behind a prefix and slashes", "//k8s//clusters/c1/api/v1/namespaces/a/pods/p/exec//", true, want{"a", "pods", "p", "exec", ""}},
+		{"exec, behind a prefix and slashes is not canonical (v0.20.0: collapsed before)", "//k8s//clusters/c1/api/v1/namespaces/a/pods/p/exec//", false, want{}},
+		{"exec, behind a prefix and one trailing slash", "/k8s/clusters/c1/api/v1/namespaces/a/pods/p/exec/", true, want{"a", "pods", "p", "exec", ""}},
 		{"an exec tail is still exec", "/api/v1/namespaces/a/pods/p/exec/x", true, want{"a", "pods", "p", "exec", ""}},
 		{"exec via a proxy subresource is proxy", "/api/v1/namespaces/a/pods/p/proxy/exec", true, want{"a", "pods", "p", "proxy", ""}},
 		{"exec via the proxy verb is no subresource", "/api/v1/proxy/namespaces/a/pods/p/exec", true, want{"a", "pods", "p", "", "proxy"}},

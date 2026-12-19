@@ -44,6 +44,14 @@ func faults() []fault {
 		{"subresource", "", func(e *audit.Event) { e.Subresource = "Exec!" }},
 		{"object name", "", func(e *audit.Event) { e.ObjectName = "A B" }},
 		{"url path", "", func(e *audit.Event) { e.URLPath = "/x?q=1" }},
+		// v0.20.0: a path that is not canonical on an answered record, and a
+		// legacy proxy path that derives no subresource. (A refusal reason on a
+		// record that was not denied, path_not_canonical or since v0.19.0
+		// subresource_not_allowed, takes the stream id of an open record with it,
+		// because both are then unexpected: reported to the owner, not
+		// changed here, so not a fault of this corpus.)
+		{"url path that is not canonical", "", func(e *audit.Event) { e.URLPath = "/api/v1/namespaces/tenant-a//pods/web-0/exec" }},
+		{"url path of the legacy proxy form", "", func(e *audit.Event) { e.URLPath = "/api/v1/proxy/namespaces/tenant-a/pods/web-0/exec" }},
 		{"request id", "", func(e *audit.Event) { e.RequestID = "a\nb" }},
 		{"phase", "", func(e *audit.Event) { e.RecordPhase = "zzz" }},
 		{"duration", "", func(e *audit.Event) { e.Duration = &neg }},

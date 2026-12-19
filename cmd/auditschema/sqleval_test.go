@@ -609,12 +609,33 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 	)
 	// A refusal before any stream existed, and another denial, on each shape that
 	// the conditions governed by it read.
-	for _, r := range []string{audit.DenialReasonSubresourceNotAllowed, audit.DenialReasonGrantNotActive} {
+	for _, r := range []string{audit.DenialReasonSubresourceNotAllowed, audit.DenialReasonGrantNotActive, audit.DenialReasonPathNotCanonical} {
 		for _, ph := range []string{audit.RecordPhaseRequest, audit.RecordPhaseOpen, audit.RecordPhaseClose} {
 			for _, act := range []string{audit.ActionPAMStream, audit.ActionPAMRequest} {
 				for _, sub := range []string{"exec", "proxy"} {
 					rows = append(rows, []attribute.KeyValue{s(audit.KeyDenialReason, r), s(audit.KeyRecordPhase, ph), s(audit.KeyAction, act),
 						s(audit.KeyObjectSubresource, sub), s(audit.KeyVerb, "create"), s(audit.KeyOutcome, audit.OutcomeDenied)})
+				}
+			}
+		}
+	}
+	// A path that is canonical and one that is not (v0.20.0), on a record that
+	// was answered, one that was denied for the reason, for another, and one
+	// with no outcome, beside the object the path would derive.
+	for _, path := range []string{"/api/v1/namespaces/ns/pods/p", "/api/v1/namespaces/ns/pods/p/", "/api/v1/namespaces/ns/pods/p//exec", "//api/v1/pods", "/api/v1/namespaces/ns/pods/./p",
+		"/api/v1/namespaces/ns/pods/../p", "/api/v1/namespaces/ns/pods/p%2fexec", "/api/v1/namespaces/ns/pods/p%2Fexec", "/api/v1/namespaces/ns/pods/%2e%2E/p", "/api/v1/namespaces/ns/pods/%65xec",
+		"/api/v1/namespaces/ns/pods/..p", "/api/v1/namespaces/ns/pods/p%252e", "/api/v1/proxy/namespaces/ns/pods/p/../x", "/healthz//x", "/", ""} {
+		for _, o := range []string{"", audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeDenied} {
+			for _, r := range []string{"", audit.DenialReasonPathNotCanonical, audit.DenialReasonGrantNotActive} {
+				for _, obj := range [][]attribute.KeyValue{nil, pods} {
+					row := append(append([]attribute.KeyValue{s(audit.KeyURLPath, path)}, obj...), s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyVerb, "get"))
+					if o != "" {
+						row = append(row, s(audit.KeyOutcome, o))
+					}
+					if r != "" {
+						row = append(row, s(audit.KeyDenialReason, r))
+					}
+					rows = append(rows, row)
 				}
 			}
 		}

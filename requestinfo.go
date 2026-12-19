@@ -3,6 +3,7 @@ package audit
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -17,8 +18,13 @@ import (
 // stated by the owner of the rule:
 //   - the API prefix is the first `api` or `apis` segment, so a path prefix
 //     (a gateway's, a cluster's) is tolerated;
-//   - the path is percent-decoded once, slashes are collapsed and the
-//     trailing ones trimmed, so `.../p//exec` and `.../p/exec/` are exec;
+//   - the path must be canonical (CanonicalPath) or it is not read at all: an
+//     empty segment, a `.` or `..` segment and a percent-encoded `/` or `.`
+//     make no claim, where the apiserver would collapse or resolve them (a
+//     proxy that forwards such a path is refused by the record's own rule,
+//     condition pam_path_contradicts_record); a canonical path is
+//     percent-decoded once and one trailing slash trimmed, so `.../p/exec/`
+//     is exec;
 //   - a path that is not a resource path (too few segments, `watch` or
 //     `proxy` with nothing after it) makes no claim: ok is false.
 //
@@ -70,7 +76,6 @@ var kubeCases = []struct{ Re, Template string }{
 const kubeSubresourceOfProxyRE = `[^/]*$`
 
 var (
-	kubeSlashesRE     = regexp.MustCompile(`/+`)
 	kubeRestRegexp    = regexp.MustCompile(kubeRestRE)
 	kubeVerbOnlyRegex = regexp.MustCompile(kubeVerbOnlyRE)
 	kubeVerbRegexp    = regexp.MustCompile(kubeVerbRE)
@@ -83,19 +88,72 @@ var (
 	}()
 )
 
-// kubePathNormal is the path as the derivation reads it: percent-decoded once
-// (a path that does not decode is read as it is), slashes collapsed, leading
-// and trailing slashes trimmed, one leading slash put back.
+// kubePathNormal is the path as the derivation reads it, a canonical path
+// percent-decoded once (a path that does not decode is read as it is), its
+// leading and trailing slash trimmed, one leading slash put back. A canonical
+// path has no empty segment, so there is nothing to collapse.
 func kubePathNormal(p string) string {
 	if u, err := url.PathUnescape(p); err == nil {
 		p = u
 	}
-	return "/" + strings.Trim(kubeSlashesRE.ReplaceAllString(p, "/"), "/")
+	return "/" + strings.TrimSuffix(strings.TrimPrefix(p, "/"), "/")
+}
+
+// nonCanonicalPathExpressions are the RE2 expressions that define what a
+// canonical path is not; a path matching any of them is not canonical. This
+// list is the one definition: CanonicalPath, the path reader and the live SQL
+// all apply it (RE2 is what ClickHouse's match uses).
+var nonCanonicalPathExpressions = []string{
+	// An empty segment: `//` anywhere, a doubled leading or trailing slash
+	// included. One leading or one trailing slash is canonical.
+	`//`,
+	// A `.` or `..` segment.
+	`(^|/)\.\.?(/|$)`,
+	// A percent-encoded `/` or `.`, in either case of the hex digit.
+	`(?i)%2[ef]`,
+}
+
+var nonCanonicalPathRegexps = func() []*regexp.Regexp {
+	out := make([]*regexp.Regexp, len(nonCanonicalPathExpressions))
+	for i, e := range nonCanonicalPathExpressions {
+		out[i] = regexp.MustCompile(e)
+	}
+	return out
+}()
+
+// NonCanonicalPathExpressions returns the RE2 expressions that define a path
+// that is not canonical (v0.20.0): a path is canonical when it matches none.
+// They are what CanonicalPath applies, for the live SQL to apply the same.
+func NonCanonicalPathExpressions() []string { return slices.Clone(nonCanonicalPathExpressions) }
+
+// CanonicalPath reports whether a request path is in canonical form
+// (v0.20.0): the form in which every reader, the Kubernetes API server's and
+// a proxy's alike, takes it to name one thing. It is not canonical when it has
+//   - an empty segment (`//`, also doubled at the start or the end);
+//   - a `.` or a `..` segment;
+//   - a percent-encoded `/` or `.` (`%2f`, `%2e`, either case).
+//
+// One leading slash and one trailing slash are canonical: the reader gives
+// `.../p/exec/` the same meaning as `.../p/exec`. A path that does not start
+// with a slash, an invalid percent-escape and other percent-encoded characters
+// are canonical too: the reader treats them as they stand. The path reader
+// (parseKubePath) derives nothing from a path that is not canonical, so a path
+// it derives from is canonical by definition. The empty path is canonical.
+func CanonicalPath(path string) bool {
+	for _, re := range nonCanonicalPathRegexps {
+		if re.MatchString(path) {
+			return false
+		}
+	}
+	return true
 }
 
 // parseKubePath derives what the apiserver would from path; ok is false when
 // the path is not a Kubernetes API resource path and so claims nothing.
 func parseKubePath(path string) (kp kubePath, ok bool) {
+	if !CanonicalPath(path) {
+		return kubePath{}, false
+	}
 	m := kubeRestRegexp.FindStringSubmatch(kubePathNormal(path))
 	if m == nil || kubeVerbOnlyRegex.MatchString(m[1]) {
 		return kubePath{}, false

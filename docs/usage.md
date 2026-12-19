@@ -741,8 +741,9 @@ and every record an earlier release wrote stays valid. `schema_version` stays
     condition `pam_path_contradicts_record`, not a match on how the path
     ends). The object is derived from the path (`requestinfo.go` of
     kubernetes/kubernetes at v1.31.0): the first `api` or `apis` segment
-    starts it, so a prefix is tolerated; the path is percent-decoded once,
-    slashes are collapsed and the trailing ones trimmed; core or named group,
+    starts it, so a prefix is tolerated; a path that is not canonical (below)
+    is not read at all and derives nothing, and a canonical path is
+    percent-decoded once and one trailing slash trimmed; core or named group,
     then the version; an optional `namespaces/<ns>` (`status` and `finalize`
     after it are the namespace's own subresources); the resource, name and
     subresource; the deprecated `/watch/` and `/proxy/` forms before the
@@ -849,8 +850,9 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   certificate does not match the token), `credential_grant_mismatch` (the
   Secret names another grant than the live one: a surviving credential
   presented for a re-created grant of the same name; security-relevant),
-  `delegation_refused` (the token carries `act`) and three refusals made
-  before any stream existed, told apart by one boundary:
+  `delegation_refused` (the token carries `act`) and, since v0.20.0, a fourth
+  refusal made before any stream existed, `path_not_canonical` (see Adopting
+  v0.20.0), beside three that are told apart by one boundary:
   `subresource_not_allowed` (the proxy does not allow this subresource,
   upgrade or not), `upgrade_not_allowed` (the proxy forwards no protocol
   upgrade on this request, whatever the protocol) and `protocol_not_allowed`
@@ -1004,6 +1006,58 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   schema lists (`audit.ScopeOrgs()`: `github.com/krateo-platformops`,
   `github.com/krateo-agentiko`) and ends in `/audit`; only a population
   marked historical (`audit.Population.Historical`) is outside that rule.
+
+## Adopting v0.20.0
+
+v0.20.0 is additive: a plain bump changes no record, no content hash and no
+other writer's judgement, and every record an earlier release wrote stays
+valid except one that carried a path that is not canonical (below), which
+`Check` now reads differently. `schema_version` stays `"1"`.
+
+- **A new denial reason, `path_not_canonical`, for the `pam` writer**: the
+  proxy refused the request because its path is not in canonical form. It is
+  a value of `denial_reason` on a `pam.request` and a `pam.stream` and not on
+  a `pam.replay`, and it has the shape of the other refusals made before any
+  stream existed: valid on a denied record only, with no stream id, no
+  content, no duration and no status (each present is `unexpected`). A
+  `pam.stream` refused for it does not need `object_ref.subresource`: the
+  proxy refused the path before it could tell which subresource it names.
+  `url.path` is written as it was received, when it passes its format, and
+  otherwise it is omitted and marked as for any other key.
+- **What canonical means, in one place**: `audit.CanonicalPath(path)` reports
+  it, and `audit.NonCanonicalPathExpressions()` returns the RE2 expressions it
+  applies (the live SQL applies the same). A path is NOT canonical when it
+  has any of:
+  1. an empty segment: `//` anywhere, including a doubled slash at the start
+     or the end of the path;
+  2. a `.` segment or a `..` segment;
+  3. a percent-encoded `/` or `.`: `%2f`, `%2F`, `%2e`, `%2E`.
+
+  Nothing else is non-canonical: one leading slash and one trailing slash
+  (`.../exec/` is read as `.../exec`, as the Kubernetes API server reads
+  it), a path without a leading slash, an invalid percent-escape, any other
+  percent-encoded character (`%65xec` is `exec`; `%252e` is the text `%2e`)
+  and the empty path are canonical, because the path reader treats each as
+  it stands. The path reader uses the same function: it derives nothing from
+  a path that is not canonical, so a path it derives an object from is
+  canonical by definition (a test holds the two together, on a table and on
+  generated paths).
+- **What changes in how `url.path` is judged** (condition
+  `pam_path_contradicts_record`). Before, the reader collapsed `//`, so
+  `.../pods/p//exec` was read as the exec of pod `p`; now a path with an empty
+  segment is not read, and its record is judged on the new rules instead:
+  an answered record (a success or a failure) whose `url.path` is not
+  canonical is refused as a contradiction (the proxy forwarded a path it
+  refuses), and a record denied as `path_not_canonical` whose `url.path` is
+  canonical is refused too (condition `pam_reason_contradicts_path`, which
+  reports the reason `unexpected`; a record whose `url.path` was omitted and
+  marked says nothing). A record denied for another reason makes no claim
+  about its path. A path with a `.` or `..` segment, or an encoded `/` or `.`, was read
+  segment by segment after the decode (a `..` as a name); it is now not read
+  and is subject to the same two rules.
+- **The legacy proxy form** is unchanged: `/api/v1/proxy/...` and its
+  named-group equivalents derive verb `proxy` and no subresource, as the
+  Kubernetes API server's RequestInfo does.
 
 ## Testing a writer
 
