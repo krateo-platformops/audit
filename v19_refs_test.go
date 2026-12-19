@@ -1,7 +1,10 @@
 package audit_test
 
 import (
+	"fmt"
 	"math/rand"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,6 +80,7 @@ func TestEmitPAM_NoTrueRecordingReferenceIsDroppedForAnotherFault(t *testing.T) 
 	for n := 0; n < 3000; n++ {
 		combos = append(combos, []fault{fs[r.Intn(len(fs))], fs[r.Intn(len(fs))], fs[r.Intn(len(fs))]})
 	}
+	audit.ResetJointProbeStats()
 	var events, carrying, refs, absent, excused int
 	for name, base := range bases {
 		for _, c := range combos {
@@ -120,6 +124,11 @@ func TestEmitPAM_NoTrueRecordingReferenceIsDroppedForAnotherFault(t *testing.T) 
 				t.Errorf("%s: %s was dropped by faults %v", name, k, faultNames(c))
 			}
 		}
+	}
+	largest, capped := audit.JointProbeStats()
+	t.Logf("JOINT SEARCH largest=%d bound=%d capped=%d", largest, audit.MaxJointProbes, capped)
+	if capped > 0 {
+		t.Errorf("%d searches of the corpus went past the bound of %d combinations", capped, audit.MaxJointProbes)
 	}
 	t.Logf("COUNTS events=%d carrying_a_reference=%d reference_instances=%d absent=%d excused_by_own_value=%d unexcused=%d", events, carrying, refs, absent, excused, absent-excused)
 }
@@ -179,5 +188,41 @@ func TestEmitPAM_KeysScopedByAnOmittedKeyStay(t *testing.T) {
 				t.Errorf("%s: %s is still on the record", c.name, k)
 			}
 		}
+	}
+}
+
+// The bound can fire: lowered, a search past it keeps the key, the record is not
+// conforming and EmitChecked says so; and the corpus tests above fail on it.
+func TestEmitPAM_ThePastTheBoundKeepsTheKeyAndSaysSo(t *testing.T) {
+	ev := closeEvent()
+	ev.Outcome, ev.RecordPhase, ev.Subresource = "bogus", "zzz", "Exec!"
+	audit.ResetJointProbeStats()
+	old := audit.SetJointProbeCap(1)
+	defer audit.SetJointProbeCap(old)
+	err, attrs := emitCheckedRecord(t, audit.WriterPAM, ev)
+	if _, capped := audit.JointProbeStats(); capped == 0 {
+		t.Error("a bound of 1 was never reached")
+	}
+	if err == nil {
+		t.Error("EmitChecked is nil past the bound")
+	}
+	for _, k := range []string{audit.KeyPAMSessionID, audit.KeyContentObjectKey, audit.KeyContentSHA256} {
+		if !hasKey(attrs, k) {
+			t.Errorf("%s was dropped past the bound", k)
+		}
+	}
+}
+
+// docs/usage.md states the bound the code has.
+func TestEmitPAM_TheDocStatesTheBound(t *testing.T) {
+	b, err := os.ReadFile("docs/usage.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("%d combinations", audit.MaxJointProbes); !strings.Contains(string(b), want) {
+		t.Errorf("docs/usage.md does not say %q", want)
+	}
+	if !strings.Contains(string(b), "maxJointProbes") {
+		t.Error("docs/usage.md does not name the constant maxJointProbes")
 	}
 }

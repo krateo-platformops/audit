@@ -929,6 +929,19 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   else is omitted, nothing is altered, and no third pass runs, so no recording
   reference (stream id, object key, hash, capture) whose own value is valid is
   lost to another key's fault.
+  The search for "a condition decides otherwise for some values the omitted
+  keys could have had" varies only the omitted keys the condition actually
+  reads: it starts from what the condition reads with every omitted key absent,
+  tries every combination of values for those keys (absent, the original
+  value, each value the schema names for the key), and adds any omitted key
+  that a tried combination makes the condition read, until it reads nothing
+  new. A key the condition never reads cannot change its answer (every read
+  goes through `internal/record`). It is bounded, as a backstop, at
+  20000 combinations (the constant `maxJointProbes`): past the bound the key is
+  KEPT, the record is written not conforming with the gap marked, and
+  `EmitChecked` returns an error. A test fails if any event of the counted
+  corpus or of the fuzz corpus reaches the bound, and another keeps this number
+  in step with the constant.
   The keys whose standing depends on another key's value, and what stays
   when that key is the one omitted: `record_phase` (the action: a phase some
   action allows stays, one no action allows goes), `duration_ms` (the

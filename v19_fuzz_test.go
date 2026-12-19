@@ -141,6 +141,7 @@ func TestEmitPAM_FuzzNeverWritesWhatCheckRefuses(t *testing.T) {
 	if v, err := strconv.Atoi(os.Getenv("AUDIT_FUZZ_N")); err == nil && v > 0 {
 		N = v
 	}
+	audit.ResetJointProbeStats()
 	bodyLeak := 0
 	for i := 0; i < N; i++ {
 		for _, bn := range []string{"close", "denied", "open", "replay", "req"} {
@@ -185,6 +186,12 @@ func TestEmitPAM_FuzzNeverWritesWhatCheckRefuses(t *testing.T) {
 			s = s[:700]
 		}
 		t.Errorf("LEAK %s\n   %s", k, s)
+	}
+	if largest, capped := audit.JointProbeStats(); true {
+		t.Logf("JOINT SEARCH largest=%d bound=%d capped=%d", largest, audit.MaxJointProbes, capped)
+		if capped > 0 {
+			t.Errorf("%d searches went past the bound of %d combinations", capped, audit.MaxJointProbes)
+		}
 	}
 	if bodyLeak > 0 {
 		t.Errorf("%d bodies carry a hostile value", bodyLeak)

@@ -34,6 +34,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -957,46 +958,127 @@ func refusedBecauseOfOmitted(w Writer, v Violation, present *record.Record, omit
 }
 
 // conditionReads reports whether condition c, evaluated on present, depends on
-// the keys strictAttributes omitted: it decides otherwise when the omitted
-// keys are given, together, some values they could have had (the key's own
-// original value, each value its closed sets name, a few generic ones) than
-// with all of them absent. The keys are tried jointly, not one at a time: a
-// condition that needs two of them (a close AND an answered outcome) is read
-// by both. Past maxJointProbes combinations it answers true: a key kept
-// because of that is written beside a record that says it does not conform.
+// the keys strictAttributes omitted: it decides otherwise when some of them are
+// given values they could have had (the key's own original value, each value
+// its closed sets name, a few generic ones, or none) than with all of them
+// absent.
+//
+// The search varies only the omitted keys the condition actually READS. It
+// starts from what c reads with every omitted key absent, tries every
+// combination of values for those keys, and whenever some combination makes c
+// read another omitted key it adds that key and tries again, until c reads
+// nothing new. A key c never reads under any combination it was tried with
+// cannot change its answer, because c is a pure function of what it reads
+// (every read goes through internal/record). A prefix read counts every
+// omitted key under the prefix as read.
+//
+// The search is bounded by maxJointProbes combinations. Past it conditionReads
+// answers true: the key is kept, the record is written not conforming with the
+// gap marked, and EmitChecked returns an error.
 func conditionReads(c Condition, present *record.Record, omitted []attribute.KeyValue) bool {
-	base, _ := evalCondition(c, present)
-	sets := make([][]attribute.Value, len(omitted))
-	total := 1
-	for i, kv := range omitted {
-		sets[i] = append([]attribute.Value{kv.Value}, keyProbes(string(kv.Key))...)
-		total *= len(sets[i])
-		if total > maxJointProbes {
-			return true
-		}
-	}
 	with := present.Clone()
-	var walk func(i int) bool
-	walk = func(i int) bool {
-		if i == len(omitted) {
-			got, _ := evalCondition(c, with)
-			return got != base
+	with.Trace()
+	base, _ := evalCondition(c, with)
+	touched := func() map[string]bool {
+		keys, prefixes := with.Reads()
+		out := map[string]bool{}
+		for _, kv := range omitted {
+			k := string(kv.Key)
+			hit := keys[k]
+			for p := range prefixes {
+				hit = hit || strings.HasPrefix(k, p)
+			}
+			if hit {
+				out[k] = true
+			}
 		}
-		k := string(omitted[i].Key)
-		for _, p := range sets[i] {
-			with.Set(k, p)
-			if walk(i + 1) {
+		return out
+	}
+	relevant := touched()
+	for {
+		var rel []attribute.KeyValue
+		for _, kv := range omitted {
+			if relevant[string(kv.Key)] {
+				rel = append(rel, kv)
+			}
+		}
+		sets := make([][]attribute.Value, len(rel)) // an invalid Value stands for "absent"
+		total := 1
+		for i, kv := range rel {
+			sets[i] = append([]attribute.Value{{}, kv.Value}, keyProbes(string(kv.Key))...)
+			total *= len(sets[i])
+			if total > jointProbeCap {
+				jointProbesCapped.Add(1)
+				noteJointProbes(total)
 				return true
 			}
 		}
-		with.Delete(k)
-		return false
+		noteJointProbes(total)
+		differs, grew := false, false
+		var walk func(i int)
+		walk = func(i int) {
+			if differs || grew {
+				return
+			}
+			if i == len(rel) {
+				got, _ := evalCondition(c, with)
+				if got != base {
+					differs = true
+					return
+				}
+				for k := range touched() {
+					if !relevant[k] {
+						relevant[k] = true
+						grew = true
+					}
+				}
+				return
+			}
+			k := string(rel[i].Key)
+			for _, p := range sets[i] {
+				if p.Type() == attribute.INVALID {
+					with.Delete(k)
+				} else {
+					with.Set(k, p)
+				}
+				walk(i + 1)
+			}
+			with.Delete(k)
+		}
+		walk(0)
+		if differs {
+			return true
+		}
+		if !grew {
+			return false
+		}
 	}
-	return walk(0)
 }
 
-// maxJointProbes bounds conditionReads' search.
+// maxJointProbes bounds conditionReads' search, in combinations of values of
+// the omitted keys (20000, as docs/usage.md says; a test keeps the two in
+// step). Past it conditionReads answers true: the key is KEPT, the record is
+// written not conforming with the gap marked, and EmitChecked returns an error.
 const maxJointProbes = 20000
+
+// jointProbeCap is the bound in force: maxJointProbes, lowered only by a test
+// in this package. jointProbesLargest and jointProbesCapped count, for the
+// tests, the largest number of combinations a search needed and the searches
+// that went past the bound.
+var (
+	jointProbeCap      = maxJointProbes
+	jointProbesLargest atomic.Int64
+	jointProbesCapped  atomic.Int64
+)
+
+func noteJointProbes(n int) {
+	for {
+		cur := jointProbesLargest.Load()
+		if int64(n) <= cur || jointProbesLargest.CompareAndSwap(cur, int64(n)) {
+			return
+		}
+	}
+}
 
 // keyProbes are the values conditionReads tries key k with: what the schema
 // says k may hold (its closed sets, per writer and per action, the actions
