@@ -1,7 +1,6 @@
 package audit
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 
@@ -97,21 +96,6 @@ var streamSubresources = []string{"exec", "attach", "portforward", "log"}
 // watch (v0.19.0): exec, attach, portforward and log.
 func StreamSubresources() []string { return slices.Clone(streamSubresources) }
 
-// StreamPathPattern is the RE2 pattern of a url.path that addresses stream
-// subresource sub of a pod-like object: `/api` or `/apis/<group>`, a version, an
-// optional `/namespaces/<ns>`, a resource, a name, and sub.
-func StreamPathPattern(sub string) string {
-	return `^/api(?:s/[^/]+)?/[^/]+(?:/namespaces/[^/]+)?/[^/]+/[^/]+/` + sub + `$`
-}
-
-var streamPathRE = func() map[string]*regexp.Regexp {
-	m := map[string]*regexp.Regexp{}
-	for _, s := range streamSubresources {
-		m[s] = regexp.MustCompile(StreamPathPattern(s))
-	}
-	return m
-}()
-
 func strOf(present map[string]attribute.Value, k string) string {
 	if v, ok := present[k]; ok && v.Type() == attribute.STRING {
 		return v.AsString()
@@ -146,33 +130,44 @@ func subresourceFits(present map[string]attribute.Value) bool {
 }
 
 // pathContradicts is condition pam_path_contradicts_record: url.path against
-// the subresource, the verb and the object the record names.
+// the record, judged on what the Kubernetes API server derives from the path
+// (parseKubePath), never on how the path ends. A path that is no Kubernetes
+// API resource path claims nothing.
+//
+//  1. When the derived subresource is one of the stream subresources, the
+//     record is a stream record that names it: a pam.stream that is not a
+//     watch whose subresource is that one (or marked missing), or, for log
+//     only, a pam.request naming log. Whether or not it names any object.
+//  2. When the record names an object key (namespace, resource, name or
+//     subresource), they equal what the path derives, with two exceptions:
+//     the namespace of a namespace object, and a name a list or watch took
+//     from a field selector. RequestInfo sets such a name only when the verb
+//     came from the method and the query (a GET or HEAD with no name, which
+//     is a list, or a watch with `?watch=true`), so the path ends at the
+//     collection, the record's verb is list or watch, and the path does not
+//     carry the deprecated `/watch/` or `/proxy/` form.
 func pathContradicts(present map[string]attribute.Value) bool {
-	path := strOf(present, KeyURLPath)
-	if path == "" {
+	kp, ok := parseKubePath(strOf(present, KeyURLPath))
+	if !ok {
 		return false
 	}
-	sub, res, name, ns := strOf(present, KeyObjectSubresource), strOf(present, KeyObjectResource), strOf(present, KeyObjectName), strOf(present, KeyNamespace)
-	for _, s := range streamSubresources {
-		if streamPathRE[s].MatchString(path) && (sub != s || strOf(present, KeyVerb) == "watch") {
+	rns, rres, rname, rsub := strOf(present, KeyNamespace), strOf(present, KeyObjectResource), strOf(present, KeyObjectName), strOf(present, KeyObjectSubresource)
+	action, verb := strOf(present, KeyAction), strOf(present, KeyVerb)
+	if slices.Contains(streamSubresources, kp.Subresource) {
+		stream := action == ActionPAMStream && (rsub == kp.Subresource || rsub == "")
+		logRequest := action == ActionPAMRequest && kp.Subresource == "log" && rsub == "log"
+		if verb == "watch" || !(stream || logRequest) {
 			return true
 		}
 	}
-	if res != "" {
-		tail := "/" + res
-		switch {
-		case name == "" && sub != "":
-			return true
-		case name != "" && sub != "":
-			tail += "/" + name + "/" + sub
-		case name != "":
-			tail += "/" + name
-		}
-		if !strings.HasSuffix(path, tail) {
-			return true
-		}
+	if rns == "" && rres == "" && rname == "" && rsub == "" {
+		return false
 	}
-	return ns != "" && res != "namespaces" && !strings.Contains(path, "/namespaces/"+ns+"/")
+	if rres == kp.Resource && rname == kp.Name && rsub == kp.Subresource && (rns == kp.Namespace || kp.Resource == "namespaces") {
+		return false
+	}
+	selector := kp.Verb == "" && kp.Name == "" && kp.Subresource == "" && rname != "" && rsub == "" && rres == kp.Resource && rns == kp.Namespace
+	return !(selector && (verb == "list" || verb == "watch"))
 }
 
 // statusContradicts is condition pam_status_contradicts_outcome.

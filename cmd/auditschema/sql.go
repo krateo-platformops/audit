@@ -361,23 +361,46 @@ func quoted(ss []string) []string {
 
 func inList(ss []string) string { return "(" + strings.Join(quoted(ss), ", ") + ")" }
 
-// pamPathContradictsSQL is condition pam_path_contradicts_record: url.path
-// against the subresource, the verb and the object the record names (the same
-// rule as audit's Go one).
+// reLit is a SQL string literal of a regular expression or a replacement
+// template: backslashes doubled, as ClickHouse reads them.
+func reLit(s string) string {
+	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), "'", `\'`) + "'"
+}
+
+// pamPathContradictsSQL is condition pam_path_contradicts_record: the same
+// derivation of an object from url.path as audit's Go one (parseKubePath, from
+// the same regular expressions), bound once to names with arrayMap over a
+// one-element array: n is the normalised path, r what follows the API prefix,
+// q what follows the deprecated verb, t the derived namespace, resource, name
+// and subresource joined by slashes.
 func pamPathContradictsSQL() string {
-	path, sub, res, name, ns := attr(audit.KeyURLPath), attr(audit.KeyObjectSubresource), attr(audit.KeyObjectResource), attr(audit.KeyObjectName), attr(audit.KeyNamespace)
-	var arms []string
-	for _, s := range audit.StreamSubresources() {
-		arms = append(arms, "(match("+path+", "+lit(audit.StreamPathPattern(s))+") AND ("+sub+" != "+lit(s)+" OR "+attr(audit.KeyVerb)+" = 'watch'))")
+	x := audit.KubePathExpressions()
+	path := attr(audit.KeyURLPath)
+	sub, res, name, ns, verb, action := attr(audit.KeyObjectSubresource), attr(audit.KeyObjectResource), attr(audit.KeyObjectName), attr(audit.KeyNamespace), attr(audit.KeyVerb), attr(audit.KeyAction)
+
+	normal := "concat('/', replaceRegexpAll(replaceRegexpAll(decodeURLComponent(" + path + "), '/+', '/'), '^/|/$', ''))"
+	var tuple strings.Builder
+	tuple.WriteString("multiIf(")
+	for _, c := range x.Cases {
+		fmt.Fprintf(&tuple, "match(q, %s), replaceRegexpOne(q, %s, %s), ", reLit(c.Re), reLit(c.Re), reLit(c.Template))
 	}
-	arms = append(arms,
-		"("+res+" != '' AND "+name+" = '' AND "+sub+" != '')",
-		"("+res+" != '' AND "+name+" = '' AND "+sub+" = '' AND NOT endsWith("+path+", concat('/', "+res+")))",
-		"("+res+" != '' AND "+name+" != '' AND "+sub+" = '' AND NOT endsWith("+path+", concat('/', "+res+", '/', "+name+")))",
-		"("+res+" != '' AND "+name+" != '' AND "+sub+" != '' AND NOT endsWith("+path+", concat('/', "+res+", '/', "+name+", '/', "+sub+")))",
-		"("+ns+" != '' AND "+res+" != 'namespaces' AND position("+path+", concat('/namespaces/', "+ns+", '/')) = 0)",
-	)
-	return "(" + path + " != '' AND (" + strings.Join(arms, " OR ") + "))"
+	tuple.WriteString("'///')")
+	// With the deprecated proxy verb the last field is a tail, not a subresource.
+	derived := "if(match(r, " + reLit(x.Proxy) + "), replaceRegexpOne(" + tuple.String() + ", '[^/]*$', ''), " + tuple.String() + ")"
+
+	dns, dres, dname, dsub := "extract(t, '^([^/]*)/')", "extract(t, '^[^/]*/([^/]*)/')", "extract(t, '^[^/]*/[^/]*/([^/]*)/')", "extract(t, '^[^/]*/[^/]*/[^/]*/([^/]*)$')"
+	record := "concat(" + ns + ", '/', " + res + ", '/', " + name + ", '/', " + sub + ")"
+	stream := "(" + dsub + " IN " + inList(audit.StreamSubresources()) + " AND NOT (" + verb + " != 'watch' AND ((" +
+		action + " = " + lit(audit.ActionPAMStream) + " AND (" + sub + " = " + dsub + " OR " + sub + " = '')) OR (" +
+		action + " = " + lit(audit.ActionPAMRequest) + " AND " + dsub + " = 'log' AND " + sub + " = 'log'))))"
+	named := "(" + ns + " != '' OR " + res + " != '' OR " + name + " != '' OR " + sub + " != '')"
+	namespaceObject := "(" + dres + " = 'namespaces' AND extract(t, '^[^/]*/(.*)$') = extract(" + record + ", '^[^/]*/(.*)$'))"
+	selector := "(NOT match(r, " + reLit(x.Verb) + ") AND " + name + " != '' AND " + dname + " = '' AND " + dsub + " = '' AND " + sub + " = '' AND " +
+		res + " = " + dres + " AND " + ns + " = " + dns + " AND " + verb + " IN ('list', 'watch'))"
+	body := "(" + stream + " OR (" + named + " AND t != " + record + " AND NOT " + namespaceObject + " AND NOT " + selector + "))"
+	bind := func(v, expr, inner string) string { return "arrayMap(" + v + " -> " + inner + ", [" + expr + "])[1]" }
+	claim := "(r != '' AND NOT match(r, " + reLit(x.VerbOnly) + ") AND " + bind("q", "replaceRegexpOne(r, "+reLit(x.Verb)+", '')", bind("t", derived, body)) + ")"
+	return "(" + path + " != '' AND " + bind("n", normal, bind("r", "extract(n, "+reLit(x.Rest)+")", claim)) + ")"
 }
 
 // pamVerbContradictsSQL is condition pam_verb_contradicts_method: the verbs

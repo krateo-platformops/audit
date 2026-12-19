@@ -1135,13 +1135,26 @@ const (
 	// exec, attach, portforward or log (a stream's subresource is one of those
 	// four).
 	CondPAMSubresourceFits Condition = "pam_subresource_fits"
-	// CondPAMPathContradicts: url.path disagrees with the rest of the record: it
-	// ends in a stream subresource (exec, attach, portforward or log, after a
-	// resource and a name) that krateo.audit.object_ref.subresource is not, or the
-	// verb is watch; or the record names an object
-	// (krateo.audit.object_ref.resource) whose resource, name and subresource do
-	// not end the path, or a namespace (k8s.namespace.name, unless the resource is
-	// namespaces) the path does not carry.
+	// CondPAMPathContradicts: url.path, read the way the Kubernetes API server
+	// reads it, disagrees with the record. The object is derived from the path
+	// (requestinfo.go of kubernetes/kubernetes at v1.31.0): the first api or apis
+	// segment starts it, so a prefix is tolerated; the path is percent-decoded
+	// once, slashes are collapsed and the trailing ones trimmed; core or named
+	// group and version; an optional namespaces/<ns> (status and finalize after it
+	// are subresources of the namespace); then resource, name and subresource; the
+	// deprecated watch and proxy forms before the resource, after which a proxy
+	// has no subresource; whatever follows the subresource is a tail. A path that
+	// is not a resource path claims nothing. It disagrees when (1) the derived
+	// subresource is a stream subresource (the Kubernetes API's session-carrying
+	// stream subresources exec, attach and portforward, plus log) and the record
+	// is not a stream record that names it (a pam.stream that is not a watch,
+	// whose subresource is that one or is marked missing; for log only, a
+	// pam.request naming log), whether or not it names any object; or (2) the
+	// record names a namespace, resource, name or subresource and they are not
+	// what the path derives. Two exceptions: the namespace of a namespace object,
+	// and a name a list or watch took from a field selector (the record's verb is
+	// list or watch, the path ends at the collection and has no deprecated verb
+	// form: the only case in which RequestInfo takes a name from the query).
 	CondPAMPathContradicts Condition = "pam_path_contradicts_record"
 	// CondPAMStatusContradicts: http.response.status_code contradicts the answered
 	// record's outcome: a success whose status is not 100 to 399, a failure whose

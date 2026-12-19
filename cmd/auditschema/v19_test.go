@@ -46,7 +46,7 @@ func TestCheck_V0180PAMRecords(t *testing.T) {
 		{"a verb outside the set", "pam", sub(pamStreamOpen, `"create"`, `"exec"`), []string{"krateo.audit.verb: bad-enum"}},
 		{"an action pam does not declare", "pam", sub(pamRequest, `"pam.request"`, `"pam.other"`), []string{"krateo.audit.record_phase: not-for-action"}},
 		{"the v0.3 key without its replacement", "pam", sub(pamRequest, `{"key":"krateo.audit.object_ref.resource","value":{"stringValue":"pods"}}`, `{"key":"k8s.resource.resource","value":{"stringValue":"pods"}}`),
-			[]string{"k8s.resource.resource: not-for-writer", "k8s.resource.resource: legacy-without-replacement", "krateo.audit.object_ref.resource: missing"}},
+			[]string{"k8s.resource.resource: not-for-writer", "k8s.resource.resource: legacy-without-replacement", "krateo.audit.object_ref.resource: missing", "url.path: unexpected"}}, // the record names a namespace and a name, and the path another resource
 		{"an actor class omitted and marked", "pam",
 			sub(sub(pamRequest, `{"key":"krateo.audit.actor_class","value":{"stringValue":"human"}},`, ""), `{"key":"krateo.audit.request_id"`, `{"key":"krateo.audit.incomplete","value":{"stringValue":"actor_class"}},{"key":"krateo.audit.request_id"`),
 			[]string{"krateo.audit.actor_class: incomplete"}},

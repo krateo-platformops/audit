@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -24,6 +25,7 @@ import (
 type sqlEval struct {
 	toks []string
 	pos  int
+	env  map[string]string // names bound by arrayMap(name -> body, [value])[1]
 }
 
 func tokenizeSQL(s string) ([]string, error) {
@@ -132,6 +134,10 @@ func (e *sqlEval) unary(row map[string]string) (bool, error) {
 			err = e.eat(")")
 		}
 		return v, err
+	case "arrayMap":
+		// arrayMap(v -> <predicate>, [<term>])[1]: v is bound to the term in the
+		// predicate, as a name for a value computed once.
+		return e.arrayMap(row)
 	case "arrayExists":
 		// arrayExists(k -> startsWith(k, '<prefix>'), mapKeys(LogAttributes))
 		for _, t := range []string{"arrayExists", "(", "k", "->", "startsWith", "(", "k", ","} {
@@ -276,6 +282,16 @@ func (e *sqlEval) term(row map[string]string) (string, error) {
 	if t != "" && t[0] >= '0' && t[0] <= '9' { // a number, as the text it compares to
 		e.pos++
 		return t, nil
+	}
+	if v, ok := e.env[t]; ok {
+		e.pos++
+		return v, nil
+	}
+	switch t {
+	case "if", "multiIf":
+		return e.conditional(row)
+	case "extract", "replaceRegexpOne", "replaceRegexpAll", "decodeURLComponent":
+		return e.function(row)
 	}
 	if t == "concat" || t == "position" {
 		e.pos++
@@ -484,6 +500,32 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 		[]attribute.KeyValue{s(audit.KeyURLPath, base), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "x")},
 		[]attribute.KeyValue{s(audit.KeyURLPath, base+"/status"), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "p"), s(audit.KeyObjectSubresource, "status")},
 	)
+	// The derivation of an object from url.path (third review): spellings of a
+	// path against the objects a record may name, by action and verb.
+	pods := []attribute.KeyValue{s(audit.KeyNamespace, "ns"), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "p")}
+	objects := [][]attribute.KeyValue{nil, pods, append(append([]attribute.KeyValue{}, pods...), s(audit.KeyObjectSubresource, "exec")),
+		append(append([]attribute.KeyValue{}, pods...), s(audit.KeyObjectSubresource, "log")),
+		append(append([]attribute.KeyValue{}, pods...), s(audit.KeyObjectSubresource, "proxy")),
+		{s(audit.KeyNamespace, "ns"), s(audit.KeyObjectResource, "pods")},
+		{s(audit.KeyNamespace, "ns"), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "x")},
+		{s(audit.KeyObjectResource, "namespaces"), s(audit.KeyObjectName, "ns")},
+		{s(audit.KeyNamespace, "ns"), s(audit.KeyObjectResource, "namespaces"), s(audit.KeyObjectName, "ns"), s(audit.KeyObjectSubresource, "status")},
+		{s(audit.KeyObjectResource, "nodes"), s(audit.KeyObjectName, "n1"), s(audit.KeyObjectSubresource, "proxy")}}
+	for _, path := range []string{
+		"/api/v1/namespaces/ns/pods/p", "/api/v1/namespaces/ns/pods/p/", "/api/v1/namespaces/ns/pods/p//exec", "/api/v1/namespaces/ns/pods/p/exec/",
+		"/k8s/c1/api/v1/namespaces/ns/pods/p/exec", "/api/v1/namespaces/ns/pods/p/%65xec", "/api/v1/namespaces/ns/pods/p/log", "/api/v1/namespaces/ns/pods/p/proxy/x/y",
+		"/api/v1/namespaces/ns/pods", "/api/v1/watch/namespaces/ns/pods", "/api/v1/proxy/namespaces/ns/pods/p/exec", "/api/v1/watch", "/apis/apps/v1/namespaces/ns/deployments/d/scale",
+		"/api/v1/namespaces/ns", "/api/v1/namespaces/ns/status", "/api/v1/namespaces/ns/finalize/x", "/api/v1/namespaces", "/api/v1/nodes/n1/proxy/stats", "/api/v1/nodes/n1",
+		"/api/v1/namespaces/ns/pods/p/EXEC", "/api/v1/namespaces/ns/pods/exec", "/sessions/x/replay", "/", "/api", "/api/api/v1/namespaces/ns/pods", "/api/v1/namespaces/ns/exec",
+	} {
+		for _, obj := range objects {
+			for _, av := range [][]attribute.KeyValue{nil, {s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyVerb, "get")}, {s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyVerb, "get")},
+				{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyVerb, "watch")}, {s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyVerb, "list")}, {s(audit.KeyAction, audit.ActionPAMReplay)}} {
+				row := append(append([]attribute.KeyValue{s(audit.KeyURLPath, path)}, obj...), av...)
+				rows = append(rows, row)
+			}
+		}
+	}
 	for _, o := range []string{audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeDenied} {
 		for _, st := range []int64{100, 101, 200, 399, 400, 404, 599, 600, 99, 0} {
 			for _, a := range []string{"", audit.ActionPAMRequest, audit.ActionPAMStream} {
@@ -598,4 +640,201 @@ func TestSQL_UnexpectedDenialReasonCountsWhatCheckReports(t *testing.T) {
 			}
 		}
 	}
+}
+
+// arrayMap evaluates arrayMap(v -> body, [term])[1] with v bound to the term.
+// The body is a predicate; it is read where it stands, after the term (the
+// array argument, which comes after it in the text) has been evaluated.
+func (e *sqlEval) arrayMap(row map[string]string) (bool, error) {
+	for _, t := range []string{"arrayMap", "("} {
+		if err := e.eat(t); err != nil {
+			return false, err
+		}
+	}
+	v := e.peek()
+	e.pos++
+	if err := e.eat("->"); err != nil {
+		return false, err
+	}
+	body := e.pos
+	for depth := 0; ; e.pos++ { // skip the body to its closing comma
+		switch tok := e.peek(); {
+		case tok == "":
+			return false, fmt.Errorf("arrayMap: no comma after the body")
+		case tok == "(" || tok == "[":
+			depth++
+		case tok == ")" || tok == "]":
+			depth--
+		case tok == "," && depth == 0:
+			goto bound
+		}
+	}
+bound:
+	for _, t := range []string{",", "["} {
+		if err := e.eat(t); err != nil {
+			return false, err
+		}
+	}
+	val, err := e.term(row)
+	if err == nil {
+		for _, t := range []string{"]", ")", "[", "1", "]"} {
+			if err = e.eat(t); err != nil {
+				break
+			}
+		}
+	}
+	if err != nil {
+		return false, err
+	}
+	after := e.pos
+	saved, had := e.env[v]
+	if e.env == nil {
+		e.env = map[string]string{}
+	}
+	e.env[v] = val
+	e.pos = body
+	res, err := e.or(row)
+	if err == nil && e.peek() != "," {
+		err = fmt.Errorf("arrayMap: body ends at %q", e.peek())
+	}
+	if had {
+		e.env[v] = saved
+	} else {
+		delete(e.env, v)
+	}
+	e.pos = after
+	return res, err
+}
+
+// conditional evaluates if(c, a, b) and multiIf(c1, a1, ..., default) over
+// strings.
+func (e *sqlEval) conditional(row map[string]string) (string, error) {
+	name := e.peek()
+	e.pos++
+	if err := e.eat("("); err != nil {
+		return "", err
+	}
+	for {
+		start := e.pos
+		c, err := e.or(row)
+		if err != nil || e.peek() != "," { // not a condition: the default
+			e.pos = start
+			v, terr := e.term(row)
+			if terr == nil {
+				terr = e.eat(")")
+			}
+			return v, terr
+		}
+		e.pos++
+		a, err := e.term(row)
+		if err != nil {
+			return "", err
+		}
+		if name == "if" {
+			if err := e.eat(","); err != nil {
+				return "", err
+			}
+			b, err := e.term(row)
+			if err == nil {
+				err = e.eat(")")
+			}
+			if c {
+				return a, err
+			}
+			return b, err
+		}
+		if err := e.eat(","); err != nil {
+			return "", err
+		}
+		if c {
+			// the rest is read and thrown away
+			for depth := 0; ; e.pos++ {
+				tok := e.peek()
+				if tok == "" {
+					return "", fmt.Errorf("multiIf: unterminated")
+				}
+				if tok == "(" || tok == "[" {
+					depth++
+				}
+				if tok == ")" || tok == "]" {
+					if depth == 0 {
+						e.pos++
+						return a, nil
+					}
+					depth--
+				}
+			}
+		}
+	}
+}
+
+// function evaluates extract(s, re) (the first group, or the whole match
+// without one; empty when nothing matches), replaceRegexpOne(s, re, template),
+// replaceRegexpAll and decodeURLComponent(s), with RE2 as ClickHouse has it and
+// \N in a template for group N.
+func (e *sqlEval) function(row map[string]string) (string, error) {
+	name := e.peek()
+	e.pos++
+	if err := e.eat("("); err != nil {
+		return "", err
+	}
+	var args []string
+	for {
+		a, err := e.term(row)
+		if err != nil {
+			return "", err
+		}
+		args = append(args, a)
+		if e.peek() != "," {
+			break
+		}
+		e.pos++
+	}
+	if err := e.eat(")"); err != nil {
+		return "", err
+	}
+	if name == "decodeURLComponent" {
+		if len(args) != 1 {
+			return "", fmt.Errorf("decodeURLComponent takes one argument")
+		}
+		if u, err := url.PathUnescape(args[0]); err == nil {
+			return u, nil
+		}
+		return args[0], nil
+	}
+	if len(args) < 2 {
+		return "", fmt.Errorf("%s takes a pattern", name)
+	}
+	re, err := regexp.Compile(args[1])
+	if err != nil {
+		return "", err
+	}
+	switch name {
+	case "extract":
+		m := re.FindStringSubmatch(args[0])
+		switch {
+		case m == nil:
+			return "", nil
+		case len(m) > 1:
+			return m[1], nil
+		}
+		return m[0], nil
+	case "replaceRegexpOne", "replaceRegexpAll":
+		if len(args) != 3 {
+			return "", fmt.Errorf("%s takes a template", name)
+		}
+		tmpl := args[2]
+		for n := 1; n <= 9; n++ {
+			tmpl = strings.ReplaceAll(tmpl, fmt.Sprintf(`\%d`, n), fmt.Sprintf("${%d}", n))
+		}
+		if name == "replaceRegexpAll" {
+			return re.ReplaceAllString(args[0], tmpl), nil
+		}
+		loc := re.FindStringSubmatchIndex(args[0])
+		if loc == nil {
+			return args[0], nil
+		}
+		return args[0][:loc[0]] + string(re.ExpandString(nil, tmpl, args[0], loc)) + args[0][loc[1]:], nil
+	}
+	return "", fmt.Errorf("unknown function %s", name)
 }

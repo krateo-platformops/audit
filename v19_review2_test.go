@@ -142,7 +142,7 @@ func TestPAM_PathSubresourceAndObjectAgree(t *testing.T) {
 		rec{"exec close on another object name", "close", mod{set: map[string]any{"krateo.audit.object_ref.name": "other-0"}}, "url.path:unexpected"},
 		rec{"exec close in another namespace", "close", mod{set: map[string]any{"k8s.namespace.name": "other"}}, "url.path:unexpected"},
 		rec{"a path that names another object", "req", mod{set: map[string]any{"url.path": "/api/v1/namespaces/other/secrets/db"}}, "url.path:unexpected"},
-		rec{"a path that is not the object's", "req", mod{set: map[string]any{"url.path": "/"}}, "url.path:unexpected"},
+		rec{"a path that is no Kubernetes path claims nothing", "req", mod{set: map[string]any{"url.path": "/"}}, "OK"},
 		rec{"a subresource the path does not carry", "req", mod{set: map[string]any{"krateo.audit.object_ref.subresource": "status"}}, "url.path:unexpected"},
 		rec{"a stream subresource the path does not carry", "open", mod{set: map[string]any{"url.path": "/api/v1/namespaces/tenant-a/pods/web-0"}}, "url.path:unexpected"},
 		rec{"an unknown subresource on a stream", "log open", mod{set: map[string]any{"krateo.audit.object_ref.subresource": "foo", "url.path": "/api/v1/namespaces/tenant-a/pods/web-0/foo"}}, "ANY"},

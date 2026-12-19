@@ -126,3 +126,28 @@ func kubeGoTemplate(t string) string {
 	}
 	return t
 }
+
+// KubePathRegexps are the regular expressions parseKubePath applies, in order,
+// to a normalised path (percent-decoded once, slashes collapsed and trimmed, one leading slash) (RE2, which is what
+// ClickHouse's match and extract use), for the live SQL to run the same
+// derivation: Rest captures what follows the API prefix; VerbOnly is a path
+// that claims nothing; Verb is the deprecated `/watch/` or `/proxy/` prefix;
+// Proxy is the one that has no subresource; Cases are tried in order, each
+// with the template (\1 to \4: namespace, resource, name, subresource, joined
+// by slashes) that turns what follows the verb into the derived fields.
+type KubePathRegexps struct {
+	Rest, VerbOnly, Verb, Proxy string
+	Cases                       []KubePathCase
+}
+
+// KubePathCase is one shape of the derivation.
+type KubePathCase struct{ Re, Template string }
+
+// KubePathExpressions returns the expressions of the derivation.
+func KubePathExpressions() KubePathRegexps {
+	out := KubePathRegexps{Rest: kubeRestRE, VerbOnly: kubeVerbOnlyRE, Verb: kubeVerbRE, Proxy: kubeProxyRE}
+	for _, c := range kubeCases {
+		out.Cases = append(out.Cases, KubePathCase{c.Re, c.Template})
+	}
+	return out
+}
