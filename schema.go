@@ -115,6 +115,11 @@ type Requirement struct {
 	// writer's record (ReasonUnexpected). The key's own OnlyWhen holds for
 	// every writer.
 	OnlyWhen Condition
+	// NotWhen, when set, is the condition this writer never writes the key
+	// under (v0.19.0: a contradiction of the record's own keys): Check reports
+	// the key on this writer's record where it holds (ReasonUnexpected). The
+	// key's own NotWhen holds for every writer.
+	NotWhen Condition
 	// Format, when set, is a format this writer's value must also be of,
 	// beside the key's own (v0.19.0: pam's free text has no control
 	// character). Min and Max bound an int key for this writer alone; Check

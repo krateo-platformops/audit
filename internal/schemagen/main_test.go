@@ -78,9 +78,9 @@ func TestParse_RefusesABrokenSchema(t *testing.T) {
 		"unknown field":        {"    semconv: deprecated\n", "    semconv: deprecated\n    colour: red\n", "colour"},
 		"unknown type":         {"type: bool\n", "type: boolean\n", `unknown type "boolean"`},
 		"unknown condition":    {"check: k8s_target}", "check: k8s_targ}", "needs a conditional level and a declared condition"},
-		"when without cond":    {"controller: optional\n      pam: required\n\n  - name: krateo.audit.actor_class", "controller: {level: optional, when: never}\n      pam: required\n\n  - name: krateo.audit.actor_class", "`when` goes with, and only with, conditional"},
+		"when without cond":    {"controller: optional\n      pam: {level: conditional, when: the token carries groups, format: printable_text}\n\n  - name: krateo.audit.actor_class", "controller: {level: optional, when: never}\n      pam: {level: conditional, when: the token carries groups, format: printable_text}\n\n  - name: krateo.audit.actor_class", "`when` goes with, and only with, conditional"},
 		"markable, no marker":  {"action: {level: conditional, when: the token carries groups}", "action: {level: conditional, when: the token carries groups, markable: true}", "markable needs a marker"},
-		"missing writer":       {"    writers: {request: optional, gateway: optional, action: optional, controller: not_applicable, pam: required}", "    writers: {request: optional, gateway: optional, action: optional, pam: required}", `no requirement for writer "controller"`},
+		"missing writer":       {"    writers: {request: optional, gateway: optional, action: optional, controller: not_applicable, pam: {level: required, markable: true, minimum: 1}}", "    writers: {request: optional, gateway: optional, action: optional, pam: {level: required, markable: true, minimum: 1}}", `no requirement for writer "controller"`},
 		"asserted outside":     {"    asserted: true\n", "    asserted: false\n", "asserted keys, and only they"},
 		"identity asserted":    {"    asserted: true\n", "    asserted: true\n    identity: true\n", "an asserted key is never identity"},
 		"dangling replacement": {"replaced_by: krateo.audit.outcome", "replaced_by: krateo.audit.result", "is not a current key"},
@@ -441,12 +441,12 @@ func TestParse_WriterOnlyWhenAndStandaloneMarkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(raw)
-	const good = "check: delegated, only_when: denied}"
+	const good = "check: pam_delegated, only_when: denied, format: printable_text}"
 	if !strings.Contains(src, good) {
 		t.Fatal("precondition: pam's on_behalf_of carries its own only_when")
 	}
 	for name, m := range map[string]struct{ from, to, err string }{
-		"an unknown condition": {good, "check: delegated, only_when: denid}", `only_when "denid" is not a declared condition`},
+		"an unknown condition": {good, "check: pam_delegated, only_when: denid, format: printable_text}", `only_when "denid" is not a declared condition`},
 		"a duplicate marker":   {"  - id: writer\n", "  - id: actor\n", "malformed, duplicate or undescribed"},
 	} {
 		t.Run(name, func(t *testing.T) {

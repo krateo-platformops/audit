@@ -110,6 +110,26 @@ var formatCases = map[string][]struct {
 	FormatPrintableText: {
 		{"kubectl/v1.31", true}, {"alice", true}, {"a b", true}, {"日本語", true}, {strings.Repeat("a", 1000), true}, {strings.Repeat("a", 1001), false},
 		{"", false}, {"a\x00b", false}, {"a\x1bb", false}, {"a\x7fb", false}, {"a\nb", false}, {"a\tb", false},
+		{"a\u0085b", false}, {"a\u009bb", false}, {"a\u2028b", false}, {"a\u2029b", false}, {"a\u202eb", false}, {"a\u2066b", false},
+		{"a\u200bb", false}, {"a\u200db", false}, {"a\u2060b", false}, {"a\ufeffb", false}, {"é ü ñ", true}, {"a\u00a0b", true},
+	},
+	// v0.19.0: a UUID of RFC 4122's variant, lowercase.
+	FormatUUIDRFC4122: {
+		{"00000000-0000-4000-8000-0000000000aa", true}, {"0a08bb91-090b-411f-95a0-45b6061bccc4", true}, {"0190f3c0-0000-7000-bfff-000000000000", true},
+		{"00000000-0000-0000-0000-000000000000", false}, // the nil UUID
+		{"00000000-0000-4000-0000-0000000000aa", false}, // variant 0
+		{"00000000-0000-9000-8000-0000000000aa", false}, // version 9
+		{"00000000-0000-4000-8000-0000000000AA", false}, {"alice", false}, {"", false}, {"00000000-0000-4000-8000-0000000000aa\n", false},
+	},
+	// v0.19.0: the name of an object as one URL path segment.
+	FormatK8sNameSegment: {
+		{"web-0", true}, {"system:node", true}, {"a", true}, {"Web.v1", true}, {"user@example.com", true}, {strings.Repeat("a", 253), true}, {strings.Repeat("a", 254), false},
+		{"", false}, {"-a", false}, {"a/b", false}, {"a b", false}, {"a?x=y", false}, {"a%2fb", false}, {"a;b", false}, {"a\n", false}, {"..", false}, {"a\x00", false},
+	},
+	// v0.19.0: an IP address.
+	FormatIPAddress: {
+		{"10.0.0.1", true}, {"203.0.113.7", true}, {"2001:db8::1", true}, {"::1", true}, {"::ffff:10.0.0.1", true},
+		{"fe80::1%eth0", false}, {"10.0.0.1/8", false}, {"10.0.0", false}, {"256.0.0.1", false}, {"evil.example", false}, {"", false}, {" 10.0.0.1", false}, {"10.0.0.1\n", false},
 	},
 	// v0.19.0: a container name.
 	FormatDNSLabel: {
@@ -263,7 +283,11 @@ func TestFormats_CheckAndTheExportsAgree(t *testing.T) {
 				continue // beside the key's own format: TestPAM_FreeTextIsBoundedAndHasNoControlCharacter
 			}
 			for _, row := range rows {
-				reported := slices.ContainsFunc(Check(kw.w, []attribute.KeyValue{attribute.String(kw.k.Name, row.value)}), func(x Violation) bool {
+				val := attribute.String(kw.k.Name, row.value)
+				if kw.k.Type == TypeStringSlice {
+					val = attribute.StringSlice(kw.k.Name, []string{row.value})
+				}
+				reported := slices.ContainsFunc(Check(kw.w, []attribute.KeyValue{val}), func(x Violation) bool {
 					return x.Key == kw.k.Name && (x.Reason == ReasonBadFormat || x.Reason == ReasonEmpty)
 				})
 				if reported == row.valid {

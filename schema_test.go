@@ -24,7 +24,7 @@ func TestSchema_RequiredKeysPerWriter(t *testing.T) {
 			"krateo.action", "krateo.audit.verb", "krateo.audit.outcome"},
 		WriterController: {"event.name", "krateo.audit.schema_version", "user.name", "krateo.audit.actor_class",
 			"krateo.action", "krateo.audit.verb", "krateo.audit.outcome"},
-		WriterPAM: {"event.name", "krateo.audit.schema_version", "user.name", "user.roles",
+		WriterPAM: {"event.name", "krateo.audit.schema_version", "user.name",
 			"krateo.action", "krateo.audit.verb", "http.request.method", "krateo.audit.outcome", "url.path",
 			"krateo.request.source_ips", "krateo.request.received_time_unix_nano", "krateo.audit.request_id",
 			"krateo.audit.record_phase"},

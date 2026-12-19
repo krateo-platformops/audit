@@ -48,7 +48,20 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPAMObjectStored:    "((" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ") OR " + pamServedReplaySQL + ")",
 	audit.CondPAMStdioStream:     "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach'))",
 	audit.CondPAMForwardStream:   "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " = 'portforward')",
-	audit.CondPAMSubresourceFits: "NOT (" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMRequest) + " AND " + pamSubresourceSQL + ")",
+	audit.CondPAMSubresourceFits: "NOT ((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMRequest) + " AND " + pamSubresourceSQL + ") OR (" +
+		"(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyVerb) + " NOT IN ('', 'watch')) AND " +
+		attr(audit.KeyObjectSubresource) + " != '' AND " + attr(audit.KeyObjectSubresource) + " NOT IN " + inList(audit.StreamSubresources()) + "))",
+	audit.CondPAMPathContradicts: pamPathContradictsSQL(),
+	audit.CondPAMStatusContradicts: "(" + attr(audit.KeyHTTPStatusCode) + " != '' AND ((" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND NOT match(" + attr(audit.KeyHTTPStatusCode) + ", '^[1-3][0-9]{2}$')) OR (" +
+		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + " AND NOT match(" + attr(audit.KeyHTTPStatusCode) + ", '^[45][0-9]{2}$')) OR (" +
+		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyHTTPStatusCode) + " = '101' AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionPAMStream) + ")))",
+	audit.CondPAMVerbContradicts: pamVerbContradictsSQL(),
+	audit.CondPAMDeniedClose:     "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + ")",
+	audit.CondPAMDelegated: "(" + attr(audit.KeyDelegation) + " != '' OR " + attr(audit.KeyOnBehalfOf) + " != '' OR " +
+		attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonDelegationRefused) + ")",
+	audit.CondPAMStdioStored:   "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach') AND " + pamCaptureStoredSQL + ")",
+	audit.CondPAMForwardStored: "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " = 'portforward' AND " + pamCaptureStoredSQL + ")",
+	audit.CondPAMNullDigest:    pamNullDigestSQL(),
 	audit.CondPAMKeyExtensionMismatch: "((" + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach') AND endsWith(" + attr(audit.KeyContentObjectKey) + ", '.pfwd')) OR (" +
 		attr(audit.KeyObjectSubresource) + " = 'portforward' AND endsWith(" + attr(audit.KeyContentObjectKey) + ", '.cast')))",
 	audit.CondPAMContainerTarget: "(" + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach', 'log'))",
@@ -226,6 +239,9 @@ func rulesSQL(w audit.Writer) string {
 			if r.OnlyWhen != "" {
 				pred += " AND " + conditionSQL[r.OnlyWhen]
 			}
+			if r.NotWhen != "" {
+				pred += " AND NOT " + conditionSQL[r.NotWhen]
+			}
 			if r.Markable {
 				pred += " AND NOT " + marked(k.Marker)
 			}
@@ -238,6 +254,9 @@ func rulesSQL(w audit.Writer) string {
 		}
 		if r.OnlyWhen != "" {
 			outside = append(outside, "NOT "+conditionSQL[r.OnlyWhen])
+		}
+		if r.NotWhen != "" {
+			outside = append(outside, conditionSQL[r.NotWhen])
 		}
 		if k.NotWhen != "" {
 			outside = append(outside, conditionSQL[k.NotWhen])
@@ -341,3 +360,43 @@ func quoted(ss []string) []string {
 }
 
 func inList(ss []string) string { return "(" + strings.Join(quoted(ss), ", ") + ")" }
+
+// pamPathContradictsSQL is condition pam_path_contradicts_record: url.path
+// against the subresource, the verb and the object the record names (the same
+// rule as audit's Go one).
+func pamPathContradictsSQL() string {
+	path, sub, res, name, ns := attr(audit.KeyURLPath), attr(audit.KeyObjectSubresource), attr(audit.KeyObjectResource), attr(audit.KeyObjectName), attr(audit.KeyNamespace)
+	var arms []string
+	for _, s := range audit.StreamSubresources() {
+		arms = append(arms, "(match("+path+", "+lit(audit.StreamPathPattern(s))+") AND ("+sub+" != "+lit(s)+" OR "+attr(audit.KeyVerb)+" = 'watch'))")
+	}
+	arms = append(arms,
+		"("+res+" != '' AND "+name+" = '' AND "+sub+" != '')",
+		"("+res+" != '' AND "+name+" = '' AND "+sub+" = '' AND NOT endsWith("+path+", concat('/', "+res+")))",
+		"("+res+" != '' AND "+name+" != '' AND "+sub+" = '' AND NOT endsWith("+path+", concat('/', "+res+", '/', "+name+")))",
+		"("+res+" != '' AND "+name+" != '' AND "+sub+" != '' AND NOT endsWith("+path+", concat('/', "+res+", '/', "+name+", '/', "+sub+")))",
+		"("+ns+" != '' AND "+res+" != 'namespaces' AND position("+path+", concat('/namespaces/', "+ns+", '/')) = 0)",
+	)
+	return "(" + path + " != '' AND (" + strings.Join(arms, " OR ") + "))"
+}
+
+// pamVerbContradictsSQL is condition pam_verb_contradicts_method: the verbs
+// the table of audit.VerbsOfMethod lists for the method.
+func pamVerbContradictsSQL() string {
+	table := audit.VerbsOfMethod()
+	var arms []string
+	for _, m := range slices.Sorted(maps.Keys(table)) {
+		arms = append(arms, "("+attr(audit.KeyHTTPMethod)+" = "+lit(m)+" AND "+attr(audit.KeyVerb)+" NOT IN "+inList(table[m])+")")
+	}
+	known, _ := audit.LookupKey(audit.KeyVerb)
+	return "(" + attr(audit.KeyVerb) + " IN " + inList(known.Values) + " AND (" + strings.Join(arms, " OR ") + "))"
+}
+
+// pamNullDigestSQL is condition pam_null_digest.
+func pamNullDigestSQL() string {
+	var counts []string
+	for _, k := range []string{audit.KeyContentBytesStdin, audit.KeyContentBytesStdout, audit.KeyContentBytesStderr, audit.KeyContentBytesForward} {
+		counts = append(counts, "match("+attr(k)+", '^[1-9][0-9]*$')")
+	}
+	return "(" + attr(audit.KeyContentSHA256) + " IN " + inList(audit.NullSHA256()) + " AND (" + strings.Join(counts, " OR ") + "))"
+}

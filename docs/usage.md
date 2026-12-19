@@ -717,6 +717,30 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   `user.name`, `user_agent.original` and `url.path` are 1 to 1000 characters
   with no control character; that holds for pam alone, and every other
   writer's text is as before.
+- **Rules between keys (review round 2).** The stream subresources are
+  exec, attach, portforward and log. When `url.path` ends in one of them,
+  `object_ref.subresource` must equal it, the recording rules apply to it
+  (the recorded ones are exec, attach and portforward), a `watch` on such a
+  path is refused, and when the path and the object are both present the
+  namespace, resource and name must match the path. `object_ref.subresource`
+  is a closed set for pam. A pam text key and every element of a list key
+  are 1 to 1000 characters with no control or format character (C0, DEL, C1,
+  U+2028 and U+2029, bidirectional and zero-width characters), and the
+  namespace, object name, resource, API group and version, the `on_behalf_of`
+  name, the `user.roles` elements and the `source_ips` have their own
+  formats (Kubernetes names, an IP address). `user.roles` is conditional on
+  the token carrying groups (a pam token has no groups claim), so a record
+  without it is valid; `source_ips` and the received time are markable. A
+  `success` record has a status of 100 to 399 and a `failure` one 400 to
+  599; 101 only on a stream. A record keeps the verb and the method in
+  agreement, by this one table: GET is get, list or watch; HEAD is get or head; POST is create or
+  post; PUT is update or put; PATCH is patch; DELETE is delete or
+  deletecollection; OPTIONS is options; any other method constrains no verb.
+  A `success` or `failure` record names its grant (markable as `grant_id`),
+  and a `delegation_refused` denial names its delegation keys. A complete
+  capture counts its bytes; a denied stream close is refused; the nil UUID,
+  year 0000 in the object key, and the all-zero or empty-input hash of a
+  recording that counted bytes are refused.
 - **New keys, pam's only.** `krateo.audit.request_id` (stable across export
   retries; the open and close records of one stream share it),
   `krateo.audit.record_phase` (`request`, `open` or `close`),
@@ -814,11 +838,14 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   `PAM` (`SessionID`, `GrantID`) and `Content` (`ObjectKey`, `SHA256`,
   `Capture`, and `Bytes`, whose four counts are `*int64`: build them with
   `audit.Int64`, and a pointer to 0 is written). pam is a **strict** writer
-  (`audit.StrictEmit(audit.WriterPAM)`): Emit never writes a value its own
-  `Check` refuses for pam, whichever field it came from (a path with a query,
-  a container name that is a command, a grant that is a token, a status out
-  of range, a verb or capture outside its set, a control character in a name
-  or user agent, a stream id, object key or hash that is not of its format).
+  (`audit.StrictEmit(audit.WriterPAM)`): Emit omits any key Check would
+  refuse for pam, for any reason except that the key is missing or
+  incomplete (a key not in the schema, not for pam, not for the action, or
+  outside its `only_when` or `not_when`, a path with a query, a container
+  name that is a command, a grant that is a token, a status out
+  of range or beside the wrong outcome, a verb or capture outside its set,
+  a control character in a name or user agent, a stream id, object key or
+  hash that is not of its format).
   It omits the value, never strips or alters it, and names the gap in
   `krateo.audit.incomplete`: by the key's own marker when the key has one
   (`actor`, `verb`, `stream_id`, `content_object_key`, `content_hash`) and by
@@ -834,6 +861,11 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   writer. Test an emit site with
   `audittest.AssertConformant(t, audit.WriterPAM, r)`,
   `AssertRequiredKeysDetected` and `AssertEnumsDetected`.
+  An `Emitter` that does not declare the pam writer is not strict, even when
+  it is given pam fields: it writes what it is given, as before. `Emit`
+  checks a record against pam's rules by one fixpoint: it drops a key, runs
+  `Check` again, and repeats until `Check` reports only a missing or
+  incomplete key.
   `auditschema check -writer pam` only verifies records already written; it
   is not a way to write them. `auditschema sql` generates the live queries
   for the scope

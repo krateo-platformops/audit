@@ -51,6 +51,7 @@ func pamRequestRecord() []attribute.KeyValue {
 		attribute.String(KeyObjectResource, "pods"),
 		attribute.String(KeyObjectName, "web-0"),
 		attribute.Int64(KeyDurationMS, 12),
+		attribute.String(KeyPAMGrantID, "grant-0001"),
 	)
 }
 
@@ -91,6 +92,7 @@ func pamReplayRecord() []attribute.KeyValue {
 		attribute.String(KeyPAMSessionID, "00000000-0000-4000-8000-0000000000aa"),
 		attribute.String(KeyContentObjectKey, pamKey),
 		attribute.Int64(KeyDurationMS, 8),
+		attribute.String(KeyPAMGrantID, "grant-0001"),
 	)
 }
 
@@ -160,8 +162,9 @@ func TestPAM_ConformantRecords(t *testing.T) {
 		"a stream terminated at the cap": with(pamStreamClose(), attribute.String(KeyContentCapture, ContentCaptureTerminatedAtCap)),
 		"a port-forward close": with(without(pamStreamClose(), KeyContentBytesStdin, KeyContentBytesStdout, KeyContentBytesStderr, KeyObjectContainer, KeyObjectSubresource),
 			attribute.String(KeyObjectSubresource, "portforward"), attribute.Int64(KeyContentBytesForward, 2048),
-			attribute.String(KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.pfwd")),
-		"a cluster-scoped request":       without(pamRequestRecord(), KeyNamespace, KeyObjectName),
+			attribute.String(KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.pfwd"),
+			attribute.String(KeyURLPath, "/api/v1/namespaces/tenant-a/pods/web-0/portforward")),
+		"a cluster-scoped request":       with(without(pamRequestRecord(), KeyNamespace), attribute.String(KeyURLPath, "/api/v1/pods/web-0")),
 		"a non-resource request":         without(pamRequestRecord(), KeyNamespace, KeyObjectAPIVersion, KeyObjectResource, KeyObjectName),
 		"no user agent, no baggage":      without(pamRequestRecord(), KeyUserAgent, KeySessionID),
 		"no trace context":               with(pamRequestRecord(), attribute.Bool(KeyNoTraceContext, true)),
@@ -382,7 +385,11 @@ func carriesKey(attrs []attribute.KeyValue, k string) bool {
 func TestPAM_DenialReasons(t *testing.T) {
 	for _, r := range []string{DenialReasonAudienceMismatch, DenialReasonAudienceMissing, DenialReasonSubjectInvalid, DenialReasonGrantNotApproved, DenialReasonRequesterMismatch, DenialReasonCredentialGrantMismatch, DenialReasonGrantNotActive, DenialReasonCredentialInvalid,
 		DenialReasonCredentialMismatch, DenialReasonDelegationRefused, DenialReasonGrantClaimInvalid, DenialReasonProtocolNotAllowed} {
-		if got := Check(WriterPAM, with(pamDenied(), attribute.String(KeyDenialReason, r))); len(got) > 0 {
+		denied := pamDenied()
+		if r == DenialReasonDelegationRefused {
+			denied = pamDelegated() // the token's act chain is named on this denial
+		}
+		if got := Check(WriterPAM, with(denied, attribute.String(KeyDenialReason, r))); len(got) > 0 {
 			t.Errorf("%s: %v", r, got)
 		}
 		// Not beside a status code, not on a failure, not for another writer.
@@ -468,7 +475,8 @@ func TestPAM_VerbSetIsUnchanged(t *testing.T) {
 		{"create", "POST", "exec"}, {"get", "GET", "exec"}, {"create", "POST", "attach"}, {"get", "GET", "attach"},
 		{"create", "POST", "portforward"}, {"get", "GET", "portforward"},
 	} {
-		rec := with(without(pamStreamOpen(), KeyObjectContainer), attribute.String(KeyVerb, tc.verb), attribute.String(KeyHTTPMethod, tc.method), attribute.String(KeyObjectSubresource, tc.sub))
+		rec := with(without(pamStreamOpen(), KeyObjectContainer), attribute.String(KeyVerb, tc.verb), attribute.String(KeyHTTPMethod, tc.method), attribute.String(KeyObjectSubresource, tc.sub),
+			attribute.String(KeyURLPath, "/api/v1/namespaces/tenant-a/pods/web-0/"+tc.sub))
 		if tc.sub != "portforward" {
 			rec = with(rec, attribute.String(KeyObjectContainer, "app"))
 		}
@@ -615,7 +623,7 @@ func TestPAM_WatchHasNoSessionAndNoContent(t *testing.T) {
 		rec := without(pamBase(ActionPAMStream, phase, "watch", "GET"), KeyHTTPStatusCode)
 		rec = append(rec, attribute.Int(KeyHTTPStatusCode, 200),
 			attribute.String(KeyURLPath, "/api/v1/namespaces/tenant-a/pods"), attribute.String(KeyNamespace, "tenant-a"),
-			attribute.String(KeyObjectAPIVersion, "v1"), attribute.String(KeyObjectResource, "pods"))
+			attribute.String(KeyObjectAPIVersion, "v1"), attribute.String(KeyObjectResource, "pods"), attribute.String(KeyPAMGrantID, "grant-0001"))
 		if phase == RecordPhaseClose {
 			rec = append(rec, attribute.Int64(KeyDurationMS, 90000))
 		}

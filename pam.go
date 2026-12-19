@@ -1,7 +1,9 @@
 package audit
 
 import (
+	"regexp"
 	"slices"
+	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -81,4 +83,162 @@ func recordedStream(present map[string]attribute.Value) bool {
 func servedReplay(present map[string]attribute.Value) bool {
 	v, ok := present[KeyOutcome]
 	return actionIs(present, ActionPAMReplay) && ok && v.Type() == attribute.STRING && v.AsString() == OutcomeSuccess
+}
+
+// streamSubresources are the subresources a pam.stream that is not a watch
+// names: exec, attach and portforward are recorded; log is streamed when the
+// caller follows it, and is not.
+var streamSubresources = []string{"exec", "attach", "portforward", "log"}
+
+// StreamSubresources returns the subresources of a pam.stream that is not a
+// watch (v0.19.0): exec, attach, portforward and log.
+func StreamSubresources() []string { return slices.Clone(streamSubresources) }
+
+// StreamPathPattern is the RE2 pattern of a url.path that addresses stream
+// subresource sub of a pod-like object: `/api` or `/apis/<group>`, a version, an
+// optional `/namespaces/<ns>`, a resource, a name, and sub.
+func StreamPathPattern(sub string) string {
+	return `^/api(?:s/[^/]+)?/[^/]+(?:/namespaces/[^/]+)?/[^/]+/[^/]+/` + sub + `$`
+}
+
+var streamPathRE = func() map[string]*regexp.Regexp {
+	m := map[string]*regexp.Regexp{}
+	for _, s := range streamSubresources {
+		m[s] = regexp.MustCompile(StreamPathPattern(s))
+	}
+	return m
+}()
+
+func strOf(present map[string]attribute.Value, k string) string {
+	if v, ok := present[k]; ok && v.Type() == attribute.STRING {
+		return v.AsString()
+	}
+	return ""
+}
+
+func intOf(present map[string]attribute.Value, k string) (int64, bool) {
+	v, ok := present[k]
+	if !ok || v.Type() != attribute.INT64 {
+		return 0, false
+	}
+	return v.AsInt64(), true
+}
+
+// streamTarget reports whether the record is a pam.stream that is not a watch
+// (condition pam_stream_target).
+func streamTarget(present map[string]attribute.Value) bool {
+	v := strOf(present, KeyVerb)
+	return actionIs(present, ActionPAMStream) && v != "" && v != "watch"
+}
+
+// subresourceFits is condition pam_subresource_fits: a pam.request never
+// addresses a stream's subresource, and a pam.stream that is not a watch names
+// one of exec, attach, portforward or log.
+func subresourceFits(present map[string]attribute.Value) bool {
+	if actionIs(present, ActionPAMRequest) && subresourceIs(present, recordedSubresources...) {
+		return false
+	}
+	sub := strOf(present, KeyObjectSubresource)
+	return !(streamTarget(present) && sub != "" && !slices.Contains(streamSubresources, sub))
+}
+
+// pathContradicts is condition pam_path_contradicts_record: url.path against
+// the subresource, the verb and the object the record names.
+func pathContradicts(present map[string]attribute.Value) bool {
+	path := strOf(present, KeyURLPath)
+	if path == "" {
+		return false
+	}
+	sub, res, name, ns := strOf(present, KeyObjectSubresource), strOf(present, KeyObjectResource), strOf(present, KeyObjectName), strOf(present, KeyNamespace)
+	for _, s := range streamSubresources {
+		if streamPathRE[s].MatchString(path) && (sub != s || strOf(present, KeyVerb) == "watch") {
+			return true
+		}
+	}
+	if res != "" {
+		tail := "/" + res
+		switch {
+		case name == "" && sub != "":
+			return true
+		case name != "" && sub != "":
+			tail += "/" + name + "/" + sub
+		case name != "":
+			tail += "/" + name
+		}
+		if !strings.HasSuffix(path, tail) {
+			return true
+		}
+	}
+	return ns != "" && res != "namespaces" && !strings.Contains(path, "/namespaces/"+ns+"/")
+}
+
+// statusContradicts is condition pam_status_contradicts_outcome.
+func statusContradicts(present map[string]attribute.Value) bool {
+	st, ok := intOf(present, KeyHTTPStatusCode)
+	if !ok {
+		return false
+	}
+	switch strOf(present, KeyOutcome) {
+	case OutcomeSuccess:
+		return st < 100 || st > 399 || st == 101 && !actionIs(present, ActionPAMStream)
+	case OutcomeFailure:
+		return st < 400 || st > 599
+	}
+	return false
+}
+
+// verbsOfMethod is the table of condition pam_verb_contradicts_method: the
+// verbs an HTTP method can mean (the apiserver's RequestInfo verb for a
+// Kubernetes target, the lowercase method for any other path).
+var verbsOfMethod = map[string][]string{
+	"GET": {"get", "list", "watch"}, "HEAD": {"get", "head"}, "POST": {"create", "post"}, "PUT": {"update", "put"},
+	"PATCH": {"patch"}, "DELETE": {"delete", "deletecollection"}, "OPTIONS": {"options"},
+}
+
+// VerbsOfMethod returns, per HTTP method, the krateo.audit.verb values it can
+// mean on a pam record (v0.19.0). A method not in the table constrains none.
+func VerbsOfMethod() map[string][]string {
+	out := make(map[string][]string, len(verbsOfMethod))
+	for m, vs := range verbsOfMethod {
+		out[m] = slices.Clone(vs)
+	}
+	return out
+}
+
+func verbContradicts(present map[string]attribute.Value) bool {
+	verb, method := strOf(present, KeyVerb), strOf(present, KeyHTTPMethod)
+	vs, ok := verbsOfMethod[method]
+	// A verb outside the closed set is bad-enum already; it is not also a
+	// contradiction.
+	return ok && slices.Contains(schemaKeys[schemaIndex[KeyVerb]].Values, verb) && !slices.Contains(vs, verb)
+}
+
+func deniedClose(present map[string]attribute.Value) bool {
+	return phaseIs(present, RecordPhaseClose) && strOf(present, KeyOutcome) == OutcomeDenied
+}
+
+func delegationRefused(present map[string]attribute.Value) bool {
+	_, d := present[KeyDelegation]
+	_, o := present[KeyOnBehalfOf]
+	return d || o || strOf(present, KeyDenialReason) == DenialReasonDelegationRefused
+}
+
+// nullSHA256 are the digests that stand for no recording: 64 zeros, and the
+// SHA-256 of no input.
+var nullSHA256 = []string{strings.Repeat("0", 64), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
+
+// NullSHA256 returns the digests condition pam_null_digest refuses beside a
+// recording that had bytes.
+func NullSHA256() []string { return slices.Clone(nullSHA256) }
+
+func nullDigest(present map[string]attribute.Value) bool {
+	if !slices.Contains(nullSHA256, strOf(present, KeyContentSHA256)) {
+		return false
+	}
+	for _, k := range []string{KeyContentBytesStdin, KeyContentBytesStdout, KeyContentBytesStderr, KeyContentBytesForward} {
+		if n, ok := intOf(present, k); ok && n > 0 {
+			return true
+		}
+	}
+	return false
 }

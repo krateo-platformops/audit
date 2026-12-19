@@ -135,7 +135,8 @@ func TestPAM_RecordingKeyFitsItsSubresource(t *testing.T) {
 	const cast, pfwd = "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast", "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.pfwd"
 	exec := pamStreamClose()
 	forward := with(without(pamStreamClose(), KeyContentBytesStdin, KeyContentBytesStdout, KeyContentBytesStderr, KeyObjectContainer),
-		attribute.String(KeyObjectSubresource, "portforward"), attribute.Int64(KeyContentBytesForward, 2), attribute.String(KeyContentObjectKey, pfwd))
+		attribute.String(KeyObjectSubresource, "portforward"), attribute.Int64(KeyContentBytesForward, 2), attribute.String(KeyContentObjectKey, pfwd),
+		attribute.String(KeyURLPath, "/api/v1/namespaces/tenant-a/pods/web-0/portforward"))
 	if got := Check(WriterPAM, exec); len(got) > 0 {
 		t.Errorf("an exec close with a .cast key: %v", got)
 	}
@@ -149,7 +150,7 @@ func TestPAM_RecordingKeyFitsItsSubresource(t *testing.T) {
 		t.Errorf("a port-forward close with a .cast key: %v", got)
 	}
 	// An attach is an exec's kind.
-	if got := Check(WriterPAM, with(exec, attribute.String(KeyObjectSubresource, "attach"))); len(got) > 0 {
+	if got := Check(WriterPAM, with(exec, attribute.String(KeyObjectSubresource, "attach"), attribute.String(KeyURLPath, "/api/v1/namespaces/tenant-a/pods/web-0/attach"))); len(got) > 0 {
 		t.Errorf("an attach close with a .cast key: %v", got)
 	}
 	// A replay names no subresource, so either extension is a recording's.
@@ -192,12 +193,15 @@ func TestPAM_ContradictoryContentRecordsAreRefused(t *testing.T) {
 			t.Errorf("a pam.request with subresource %s: %v", sr, got)
 		}
 	}
-	if got := Check(WriterPAM, with(pamRequestRecord(), attribute.String(KeyObjectSubresource, "status"))); len(got) > 0 {
+	if got := Check(WriterPAM, with(pamRequestRecord(), attribute.String(KeyObjectSubresource, "status"), attribute.String(KeyURLPath, "/api/v1/namespaces/tenant-a/pods/web-0/status"))); len(got) > 0 {
 		t.Errorf("a pam.request with subresource status: %v", got)
 	}
 	// A denied close names no content: nothing was forwarded, so nothing recorded.
 	denied := with(without(pamStreamClose(), KeyHTTPStatusCode, KeyTokenAudience), attribute.String(KeyOutcome, OutcomeDenied), attribute.String(KeyDenialReason, DenialReasonGrantNotActive))
 	got = Check(WriterPAM, denied)
+	if !has(got, un(KeyRecordPhase)) {
+		t.Errorf("a denied stream close: %v", got)
+	}
 	for _, k := range []string{KeyContentObjectKey, KeyContentSHA256, KeyContentCapture, KeyContentBytesStdin, KeyContentBytesStdout, KeyContentBytesStderr} {
 		if !has(got, un(k)) {
 			t.Errorf("a denied close with %s: %v", k, got)
@@ -213,9 +217,15 @@ func TestPAM_ContradictoryContentRecordsAreRefused(t *testing.T) {
 
 // L2: a served pam record has a status of 100 to 599; a denied one has none.
 func TestPAM_ServedRecordsNeedAStatusInRange(t *testing.T) {
-	for _, st := range []int{100, 200, 403, 503, 599} {
+	for _, st := range []int{200, 399} {
 		if got := Check(WriterPAM, with(pamRequestRecord(), attribute.Int(KeyHTTPStatusCode, st))); len(got) > 0 {
 			t.Errorf("status %d: %v", st, got)
+		}
+	}
+	for _, st := range []int{400, 403, 503, 599} {
+		failure := without(with(pamRequestRecord(), attribute.String(KeyOutcome, OutcomeFailure), attribute.Int(KeyHTTPStatusCode, st)), KeyTokenAudience)
+		if got := Check(WriterPAM, failure); len(got) > 0 {
+			t.Errorf("failure status %d: %v", st, got)
 		}
 	}
 	for _, st := range []int{0, 99, 600, 700, -1} {
@@ -262,7 +272,7 @@ func TestPAM_FreeTextIsBoundedAndHasNoControlCharacter(t *testing.T) {
 		}
 		good := "kubectl/v1.31 (linux/amd64)"
 		if k == KeyURLPath {
-			good = "/api/v1/namespaces/a/pods/b"
+			good = "/api/v1/namespaces/tenant-a/pods/web-0"
 		}
 		if got := Check(WriterPAM, with(pamRequestRecord(), attribute.String(k, good))); len(got) > 0 {
 			t.Errorf("pam %s = %q: %v", k, good, got)
@@ -318,7 +328,7 @@ func TestDocs_NameThePAMConditionsAndTheOwnerIssue(t *testing.T) {
 }
 
 func spelled(n int) string {
-	words := []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"}
+	words := []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "twenty-one", "twenty-two", "twenty-three", "twenty-four", "twenty-five"}
 	return words[n]
 }
 
@@ -331,16 +341,29 @@ func TestPAM_AForbiddenKeyIsNeverAlsoMissing(t *testing.T) {
 		"request": pamRequestRecord(), "open": pamStreamOpen(), "close": pamStreamClose(),
 		"replay": pamReplayRecord(), "denied": pamDenied(), "denied replay": deniedReplay(),
 	}
-	probe := func(spec KeySpec) attribute.KeyValue {
+	// The values a key takes anywhere in these shapes, and one of its type:
+	// a key is forbidden on a record when every one of them is refused there as
+	// unexpected (a value that only contradicts the key's own is no such case).
+	candidates := func(spec KeySpec) []attribute.KeyValue {
+		var out []attribute.KeyValue
+		for _, rec := range shapes {
+			for _, kv := range rec {
+				if string(kv.Key) == spec.Name {
+					out = append(out, kv)
+				}
+			}
+		}
 		switch spec.Type {
 		case TypeInt:
-			return attribute.Int64(spec.Name, 1)
+			out = append(out, attribute.Int64(spec.Name, 1))
 		case TypeStringSlice:
-			return attribute.StringSlice(spec.Name, []string{"a"})
+			out = append(out, attribute.StringSlice(spec.Name, []string{"a"}))
 		case TypeBool:
-			return attribute.Bool(spec.Name, true)
+			out = append(out, attribute.Bool(spec.Name, true))
+		default:
+			out = append(out, attribute.String(spec.Name, "x"))
 		}
-		return attribute.String(spec.Name, "x")
+		return out
 	}
 	checked := 0
 	for name, rec := range shapes {
@@ -351,7 +374,14 @@ func TestPAM_AForbiddenKeyIsNeverAlsoMissing(t *testing.T) {
 			// Whether it is forbidden here is the schema's: add it, in a form
 			// Check reads as present, to a record that lacks it.
 			base := without(rec, spec.Name)
-			if !has(Check(WriterPAM, with(base, probe(spec))), un(spec.Name)) {
+			forbidden := true
+			for _, c := range candidates(spec) {
+				if !has(Check(WriterPAM, with(base, c)), un(spec.Name)) {
+					forbidden = false
+					break
+				}
+			}
+			if !forbidden {
 				continue
 			}
 			checked++

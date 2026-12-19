@@ -277,13 +277,20 @@ func unexpected(spec *KeySpec, present map[string]attribute.Value) bool {
 }
 
 // unexpectedFor reports whether the key is written outside the condition its
-// writer may write it under (Requirement.OnlyWhen).
+// writer may write it under (Requirement.OnlyWhen) or writes it under
+// (Requirement.NotWhen).
 func unexpectedFor(r Requirement, present map[string]attribute.Value) bool {
-	if r.OnlyWhen == "" {
-		return false
+	if r.OnlyWhen != "" {
+		if holds, _ := evalCondition(r.OnlyWhen, present); !holds {
+			return true
+		}
 	}
-	holds, _ := evalCondition(r.OnlyWhen, present)
-	return !holds
+	if r.NotWhen != "" {
+		if holds, _ := evalCondition(r.NotWhen, present); holds {
+			return true
+		}
+	}
+	return false
 }
 
 // credentialTarget reports whether the record's Kubernetes target, as its
@@ -439,7 +446,23 @@ func evalCondition(c Condition, present map[string]attribute.Value) (holds, know
 	case CondPAMForwardStream:
 		return recordedStream(present) && subresourceIs(present, "portforward"), true
 	case CondPAMSubresourceFits:
-		return !(actionIs(present, ActionPAMRequest) && subresourceIs(present, recordedSubresources...)), true
+		return subresourceFits(present), true
+	case CondPAMPathContradicts:
+		return pathContradicts(present), true
+	case CondPAMStatusContradicts:
+		return statusContradicts(present), true
+	case CondPAMVerbContradicts:
+		return verbContradicts(present), true
+	case CondPAMDeniedClose:
+		return deniedClose(present), true
+	case CondPAMDelegated:
+		return delegationRefused(present), true
+	case CondPAMStdioStored:
+		return recordedStream(present) && subresourceIs(present, "exec", "attach") && captureStored(present), true
+	case CondPAMForwardStored:
+		return recordedStream(present) && subresourceIs(present, "portforward") && captureStored(present), true
+	case CondPAMNullDigest:
+		return nullDigest(present), true
 	case CondPAMKeyExtensionMismatch:
 		v, ok := present[KeyContentObjectKey]
 		if !ok || v.Type() != attribute.STRING {
@@ -562,6 +585,13 @@ func missingMarkers(ws []Writer, attrs []attribute.KeyValue) []string {
 				continue
 			}
 			writable = true
+			if !MarkerAllowed(spec.Marker, w) {
+				// A writer that cannot raise the marker leaves the gap
+				// unmarked, so a record that any such writer might have
+				// written is never marked for it (a pam-only marker).
+				gap = false
+				break
+			}
 			if !mustWriteKey(spec, w, present) {
 				gap = false
 				break
@@ -615,8 +645,21 @@ func checkValue(spec *KeySpec, r Requirement, v attribute.Value) (Reason, bool) 
 			return ReasonOutOfRange, true
 		}
 	}
-	if r.Format != "" && spec.Type == TypeString && !ValidFormat(r.Format, v.AsString()) {
-		return ReasonBadFormat, true
+	if r.Format != "" {
+		// This writer's own format, beside the key's; for a string list, each
+		// element.
+		switch spec.Type {
+		case TypeString:
+			if !ValidFormat(r.Format, v.AsString()) {
+				return ReasonBadFormat, true
+			}
+		case TypeStringSlice:
+			for _, e := range stringList(v) {
+				if !ValidFormat(r.Format, e) {
+					return ReasonBadFormat, true
+				}
+			}
+		}
 	}
 	if spec.Format != "" {
 		// The format's exported validator (ValidFormat), the one rule writers

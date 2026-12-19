@@ -45,6 +45,7 @@ func pamEvent(action, phase, verb, method string) audit.Event {
 		SourceIPs: []string{"10.0.0.1"}, UserAgent: "kubectl/v1.31", ReceivedTime: time.Unix(1765987200, 0),
 		URLPath:   "/api/v1/namespaces/tenant-a/pods/web-0",
 		Namespace: "tenant-a", Version: "v1", Resource: "pods", ObjectName: "web-0",
+		PAM: audit.PAM{GrantID: "grant-0001"},
 	}
 }
 
@@ -53,7 +54,7 @@ func streamEvent(phase string) audit.Event {
 	ev.StatusCode = 101
 	ev.URLPath += "/exec"
 	ev.Subresource, ev.Container = "exec", "app"
-	ev.PAM = audit.PAM{SessionID: emitStream, GrantID: "grant-0001"}
+	ev.PAM.SessionID = emitStream
 	return ev
 }
 

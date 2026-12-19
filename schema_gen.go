@@ -741,14 +741,20 @@ const (
 	// the id's origin, accepts and mints (audit#32): its minted ids, a trace id, a
 	// UUID all fit.
 	FormatSessionID = "session_id"
+	// FormatUUIDRFC4122 is the format "uuid_rfc4122": a lowercase UUID of RFC
+	// 4122's variant and of version 1 to 8 (8-4-4-4-12 hex digits): the nil UUID,
+	// and any value that is not one a generator minted, are refused (v0.19.0:
+	// pam's session id).
+	FormatUUIDRFC4122 = "uuid_rfc4122"
 	// FormatPAMObjectKey is the format "pam_object_key": the opaque key of a
 	// stored session recording, `sessions/YYYY/MM/DD/<uuid>.cast` or `.pfwd`: a
-	// four-digit year, a month and a day that are a real calendar date (30 days in
-	// April, June, September and November, 28 in February and 29 in a leap year),
-	// a lowercase UUID, and the extension of an exec or attach recording (cast) or
-	// a port-forward recording (pfwd). Nothing else, so no principal, namespace or
-	// pod name can be in it. The extension must also fit the record's subresource
-	// (pam_key_extension_mismatch).
+	// four-digit year from 0001, a month and a day that are a real calendar date
+	// (30 days in April, June, September and November, 28 in February and 29 in a
+	// leap year), a lowercase UUID of RFC 4122's variant and a version from 1 to 8
+	// (so the nil UUID is refused), and the extension of an exec or attach
+	// recording (cast) or a port-forward recording (pfwd). Nothing else, so no
+	// principal, namespace or pod name can be in it. The extension must also fit
+	// the record's subresource (pam_key_extension_mismatch).
 	FormatPAMObjectKey = "pam_object_key"
 	// FormatK8sObjectName is the format "k8s_object_name": a Kubernetes object
 	// name (a DNS-1123 subdomain): 1 to 253 of `[a-z0-9.-]`, starting and ending
@@ -756,9 +762,24 @@ const (
 	// and no uppercase letter.
 	FormatK8sObjectName = "k8s_object_name"
 	// FormatPrintableText is the format "printable_text": 1 to 1000 characters,
-	// none a control character (U+0000 to U+001F, and U+007F). Free text a writer
-	// bounds for itself (v0.19.0: pam's user name, user agent and path).
+	// none a control or format character: C0 (U+0000 to U+001F), DEL, C1 (U+0080
+	// to U+009F), zero-width and directional marks (U+200B to U+200F), the line
+	// and paragraph separators and bidirectional embeddings and overrides (U+2028
+	// to U+202E), the word joiner and invisible operators (U+2060 to U+2064), the
+	// bidirectional isolates (U+2066 to U+2069) and the byte order mark. Free text
+	// a writer bounds for itself (v0.19.0: every text key of pam, each element of
+	// a list).
 	FormatPrintableText = "printable_text"
+	// FormatK8sNameSegment is the format "k8s_name_segment": the name of a
+	// Kubernetes object as a URL path segment: 1 to 253 of `[A-Za-z0-9._:@=+,~-]`,
+	// starting with a letter or digit. It admits what RBAC and other names carry
+	// (a colon) and nothing a path, a query or a shell reads (no slash, no space,
+	// no `?`, `%` or `;`).
+	FormatK8sNameSegment = "k8s_name_segment"
+	// FormatIPAddress is the format "ip_address": an IPv4 or IPv6 address in its
+	// textual form, with no zone and no prefix length (Go's netip.ParseAddr,
+	// unzoned).
+	FormatIPAddress = "ip_address"
 	// FormatDNSLabel is the format "dns_label": a DNS-1123 label: 1 to 63 of
 	// `[a-z0-9-]`, starting and ending with a letter or digit (a container name).
 	FormatDNSLabel = "dns_label"
@@ -800,21 +821,23 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatK8sNameSegment, FormatIPAddress, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
 var formatPatterns = map[string]*regexp.Regexp{
-	FormatSHA256Hex:     regexp.MustCompile("^[0-9a-f]{64}$"),
-	FormatUUID:          regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
-	FormatOpaqueID:      regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$"),
-	FormatSessionID:     regexp.MustCompile("^[A-Za-z0-9._-]{1,128}$"),
-	FormatPAMObjectKey:  regexp.MustCompile("^sessions/(?:[0-9]{4}/(?:(?:0[13578]|1[02])/(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)/(?:0[1-9]|[12][0-9]|30)|02/(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:0[48]|[2468][048]|[13579][26])00)/02/29)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(cast|pfwd)$"),
-	FormatK8sObjectName: regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9.]{0,251}[a-z0-9])$"),
-	FormatPrintableText: regexp.MustCompile("^[^\\x00-\\x1f\\x7f]{1,1000}$"),
-	FormatDNSLabel:      regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
-	FormatK8sNamespace:  regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
-	FormatURLPath:       regexp.MustCompile("^/[^?#\\s]{0,1000}$"),
+	FormatSHA256Hex:      regexp.MustCompile("^[0-9a-f]{64}$"),
+	FormatUUID:           regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
+	FormatOpaqueID:       regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$"),
+	FormatSessionID:      regexp.MustCompile("^[A-Za-z0-9._-]{1,128}$"),
+	FormatUUIDRFC4122:    regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"),
+	FormatPAMObjectKey:   regexp.MustCompile("^sessions/(?:(?:0{3}[1-9]|0{2}[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})/(?:(?:0[13578]|1[02])/(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)/(?:0[1-9]|[12][0-9]|30)|02/(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:0[48]|[2468][048]|[13579][26])00)/02/29)/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(cast|pfwd)$"),
+	FormatK8sObjectName:  regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9.]{0,251}[a-z0-9])$"),
+	FormatPrintableText:  regexp.MustCompile("^[^\\x00-\\x1f\\x7f-\\x9f\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2060}-\\x{2064}\\x{2066}-\\x{2069}\\x{feff}]{1,1000}$"),
+	FormatK8sNameSegment: regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:@=+,~-]{0,252}$"),
+	FormatDNSLabel:       regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
+	FormatK8sNamespace:   regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
+	FormatURLPath:        regexp.MustCompile("^/[^?#\\s]{0,1000}$"),
 }
 
 // ValidDelegationLink reports whether s is of format delegation_link, as Check enforces it:
@@ -850,14 +873,21 @@ func ValidOpaqueID(s string) bool { return ValidFormat(FormatOpaqueID, s) }
 // its minted ids, a trace id, a UUID all fit.
 func ValidSessionID(s string) bool { return ValidFormat(FormatSessionID, s) }
 
+// ValidUUIDRFC4122 reports whether s is of format uuid_rfc4122, as Check enforces it:
+// a lowercase UUID of RFC 4122's variant and of version 1 to 8 (8-4-4-4-12 hex
+// digits): the nil UUID, and any value that is not one a generator minted, are
+// refused (v0.19.0: pam's session id).
+func ValidUUIDRFC4122(s string) bool { return ValidFormat(FormatUUIDRFC4122, s) }
+
 // ValidPAMObjectKey reports whether s is of format pam_object_key, as Check enforces it:
 // the opaque key of a stored session recording,
-// `sessions/YYYY/MM/DD/<uuid>.cast` or `.pfwd`: a four-digit year, a month and
-// a day that are a real calendar date (30 days in April, June, September and
-// November, 28 in February and 29 in a leap year), a lowercase UUID, and the
-// extension of an exec or attach recording (cast) or a port-forward recording
-// (pfwd). Nothing else, so no principal, namespace or pod name can be in it.
-// The extension must also fit the record's subresource
+// `sessions/YYYY/MM/DD/<uuid>.cast` or `.pfwd`: a four-digit year from 0001, a
+// month and a day that are a real calendar date (30 days in April, June,
+// September and November, 28 in February and 29 in a leap year), a lowercase
+// UUID of RFC 4122's variant and a version from 1 to 8 (so the nil UUID is
+// refused), and the extension of an exec or attach recording (cast) or a
+// port-forward recording (pfwd). Nothing else, so no principal, namespace or
+// pod name can be in it. The extension must also fit the record's subresource
 // (pam_key_extension_mismatch).
 func ValidPAMObjectKey(s string) bool { return ValidFormat(FormatPAMObjectKey, s) }
 
@@ -868,10 +898,26 @@ func ValidPAMObjectKey(s string) bool { return ValidFormat(FormatPAMObjectKey, s
 func ValidK8sObjectName(s string) bool { return ValidFormat(FormatK8sObjectName, s) }
 
 // ValidPrintableText reports whether s is of format printable_text, as Check enforces it:
-// 1 to 1000 characters, none a control character (U+0000 to U+001F, and
-// U+007F). Free text a writer bounds for itself (v0.19.0: pam's user name,
-// user agent and path).
+// 1 to 1000 characters, none a control or format character: C0 (U+0000 to
+// U+001F), DEL, C1 (U+0080 to U+009F), zero-width and directional marks
+// (U+200B to U+200F), the line and paragraph separators and bidirectional
+// embeddings and overrides (U+2028 to U+202E), the word joiner and invisible
+// operators (U+2060 to U+2064), the bidirectional isolates (U+2066 to U+2069)
+// and the byte order mark. Free text a writer bounds for itself (v0.19.0:
+// every text key of pam, each element of a list).
 func ValidPrintableText(s string) bool { return ValidFormat(FormatPrintableText, s) }
+
+// ValidK8sNameSegment reports whether s is of format k8s_name_segment, as Check enforces it:
+// the name of a Kubernetes object as a URL path segment: 1 to 253 of
+// `[A-Za-z0-9._:@=+,~-]`, starting with a letter or digit. It admits what RBAC
+// and other names carry (a colon) and nothing a path, a query or a shell reads
+// (no slash, no space, no `?`, `%` or `;`).
+func ValidK8sNameSegment(s string) bool { return ValidFormat(FormatK8sNameSegment, s) }
+
+// ValidIPAddress reports whether s is of format ip_address, as Check enforces it:
+// an IPv4 or IPv6 address in its textual form, with no zone and no prefix
+// length (Go's netip.ParseAddr, unzoned).
+func ValidIPAddress(s string) bool { return ValidFormat(FormatIPAddress, s) }
 
 // ValidDNSLabel reports whether s is of format dns_label, as Check enforces it:
 // a DNS-1123 label: 1 to 63 of `[a-z0-9-]`, starting and ending with a letter
@@ -931,9 +977,12 @@ var formatValidators = map[string]func(string) bool{
 	FormatUUID:            ValidUUID,
 	FormatOpaqueID:        ValidOpaqueID,
 	FormatSessionID:       ValidSessionID,
+	FormatUUIDRFC4122:     ValidUUIDRFC4122,
 	FormatPAMObjectKey:    ValidPAMObjectKey,
 	FormatK8sObjectName:   ValidK8sObjectName,
 	FormatPrintableText:   ValidPrintableText,
+	FormatK8sNameSegment:  ValidK8sNameSegment,
+	FormatIPAddress:       ValidIPAddress,
 	FormatDNSLabel:        ValidDNSLabel,
 	FormatK8sNamespace:    ValidK8sNamespace,
 	FormatEndpointRefName: ValidEndpointRefName,
@@ -1076,10 +1125,49 @@ const (
 	// krateo.audit.object_ref.subresource portforward: a stream that carries
 	// forwarded bytes.
 	CondPAMForwardStream Condition = "pam_forward_stream"
-	// CondPAMSubresourceFits: Not (krateo.action is pam.request and
-	// krateo.audit.object_ref.subresource is exec, attach or portforward): a plain
-	// request never addresses a stream's subresource.
+	// CondPAMSubresourceFits: krateo.audit.object_ref.subresource is none of: on a
+	// pam.request, exec, attach or portforward (a plain request never addresses a
+	// stream's subresource); on a pam.stream that is not a watch, anything but
+	// exec, attach, portforward or log (a stream's subresource is one of those
+	// four).
 	CondPAMSubresourceFits Condition = "pam_subresource_fits"
+	// CondPAMPathContradicts: url.path disagrees with the rest of the record: it
+	// ends in a stream subresource (exec, attach, portforward or log, after a
+	// resource and a name) that krateo.audit.object_ref.subresource is not, or the
+	// verb is watch; or the record names an object
+	// (krateo.audit.object_ref.resource) whose resource, name and subresource do
+	// not end the path, or a namespace (k8s.namespace.name, unless the resource is
+	// namespaces) the path does not carry.
+	CondPAMPathContradicts Condition = "pam_path_contradicts_record"
+	// CondPAMStatusContradicts: http.response.status_code contradicts the answered
+	// record's outcome: a success whose status is not 100 to 399, a failure whose
+	// status is not 400 to 599, or 101 on a record that is not a pam.stream.
+	CondPAMStatusContradicts Condition = "pam_status_contradicts_outcome"
+	// CondPAMVerbContradicts: krateo.audit.verb is one the HTTP method cannot
+	// mean: GET is get, list or watch; HEAD is get or head; POST is create or
+	// post; PUT is update or put; PATCH is patch; DELETE is delete or
+	// deletecollection; OPTIONS is options. Any other method constrains no verb.
+	CondPAMVerbContradicts Condition = "pam_verb_contradicts_method"
+	// CondPAMDeniedClose: krateo.audit.record_phase is close and
+	// krateo.audit.outcome is denied: a close record of a stream the proxy refused
+	// to open.
+	CondPAMDeniedClose Condition = "pam_denied_close"
+	// CondPAMDelegated: The record carries krateo.audit.delegation or
+	// krateo.audit.on_behalf_of.user.name (condition delegated), or its denial
+	// reason is delegation_refused: the token carried an act chain.
+	CondPAMDelegated Condition = "pam_delegated"
+	// CondPAMStdioStored: pam_stdio_stream and krateo.audit.content.capture is
+	// complete or terminated_at_cap: the stored recording of an exec or attach
+	// stream, which counts its bytes.
+	CondPAMStdioStored Condition = "pam_stdio_stored"
+	// CondPAMForwardStored: pam_forward_stream and krateo.audit.content.capture is
+	// complete or terminated_at_cap: the stored recording of a port-forward
+	// stream, which counts its bytes.
+	CondPAMForwardStored Condition = "pam_forward_stored"
+	// CondPAMNullDigest: krateo.audit.content.sha256 is 64 zeros or the SHA-256 of
+	// no input (e3b0c442...b855) while a byte count of the same record is not
+	// zero: the hash of nothing beside a recording that had bytes.
+	CondPAMNullDigest Condition = "pam_null_digest"
 	// CondPAMKeyExtensionMismatch: krateo.audit.content.object_key ends .pfwd on
 	// an exec or attach record, or .cast on a portforward one: the recording's
 	// kind and the subresource disagree.
@@ -1091,9 +1179,9 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMDeniedClose, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
-var schemaMarkers = []string{"actor", "actor_class", "action", "verb", "method", "preview", "subresource", "session", "stream_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
+var schemaMarkers = []string{"actor", "actor_class", "action", "verb", "method", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
 var schemaTarget = TargetRule{
 	Marker: "target",
@@ -1148,7 +1236,10 @@ var schemaStrictEmit = map[Writer]bool{
 // writers that may.
 var schemaMarkerWriters = map[string][]Writer{
 	"subresource":        {WriterPAM},
+	"source_ips":         {WriterPAM},
+	"received_time":      {WriterPAM},
 	"stream_id":          {WriterPAM},
+	"grant_id":           {WriterPAM},
 	"content_object_key": {WriterPAM},
 	"content_hash":       {WriterPAM},
 	"refused_value":      {WriterPAM},
@@ -1261,7 +1352,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the token carries groups"},
 			WriterAction:     {Level: LevelConditional, When: "the token carries groups"},
 			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelRequired},
+			WriterPAM:        {Level: LevelConditional, When: "the token carries groups", Format: "printable_text"},
 		},
 	},
 	{
@@ -1313,7 +1404,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterAction:     {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated, OnlyWhen: CondDenied},
+			WriterPAM:        {Level: LevelConditional, When: "the token carries a signed act chain, or was refused as delegated", Check: CondPAMDelegated, OnlyWhen: CondDenied, Format: "printable_text"},
 		},
 	},
 	{
@@ -1339,7 +1430,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterAction:     {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated, OnlyWhen: CondDenied},
+			WriterPAM:        {Level: LevelConditional, When: "the token carries a signed act chain, or was refused as delegated", Check: CondPAMDelegated, OnlyWhen: CondDenied, Format: "printable_text"},
 		},
 	},
 	{
@@ -1469,7 +1560,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired},
 			WriterAction:     {Level: LevelRequired, Markable: true},
 			WriterController: {Level: LevelRequired, Markable: true},
-			WriterPAM:        {Level: LevelRequired},
+			WriterPAM:        {Level: LevelRequired, Format: "printable_text"},
 		},
 	},
 	{
@@ -1495,7 +1586,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired, Markable: true},
 			WriterAction:     {Level: LevelRequired, Markable: true},
 			WriterController: {Level: LevelRequired, Markable: true},
-			WriterPAM:        {Level: LevelRequired},
+			WriterPAM:        {Level: LevelRequired, NotWhen: CondPAMVerbContradicts},
 		},
 	},
 	{
@@ -1547,7 +1638,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
 			WriterAction:     {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
 			WriterController: {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
-			WriterPAM:        {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
+			WriterPAM:        {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther, Format: "printable_text"},
 		},
 	},
 	{
@@ -1729,7 +1820,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelConditional, When: "the backend answered"},
 			WriterAction:     {Level: LevelConditional, When: "the authority answered"},
 			WriterController: {Level: LevelConditional, When: "the action was an HTTP request that was answered"},
-			WriterPAM:        {Level: LevelConditional, When: "the apiserver answered", Check: CondPAMAnswered, Min: minOf(100), Max: minOf(599)},
+			WriterPAM:        {Level: LevelConditional, When: "the apiserver answered", Check: CondPAMAnswered, NotWhen: CondPAMStatusContradicts, Min: minOf(100), Max: minOf(599)},
 		},
 	},
 	{
@@ -1781,7 +1872,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "Kubernetes target outside the core group"},
 			WriterController: {Level: LevelConditional, When: "Kubernetes target outside the core group"},
-			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target outside the core group"},
+			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target outside the core group", Format: "k8s_object_name"},
 		},
 	},
 	{
@@ -1807,7 +1898,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
 			WriterController: {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
-			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
+			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, Format: "dns_label"},
 		},
 	},
 	{
@@ -1833,7 +1924,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
 			WriterController: {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
-			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
+			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, Format: "dns_label"},
 		},
 	},
 	{
@@ -1859,7 +1950,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "a subresource was addressed"},
 			WriterController: {Level: LevelConditional, When: "a subresource was addressed"},
-			WriterPAM:        {Level: LevelConditional, When: "the record is a pam.stream that is not a watch", Check: CondPAMStreamTarget, Markable: true, OnlyWhen: CondPAMSubresourceFits},
+			WriterPAM:        {Level: LevelConditional, When: "the record is a pam.stream that is not a watch", Check: CondPAMStreamTarget, Markable: true, OnlyWhen: CondPAMSubresourceFits, Format: "dns_label"},
 		},
 	},
 	{
@@ -1885,7 +1976,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "the target is a named object"},
 			WriterController: {Level: LevelConditional, When: "the target is a named object"},
-			WriterPAM:        {Level: LevelConditional, When: "the target is a named object"},
+			WriterPAM:        {Level: LevelConditional, When: "the target is a named object", Format: "k8s_name_segment"},
 		},
 	},
 	{
@@ -1937,7 +2028,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "the target is namespaced"},
 			WriterController: {Level: LevelConditional, When: "the target is namespaced"},
-			WriterPAM:        {Level: LevelConditional, When: "the target is namespaced"},
+			WriterPAM:        {Level: LevelConditional, When: "the target is namespaced", Format: "k8s_namespace"},
 		},
 	},
 	{
@@ -2301,7 +2392,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelRequired, Format: "printable_text"},
+			WriterPAM:        {Level: LevelRequired, NotWhen: CondPAMPathContradicts, Format: "printable_text"},
 		},
 	},
 	{
@@ -2388,7 +2479,7 @@ var schemaKeys = []KeySpec{
 		Semconv:        "none",
 		Values:         nil,
 		Format:         "",
-		Marker:         "",
+		Marker:         "source_ips",
 		Identity:       true,
 		Asserted:       false,
 		ReplacedBy:     "",
@@ -2405,7 +2496,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired},
 			WriterAction:     {Level: LevelConditional, When: "the action was a received request"},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelRequired},
+			WriterPAM:        {Level: LevelRequired, Markable: true, Format: "ip_address"},
 		},
 	},
 	{
@@ -2440,7 +2531,7 @@ var schemaKeys = []KeySpec{
 		Semconv:        "none",
 		Values:         nil,
 		Format:         "",
-		Marker:         "",
+		Marker:         "received_time",
 		Identity:       false,
 		Asserted:       false,
 		ReplacedBy:     "",
@@ -2457,7 +2548,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelOptional},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelRequired},
+			WriterPAM:        {Level: LevelRequired, Markable: true, Min: minOf(1)},
 		},
 	},
 	{
@@ -2977,7 +3068,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelRequired, ActionValues: map[string][]string{"pam.replay": {"request"}, "pam.request": {"request"}, "pam.stream": {"open", "close"}}},
+			WriterPAM:        {Level: LevelRequired, NotWhen: CondPAMDeniedClose, ActionValues: map[string][]string{"pam.replay": {"request"}, "pam.request": {"request"}, "pam.stream": {"open", "close"}}},
 		},
 	},
 	{
@@ -3011,7 +3102,7 @@ var schemaKeys = []KeySpec{
 		Type:           TypeString,
 		Semconv:        "none",
 		Values:         nil,
-		Format:         "uuid",
+		Format:         "uuid_rfc4122",
 		Marker:         "stream_id",
 		Identity:       false,
 		Asserted:       false,
@@ -3038,7 +3129,7 @@ var schemaKeys = []KeySpec{
 		Semconv:        "none",
 		Values:         nil,
 		Format:         "k8s_object_name",
-		Marker:         "",
+		Marker:         "grant_id",
 		Identity:       true,
 		Asserted:       false,
 		ReplacedBy:     "",
@@ -3055,7 +3146,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the identity came from an approved grant"},
+			WriterPAM:        {Level: LevelConditional, When: "the apiserver answered (the grant authorised it)", Check: CondPAMAnswered, Markable: true},
 		},
 	},
 	{
@@ -3107,7 +3198,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "a recording was stored (content.capture complete or terminated_at_cap)", Check: CondPAMCaptureStored, Markable: true, OnlyWhen: CondPAMCaptureStored},
+			WriterPAM:        {Level: LevelConditional, When: "a recording was stored (content.capture complete or terminated_at_cap)", Check: CondPAMCaptureStored, Markable: true, OnlyWhen: CondPAMCaptureStored, NotWhen: CondPAMNullDigest},
 		},
 	},
 	{
@@ -3133,7 +3224,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelOptional},
+			WriterPAM:        {Level: LevelConditional, When: "the recording of an exec or attach stream was stored", Check: CondPAMStdioStored},
 		},
 	},
 	{
@@ -3159,7 +3250,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelOptional},
+			WriterPAM:        {Level: LevelConditional, When: "the recording of an exec or attach stream was stored", Check: CondPAMStdioStored},
 		},
 	},
 	{
@@ -3185,7 +3276,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelOptional},
+			WriterPAM:        {Level: LevelConditional, When: "the recording of an exec or attach stream was stored", Check: CondPAMStdioStored},
 		},
 	},
 	{
@@ -3211,7 +3302,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelOptional},
+			WriterPAM:        {Level: LevelConditional, When: "the recording of a port-forward stream was stored", Check: CondPAMForwardStored},
 		},
 	},
 	{

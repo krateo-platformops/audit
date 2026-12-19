@@ -444,23 +444,23 @@ func (e *Emitter) Emit(ctx context.Context, ev Event) {
 		return
 	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
-	var refused []string
-	if StrictEmit(e.writer) {
-		attrs, refused = strictAttributes(e.writer, attrs)
-	}
 	if dry, ok := e.dryRun(ev, attrs); ok {
 		attrs = append(attrs, attribute.Bool(KeyDryRun, dry))
 	}
 	attrs = withLegacyKeysFor(e.writer, attrs)
-	markers := missingMarkers(e.markingWriters(), attrs)
+	var refused []string
+	if StrictEmit(e.writer) {
+		attrs, refused = strictAttributes(e.writer, attrs)
+	}
+	markers := missingMarkers(e.markingWriters(attrs), attrs)
 	if e.writer != WriterPAM && ev.hasPAMFields() {
 		// pam fields, but not the pam writer's rules: nothing withheld the v0.3
 		// keys and no gap of pam's own was marked. Say so.
 		markers = insertMarker(markers, MarkerWriter)
 	}
 	if slices.ContainsFunc(refused, func(k string) bool {
-		m := schemaKeys[schemaIndex[k]].Marker
-		return m == "" || !slices.Contains(markers, m)
+		i, ok := schemaIndex[k]
+		return !ok || schemaKeys[i].Marker == "" || !slices.Contains(markers, schemaKeys[i].Marker)
 	}) {
 		// A refused value whose gap the key's own marker does not name.
 		markers = insertMarker(markers, MarkerRefusedValue)
@@ -541,11 +541,26 @@ func (e *Emitter) actorOf(ev Event) principal {
 
 // markingWriters is the writer classes whose gaps Emit marks: the declared
 // one, or every class (missingMarkers then keeps the gaps all of them share).
-func (e *Emitter) markingWriters() []Writer {
+func (e *Emitter) markingWriters(attrs []attribute.KeyValue) []Writer {
 	if e.writer != "" {
 		return []Writer{e.writer}
 	}
-	return schemaWriters
+	// A writer-less Emitter marks what every writer that may have written
+	// the record would find a gap. A writer that declares its actions (pam)
+	// is one of them only when the record's action is one of its own.
+	action := ""
+	for _, kv := range attrs {
+		if string(kv.Key) == KeyAction && kv.Value.Type() == attribute.STRING {
+			action = kv.Value.AsString()
+		}
+	}
+	var ws []Writer
+	for _, w := range schemaWriters {
+		if d := declaredActions(w); len(d) == 0 || slices.Contains(d, action) {
+			ws = append(ws, w)
+		}
+	}
+	return ws
 }
 
 // attributes builds the record's schema-v1 attributes from ev (no v0.3 keys,
@@ -765,42 +780,46 @@ func hostPort(addr string) string {
 // whose Emit refused a value (v0.19.0) for a key with no marker of its own.
 const MarkerRefusedValue = "refused_value"
 
-// strictAttributes is attrs without the values a strict writer's own Check
-// would refuse for it (the key's type, enum, format or bounds, the writer's own
-// format and bounds, and a per-action closed set), and the keys it omitted. A
-// krateo.action the writer declares no set for is refused too. It never alters
-// a value, so a query in a path or a command in a name never survives
-// stripped: the value is not written at all.
+// strictAttributes is attrs without every key the writer's own Check would
+// refuse on the emitted record, for any reason but a gap (ReasonMissing,
+// ReasonIncomplete): a key outside the schema, one the writer may not write,
+// one of the wrong type, enum, format or bounds, one outside its action's set
+// or under a condition that does not hold, a duplicate, and a v0.3 key that
+// disagrees with its replacement. A krateo.action the writer declares no set
+// for is refused too. It never alters a value, so a query in a path or a
+// command in a name never survives stripped: the value is not written at all.
+// Removing a key can make another refuse (the key a rule compared it with),
+// so it repeats until Check names none; every key it took out is in refused.
 func strictAttributes(w Writer, attrs []attribute.KeyValue) (kept []attribute.KeyValue, refused []string) {
-	present := make(map[string]attribute.Value, len(attrs))
-	for _, kv := range attrs {
-		present[string(kv.Key)] = kv.Value
-	}
 	declared := declaredActions(w)
-	for _, kv := range attrs {
-		k := string(kv.Key)
-		i, ok := schemaIndex[k]
-		if !ok {
-			kept = append(kept, kv)
-			continue
-		}
-		spec := &schemaKeys[i]
-		r := spec.Writers[w]
-		bad := false
-		if r.Level > LevelNotEstablished {
-			_, bad = checkValue(spec, r, kv.Value)
-			if !bad && r.ActionValues != nil {
-				_, bad = checkActionValue(r.ActionValues, kv.Value, present[KeyAction])
+	kept = slices.Clone(attrs)
+	if i := slices.IndexFunc(kept, func(kv attribute.KeyValue) bool { return string(kv.Key) == KeyAction }); i >= 0 && len(declared) > 0 &&
+		(kept[i].Value.Type() != attribute.STRING || !slices.Contains(declared, kept[i].Value.AsString())) {
+		refused = append(refused, KeyAction)
+		kept = slices.Delete(kept, i, i+1)
+	}
+	for range kept { // each pass removes a key, so len(kept) passes are enough
+		drop := map[string]bool{}
+		for _, v := range Check(w, kept) {
+			if v.Reason == ReasonMissing || v.Reason == ReasonIncomplete || v.Key == "" {
+				continue
 			}
-			if !bad && k == KeyAction && len(declared) > 0 && !slices.Contains(declared, kv.Value.AsString()) {
-				bad = true
+			if slices.ContainsFunc(kept, func(kv attribute.KeyValue) bool { return string(kv.Key) == v.Key }) {
+				drop[v.Key] = true
 			}
 		}
-		if bad {
-			refused = append(refused, k)
-			continue
+		if len(drop) == 0 {
+			break
 		}
-		kept = append(kept, kv)
+		kept = slices.DeleteFunc(kept, func(kv attribute.KeyValue) bool {
+			if drop[string(kv.Key)] {
+				if !slices.Contains(refused, string(kv.Key)) {
+					refused = append(refused, string(kv.Key))
+				}
+				return true
+			}
+			return false
+		})
 	}
 	return kept, refused
 }

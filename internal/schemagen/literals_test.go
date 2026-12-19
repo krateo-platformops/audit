@@ -106,7 +106,7 @@ func TestActionLiterals_ReadersAreDerived(t *testing.T) {
 	none := parseSchema(t, strings.Replace(strings.Replace(src,
 		"request: {level: optional, actions: {authn.username.check: [available, reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, invalid, name_claimed_by_claimant, name_claimed_by_another]}}",
 		"request: optional", 1),
-		"pam: {level: required, actions: {pam.request: [request], pam.stream: [open, close], pam.replay: [request]}}",
+		"pam: {level: required, actions: {pam.request: [request], pam.stream: [open, close], pam.replay: [request]}, not_when: pam_denied_close}",
 		"pam: not_applicable", 1))
 	if got := actionReaders(none); got != "No rule reads it." {
 		t.Errorf("no per-action set: %q", got)

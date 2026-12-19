@@ -656,6 +656,11 @@ func keyNotes(k key) string {
 		}
 	}
 	for _, w := range slices.Sorted(maps.Keys(k.Writers)) {
+		if r := k.Writers[w]; r.NotWhen != "" && k.ReplacedBy == "" {
+			notes = append(notes, "For the `"+w+"` writer, **never when** `"+r.NotWhen+"` holds; there `Check` reports it `unexpected`.")
+		}
+	}
+	for _, w := range slices.Sorted(maps.Keys(k.Writers)) {
 		r := k.Writers[w]
 		if k.ReplacedBy != "" {
 			continue

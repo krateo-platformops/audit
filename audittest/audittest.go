@@ -216,6 +216,9 @@ func relatedTo(w audit.Writer, key string, attrs, mutated []attribute.KeyValue) 
 		if c := k.Writers[w].OnlyWhen; c != "" && audit.Holds(c, attrs) && !audit.Holds(c, mutated) {
 			related[k.Name] = true
 		}
+		if c := k.Writers[w].NotWhen; c != "" && !audit.Holds(c, attrs) && audit.Holds(c, mutated) {
+			related[k.Name] = true
+		}
 	}
 	return related
 }

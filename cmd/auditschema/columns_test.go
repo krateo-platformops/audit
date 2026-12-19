@@ -415,6 +415,67 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		}
 		rows = append(rows, fixtureRow{"not " + string(c) + ", correct", withoutKeys(f, dependent)})
 	}
+	if w == audit.WriterPAM {
+		rows = append(rows, pamRows(rich)...)
+	}
+	return rows
+}
+
+// pamRows are the rows of pam's rules that no one-key variation of the rich row
+// reaches (v0.19.0): a path that agrees or contradicts the object and the
+// subresource, a status that contradicts the outcome, a verb its method
+// cannot mean, a port-forward stream, a null digest, a denied close, a
+// refused delegation.
+func pamRows(rich []attribute.KeyValue) []fixtureRow {
+	str := func(k string) string {
+		for _, kv := range rich {
+			if string(kv.Key) == k {
+				return kv.Value.AsString()
+			}
+		}
+		return ""
+	}
+	s := attribute.String
+	ns, res, name := str(audit.KeyNamespace), str(audit.KeyObjectResource), str(audit.KeyObjectName)
+	path := "/api/v1/namespaces/" + ns + "/" + res + "/" + name + "/exec"
+	agree := setKey(rich, s(audit.KeyURLPath, path))
+	forward := setKey(agree, s(audit.KeyObjectSubresource, "portforward"), s(audit.KeyURLPath, strings.TrimSuffix(path, "exec")+"portforward"),
+		s(audit.KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.pfwd"))
+	forward = dropKeys(forward, func(k string) bool { return k == audit.KeyObjectContainer })
+	rows := []fixtureRow{
+		{"path agrees", agree},
+		{"path of another namespace", setKey(agree, s(audit.KeyNamespace, "other-ns"))},
+		{"path of another name", setKey(agree, s(audit.KeyObjectName, "other-name"))},
+		{"path without the subresource", setKey(agree, s(audit.KeyURLPath, strings.TrimSuffix(path, "/exec")))},
+		{"path of a log, subresource exec", setKey(agree, s(audit.KeyURLPath, strings.TrimSuffix(path, "exec")+"log"))},
+		{"watch on an exec path", setKey(agree, s(audit.KeyVerb, "watch"), s(audit.KeyHTTPMethod, "GET"))},
+		{"path of a namespace object", setKey(dropKeys(agree, func(k string) bool { return k == audit.KeyObjectName || k == audit.KeyObjectSubresource }),
+			s(audit.KeyObjectResource, "namespaces"), s(audit.KeyURLPath, "/api/v1/namespaces/"+ns))},
+		{"resource, no name, a subresource", dropKeys(agree, func(k string) bool { return k == audit.KeyObjectName })},
+		{"resource, no name, no subresource", dropKeys(agree, func(k string) bool { return k == audit.KeyObjectName || k == audit.KeyObjectSubresource })},
+		{"resource and name, no subresource", dropKeys(setKey(agree, s(audit.KeyURLPath, strings.TrimSuffix(path, "/exec"))), func(k string) bool { return k == audit.KeyObjectSubresource })},
+		{"port-forward stream", forward},
+		{"port-forward stream, no forward count", dropKeys(forward, func(k string) bool { return k == audit.KeyContentBytesForward })},
+		{"success 404", setKey(rich, attribute.Int(audit.KeyHTTPStatusCode, 404))},
+		{"failure 200", setKey(rich, s(audit.KeyOutcome, audit.OutcomeFailure), attribute.Int(audit.KeyHTTPStatusCode, 200))},
+		{"failure 503", setKey(rich, s(audit.KeyOutcome, audit.OutcomeFailure), attribute.Int(audit.KeyHTTPStatusCode, 503))},
+		{"success 101 on a request", setKey(rich, s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyRecordPhase, audit.RecordPhaseRequest), attribute.Int(audit.KeyHTTPStatusCode, 101))},
+		{"success 101 on a stream", setKey(rich, attribute.Int(audit.KeyHTTPStatusCode, 101))},
+		{"get with POST", setKey(rich, s(audit.KeyVerb, "get"), s(audit.KeyHTTPMethod, "POST"))},
+		{"create with POST", setKey(rich, s(audit.KeyVerb, "create"), s(audit.KeyHTTPMethod, "POST"))},
+		{"delete with GET", setKey(rich, s(audit.KeyVerb, "delete"), s(audit.KeyHTTPMethod, "GET"))},
+		{"a verb outside the set", setKey(rich, s(audit.KeyVerb, "exec"), s(audit.KeyHTTPMethod, "GET"))},
+		{"deletecollection with DELETE", setKey(rich, s(audit.KeyVerb, "deletecollection"), s(audit.KeyHTTPMethod, "DELETE"))},
+		{"null digest, bytes", setKey(rich, s(audit.KeyContentSHA256, strings.Repeat("0", 64)))},
+		{"empty-input digest, bytes", setKey(rich, s(audit.KeyContentSHA256, audit.NullSHA256()[1]))},
+		{"null digest, no bytes", setKey(rich, s(audit.KeyContentSHA256, strings.Repeat("0", 64)), attribute.Int64(audit.KeyContentBytesStdin, 0),
+			attribute.Int64(audit.KeyContentBytesStdout, 0), attribute.Int64(audit.KeyContentBytesStderr, 0), attribute.Int64(audit.KeyContentBytesForward, 0))},
+		{"denied close", setKey(dropKeys(rich, func(k string) bool { return k == audit.KeyHTTPStatusCode || k == audit.KeyTokenAudience }), s(audit.KeyOutcome, audit.OutcomeDenied))},
+		{"delegation_refused, no chain", setKey(dropKeys(rich, func(k string) bool { return k == audit.KeyDelegation || k == audit.KeyOnBehalfOf }), s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonDelegationRefused))},
+		{"another denial, no chain", setKey(dropKeys(rich, func(k string) bool { return k == audit.KeyDelegation || k == audit.KeyOnBehalfOf }), s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonGrantNotActive))},
+		{"a stream of an unknown subresource", setKey(rich, s(audit.KeyObjectSubresource, "proxy"))},
+		{"a log stream", setKey(rich, s(audit.KeyObjectSubresource, "log"))},
+	}
 	return rows
 }
 

@@ -21,12 +21,7 @@ timestamp: 2026-12-17T00:00:00Z
     `krateo.audit.pam.session_id`, `krateo.audit.pam.grant_id`,
     `krateo.audit.object_ref.container` and the recording's
     `krateo.audit.content.*` (`object_key`, `sha256`, `bytes.*`, `capture`).
-  - The schema evaluates the fourteen conditions `pam_timed`,
-    `pam_answered`, `pam_recorded_stream`, `pam_served_replay`,
-    `pam_session`, `pam_session_required`, `pam_stream_target`,
-    `pam_capture_stored`, `pam_object_stored`, `pam_stdio_stream`,
-    `pam_forward_stream`, `pam_subresource_fits`,
-    `pam_key_extension_mismatch` and `pam_container_target` on the record.
+  - The schema evaluates the twenty-two conditions `pam_timed`, `pam_answered`, `pam_recorded_stream`, `pam_served_replay`, `pam_session`, `pam_session_required`, `pam_stream_target`, `pam_capture_stored`, `pam_object_stored`, `pam_stdio_stream`, `pam_forward_stream`, `pam_subresource_fits`, `pam_path_contradicts_record`, `pam_status_contradicts_outcome`, `pam_verb_contradicts_method`, `pam_denied_close`, `pam_delegated`, `pam_stdio_stored`, `pam_forward_stored`, `pam_null_digest`, `pam_key_extension_mismatch` and `pam_container_target` on the record.
   - pam's population scope is
     `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit`
     (pam-hop). A scope is now a module path under an organisation the schema
@@ -41,9 +36,11 @@ timestamp: 2026-12-17T00:00:00Z
     apiserver 403, the 503 and the 500 are failures. The schema describes
     them without naming an implementation's claim, prefix or annotation;
     `docs/coverage.md` names those.
-  - Strict emit: pam is a strict writer (`audit.StrictEmit`). `Emit` never
-    writes a value its own `Check` refuses for pam (a key's format, enum or
-    bounds, pam's own format and bounds, an undeclared action). It omits the
+  - Strict emit: pam is a strict writer (`audit.StrictEmit`). `Emit` omits
+    any key `Check` would refuse for pam, for any reason except that the key
+    is missing or incomplete: not in the schema, not for the writer, not for
+    the action, outside its `only_when` or `not_when`, a bad format, enum or
+    bound, an undeclared action. It omits the
     value, never strips it (a query in `url.path` is not cut, the path is
     left out), and names the gap in `krateo.audit.incomplete` by the key's own
     marker, or by the new standalone marker `refused_value` for a key with
@@ -70,9 +67,32 @@ timestamp: 2026-12-17T00:00:00Z
     `only_when`, `format`, `minimum` and `maximum` on a key; a key's marker
     may be limited to some writers (`marker_only`); a writer may be strict
     (`strict_emit`); the standalone markers `writer` and `refused_value`.
-  - Nothing changes for an existing writer: its `Check` result, its
-    `RequiredKeys`, its `Emit` output and its live SQL columns are as in
-    v0.18.0, which `go test` proves against the records v0.18.0 accepted.
+  - What changes for an existing writer, and what does not. Its `Check`
+    verdict on every record it could write is unchanged (no record flips
+    between valid and invalid), as are its `RequiredKeys`, and its `Emit`
+    output for the records it writes; `go test` proves it against the records
+    v0.18.0 accepted and a differential over generated records. Three things
+    do change. For the thirteen new key names, an old writer's `Check` reason
+    changes from `not-in-schema` to `not-for-writer`: the key now exists in
+    the schema. In the SQL from `auditschema sql`, nine membership lists gain
+    the pam keys (nine lines; no line of an existing writer loses or reorders
+    a key). And a writer-less `Emitter` marks differently for `pam.*`
+    actions: it marks the pam keys' markers there, and only there.
+  - Review round 2: a pam record's `url.path` and object agree (a path that
+    ends in a stream subresource, `exec`, `attach`, `portforward` or `log`,
+    must carry that subresource, a watch on one is refused, and the
+    namespace, resource and name match the path); `object_ref.subresource`
+    is a closed set for pam; a pam text key is bounded and has no control or
+    format character; names, API versions and source addresses have their
+    formats; `user.roles` is conditional on the token carrying groups, and
+    `source_ips` and the received time are markable; a served record has a
+    status of 100 to 399 for `success` and 400 to 599 for `failure`, 101 only
+    on a stream, and a verb consistent with the method (one table, in
+    [usage.md](./usage.md)); a served or failed record names its grant, and
+    `delegation_refused` names its delegation keys; a complete capture counts
+    its bytes, a denied stream close is refused, and the nil UUID, year 0000
+    and the all-zero or empty-input hash of a recording with bytes are
+    refused. The schema language gains `not_when` on a writer's requirement.
   - `Emit` and `Event` write the pam records: `RequestID`, `RecordPhase`,
     `Duration`, `Container`, `PAM`, `Content`.
 - **2026-12-17**: v0.18.0. Additive: no record of an earlier release

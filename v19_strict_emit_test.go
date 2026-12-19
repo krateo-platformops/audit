@@ -59,7 +59,7 @@ func TestEmitPAM_StrictNeverWritesAValueItsCheckRefuses(t *testing.T) {
 		"a control character in the path": {func(e *audit.Event) { e.URLPath = "/api/v1/\x1b[31m" }, audit.KeyURLPath, audit.MarkerRefusedValue},
 		"a container that is a command":   {func(e *audit.Event) { e.Container = "app; rm -rf /" }, audit.KeyObjectContainer, audit.MarkerRefusedValue},
 		"a request id with spaces":        {func(e *audit.Event) { e.RequestID = "bad id with spaces" }, audit.KeyRequestID, audit.MarkerRefusedValue},
-		"a grant that is a token":         {func(e *audit.Event) { e.PAM.GrantID = "eyJhbGciOiJSUzI1NiJ9." + secret + ".sig" }, audit.KeyPAMGrantID, audit.MarkerRefusedValue},
+		"a grant that is a token":         {func(e *audit.Event) { e.PAM.GrantID = "eyJhbGciOiJSUzI1NiJ9." + secret + ".sig" }, audit.KeyPAMGrantID, "grant_id"},
 		"a capture outside its set":       {func(e *audit.Event) { e.Content.Capture = "bogus" }, audit.KeyContentCapture, audit.MarkerRefusedValue},
 		"a negative byte count":           {func(e *audit.Event) { e.Content.Bytes.Stdin = audit.Int64(-5) }, audit.KeyContentBytesStdin, audit.MarkerRefusedValue},
 		"a status out of range":           {func(e *audit.Event) { e.StatusCode = 700 }, audit.KeyHTTPStatusCode, audit.MarkerRefusedValue},

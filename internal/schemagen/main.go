@@ -244,6 +244,9 @@ type requirement struct {
 	// one for this writer alone. Check reports the key anywhere else as
 	// unexpected.
 	OnlyWhen string `yaml:"only_when"`
+	// NotWhen is a condition this writer never writes the key under
+	// (v0.19.0), beside the key's own not_when.
+	NotWhen string `yaml:"not_when"`
 	// Format, Minimum and Maximum are this writer's own value rules for the
 	// key, beside the key's (v0.19.0): a stricter format, a bound.
 	Format  string `yaml:"format"`
@@ -258,7 +261,7 @@ type requirement struct {
 // the mapping by hand loses the decoder's KnownFields, so UnmarshalYAML checks
 // them itself: an unquoted comma in a flow mapping's `when` silently starts a
 // new, unknown field ({when: a, b} is when "a" and a field "b").
-var requirementFields = []string{"level", "when", "check", "markable", "values", "only_when", "format", "minimum", "maximum", "actions"}
+var requirementFields = []string{"level", "when", "check", "markable", "values", "only_when", "not_when", "format", "minimum", "maximum", "actions"}
 
 func (r *requirement) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.ScalarNode {
@@ -439,7 +442,7 @@ func (s *schema) validate() error {
 				if !writerIDs[w] {
 					return fmt.Errorf("key %q: a replaced key's override names unknown writer %q", k.Name, w)
 				}
-				if (r.Level != "not_applicable" && r.Level != "not_established") || r.When != "" || r.Check != "" || r.Markable || r.Values != nil || r.Actions != nil || r.OnlyWhen != "" || r.Format != "" || r.Minimum != nil || r.Maximum != nil {
+				if (r.Level != "not_applicable" && r.Level != "not_established") || r.When != "" || r.Check != "" || r.Markable || r.Values != nil || r.Actions != nil || r.OnlyWhen != "" || r.NotWhen != "" || r.Format != "" || r.Minimum != nil || r.Maximum != nil {
 					return fmt.Errorf("key %q: a replaced key takes its replacement's writer levels; it may only override a writer to not_applicable or not_established", k.Name)
 				}
 			}
@@ -450,7 +453,7 @@ func (s *schema) validate() error {
 		}
 		for _, w := range s.Writers {
 			r := k.Writers[w.ID]
-			if r.Format != "" && (k.Type != "string" || !slices.ContainsFunc(s.Formats, func(f valueFormat) bool { return f.ID == r.Format })) {
+			if r.Format != "" && ((k.Type != "string" && k.Type != "string[]") || !slices.ContainsFunc(s.Formats, func(f valueFormat) bool { return f.ID == r.Format })) {
 				return fmt.Errorf("key %q, writer %q: format %q is not a declared format of a string key", k.Name, w.ID, r.Format)
 			}
 			if (r.Minimum != nil || r.Maximum != nil) && k.Type != "int" {
@@ -458,6 +461,14 @@ func (s *schema) validate() error {
 			}
 			if r.Minimum != nil && r.Maximum != nil && *r.Minimum > *r.Maximum {
 				return fmt.Errorf("key %q, writer %q: minimum %d is above maximum %d", k.Name, w.ID, *r.Minimum, *r.Maximum)
+			}
+			if r.NotWhen != "" {
+				if !condIDs[r.NotWhen] {
+					return fmt.Errorf("key %q, writer %q: not_when %q is not a declared condition", k.Name, w.ID, r.NotWhen)
+				}
+				if r.Level == "not_applicable" || r.Level == "not_established" || r.NotWhen == k.OnlyWhen || r.NotWhen == k.NotWhen || r.NotWhen == r.OnlyWhen {
+					return fmt.Errorf("key %q, writer %q: a writer's not_when needs a level that writes the key, and differs from its only_when and the key's own only_when and not_when", k.Name, w.ID)
+				}
 			}
 			if r.OnlyWhen == "" {
 				continue
@@ -1080,6 +1091,7 @@ var schemaKeys = []KeySpec{
 				{{- if $w.Check}}, Check: {{condGo $w.Check}}{{end}}
 				{{- if $w.Markable}}, Markable: true{{end}}
 				{{- if $w.OnlyWhen}}, OnlyWhen: {{condGo $w.OnlyWhen}}{{end}}
+				{{- if $w.NotWhen}}, NotWhen: {{condGo $w.NotWhen}}{{end}}
 				{{- if $w.Format}}, Format: {{q $w.Format}}{{end}}
 				{{- if $w.Minimum}}, Min: minOf({{deref $w.Minimum}}){{end}}
 				{{- if $w.Maximum}}, Max: minOf({{deref $w.Maximum}}){{end}}

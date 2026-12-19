@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -12,7 +14,8 @@ import (
 
 // A tiny evaluator for the SQL the live queries put in a condition or a
 // countIf: comparisons of LogAttributes['k'] with literals (=, !=, IN),
-// arrayExists(k -> startsWith(k, '<prefix>'), mapKeys(LogAttributes)), AND,
+// arrayExists(k -> startsWith(k, '<prefix>'), mapKeys(LogAttributes)),
+// endsWith, match (RE2), concat and position, AND,
 // OR, NOT and parentheses, on one row (LogAttributes as a string map, a
 // missing key reading ''). It is written apart from sql.go, so a test can
 // execute the generated predicates on fixture rows and compare them with
@@ -171,6 +174,30 @@ func (e *sqlEval) unary(row map[string]string) (bool, error) {
 			err = e.eat(")")
 		}
 		return err == nil && strings.HasSuffix(v, suffix), err
+	case "match":
+		// match(<term>, '<re2 pattern>'): ClickHouse's match is RE2, as Go's regexp.
+		for _, t := range []string{"match", "("} {
+			if err := e.eat(t); err != nil {
+				return false, err
+			}
+		}
+		v, err := e.term(row)
+		if err == nil {
+			err = e.eat(",")
+		}
+		pat := e.peek()
+		if err == nil && !strings.HasPrefix(pat, "'") {
+			err = fmt.Errorf("want a pattern literal, got %q", pat)
+		}
+		if err != nil {
+			return false, err
+		}
+		e.pos++
+		re, rerr := regexp.Compile(pat[1:])
+		if rerr != nil {
+			return false, rerr
+		}
+		return re.MatchString(v), e.eat(")")
 	case "has":
 		// has(splitByChar('<sep>', <term>), '<element>'): the marker test.
 		for _, t := range []string{"has", "(", "splitByChar", "("} {
@@ -245,6 +272,38 @@ func (e *sqlEval) term(row map[string]string) (string, error) {
 	if strings.HasPrefix(t, "'") {
 		e.pos++
 		return t[1:], nil
+	}
+	if t != "" && t[0] >= '0' && t[0] <= '9' { // a number, as the text it compares to
+		e.pos++
+		return t, nil
+	}
+	if t == "concat" || t == "position" {
+		e.pos++
+		if err := e.eat("("); err != nil {
+			return "", err
+		}
+		var args []string
+		for {
+			a, err := e.term(row)
+			if err != nil {
+				return "", err
+			}
+			args = append(args, a)
+			if e.peek() != "," {
+				break
+			}
+			e.pos++
+		}
+		if err := e.eat(")"); err != nil {
+			return "", err
+		}
+		if t == "concat" {
+			return strings.Join(args, ""), nil
+		}
+		if len(args) != 2 {
+			return "", fmt.Errorf("position takes a haystack and a needle")
+		}
+		return strconv.Itoa(strings.Index(args[0], args[1]) + 1), nil // 0 when absent, as ClickHouse
 	}
 	for _, w := range []string{"LogAttributes", "["} {
 		if err := e.eat(w); err != nil {
@@ -402,6 +461,75 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 	for _, c := range []string{"complete", "terminated_at_cap", "failed"} {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyContentCapture, c)})
 	}
+	// pam's path, status, verb, digest and delegation conditions (v0.19.0).
+	const base = "/api/v1/namespaces/ns/pods/p"
+	obj := []attribute.KeyValue{s(audit.KeyNamespace, "ns"), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "p")}
+	for _, sub := range []string{"exec", "attach", "portforward", "log", "status", ""} {
+		for _, path := range []string{base, base + "/exec", base + "/log", "/apis/g/v1/namespaces/ns/pods/p/attach", "/api/v1/pods/p/portforward", "/api/v1/namespaces/ns/configmaps/exec", "/", ""} {
+			row := append([]attribute.KeyValue{}, obj...)
+			if sub != "" {
+				row = append(row, s(audit.KeyObjectSubresource, sub))
+			}
+			if path != "" {
+				row = append(row, s(audit.KeyURLPath, path))
+			}
+			rows = append(rows, row, append(append([]attribute.KeyValue{}, row...), s(audit.KeyVerb, "watch")))
+		}
+	}
+	rows = append(rows,
+		[]attribute.KeyValue{s(audit.KeyURLPath, base), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectSubresource, "status")},
+		[]attribute.KeyValue{s(audit.KeyURLPath, base), s(audit.KeyObjectResource, "pods"), s(audit.KeyNamespace, "other")},
+		[]attribute.KeyValue{s(audit.KeyURLPath, "/api/v1/namespaces/ns"), s(audit.KeyObjectResource, "namespaces"), s(audit.KeyObjectName, "ns"), s(audit.KeyNamespace, "ns")},
+		[]attribute.KeyValue{s(audit.KeyURLPath, base), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "p")},
+		[]attribute.KeyValue{s(audit.KeyURLPath, base), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "x")},
+		[]attribute.KeyValue{s(audit.KeyURLPath, base+"/status"), s(audit.KeyObjectResource, "pods"), s(audit.KeyObjectName, "p"), s(audit.KeyObjectSubresource, "status")},
+	)
+	for _, o := range []string{audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeDenied} {
+		for _, st := range []int64{100, 101, 200, 399, 400, 404, 599, 600, 99, 0} {
+			for _, a := range []string{"", audit.ActionPAMRequest, audit.ActionPAMStream} {
+				row := []attribute.KeyValue{s(audit.KeyOutcome, o), attribute.Int64(audit.KeyHTTPStatusCode, st)}
+				if a != "" {
+					row = append(row, s(audit.KeyAction, a))
+				}
+				rows = append(rows, row)
+			}
+		}
+	}
+	rows = append(rows, []attribute.KeyValue{s(audit.KeyOutcome, audit.OutcomeSuccess)}, []attribute.KeyValue{attribute.Int64(audit.KeyHTTPStatusCode, 200)})
+	for m := range audit.VerbsOfMethod() {
+		for _, v := range []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection", "head", "post", "put", "options", "exec", "bogus"} {
+			rows = append(rows, []attribute.KeyValue{s(audit.KeyHTTPMethod, m), s(audit.KeyVerb, v)})
+		}
+	}
+	rows = append(rows, []attribute.KeyValue{s(audit.KeyHTTPMethod, "TRACE"), s(audit.KeyVerb, "get")}, []attribute.KeyValue{s(audit.KeyHTTPMethod, "GET")}, []attribute.KeyValue{s(audit.KeyVerb, "get")})
+	for _, h := range append(audit.NullSHA256(), "0a08bb91090b111f15a045b6061bccc4d0b8488d85f99ba57d8632e17061c277") {
+		for _, n := range []int64{0, 1, 4096} {
+			rows = append(rows, []attribute.KeyValue{s(audit.KeyContentSHA256, h), attribute.Int64(audit.KeyContentBytesStdout, n)},
+				[]attribute.KeyValue{s(audit.KeyContentSHA256, h), attribute.Int64(audit.KeyContentBytesForward, n), attribute.Int64(audit.KeyContentBytesStdin, 0)})
+		}
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyContentSHA256, h)})
+	}
+	for _, r := range []string{audit.DenialReasonDelegationRefused, audit.DenialReasonGrantNotActive} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyDenialReason, r)}, []attribute.KeyValue{s(audit.KeyDenialReason, r), s(audit.KeyOnBehalfOf, "example-user")},
+			[]attribute.KeyValue{s(audit.KeyDenialReason, r), attribute.StringSlice(audit.KeyDelegation, []string{"agent:a"})})
+	}
+	for _, o := range []string{audit.OutcomeDenied, audit.OutcomeSuccess} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyOutcome, o), s(audit.KeyRecordPhase, audit.RecordPhaseClose)}, []attribute.KeyValue{s(audit.KeyOutcome, o), s(audit.KeyRecordPhase, audit.RecordPhaseOpen)})
+	}
+	for _, sr := range []string{"exec", "attach", "portforward", "log", "status", "proxy"} {
+		for _, v := range []string{"watch", "get", ""} {
+			row := []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyObjectSubresource, sr)}
+			if v != "" {
+				row = append(row, s(audit.KeyVerb, v))
+			}
+			rows = append(rows, row)
+		}
+	}
+	rows = append(rows,
+		[]attribute.KeyValue{s(audit.KeyRecordPhase, audit.RecordPhaseClose), s(audit.KeyObjectSubresource, "exec"), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyContentCapture, "complete")},
+		[]attribute.KeyValue{s(audit.KeyRecordPhase, audit.RecordPhaseClose), s(audit.KeyObjectSubresource, "portforward"), s(audit.KeyOutcome, audit.OutcomeFailure), s(audit.KeyContentCapture, "terminated_at_cap")},
+		[]attribute.KeyValue{s(audit.KeyRecordPhase, audit.RecordPhaseClose), s(audit.KeyObjectSubresource, "exec"), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyContentCapture, "failed")},
+	)
 	// Every client key alone, and source beside one other: the client
 	// conditions decide on which key is present.
 	for _, k := range audit.Keys() {
