@@ -937,24 +937,28 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   conforming with the gap marked, and `EmitChecked` returns an error. The
   second pass runs in rounds, to a fixed point, on the record as it will be
   written: a round takes the keys Check reports `unexpected` or
-  `not-for-action` (those just excepted aside), and omits each that is still
-  reported, and not excepted, when every other reported key and every excepted
-  key is removed (it is forbidden by the rest of the record, not only by a key
-  that is itself about to go); if there is none, it omits each excepted key
-  whose removal frees a reported key (a key kept only on the chance that an
-  omitted key allowed it never forbids a key that is valid without it), and
-  if there is none either, every reported key; the next round judges what is
-  left again, and the rule stops when nothing is reported. Each round only
+  `not-for-action` (those just excepted aside), and omits each that no single
+  other reported or excepted key explains, that is each that is still
+  reported, and not excepted, whatever one other such key is removed (it is
+  forbidden by the rest of the record, not only by a key that is itself about
+  to go); if there is none, it omits each excepted key whose removal frees a
+  reported key (a key kept only on the chance that an omitted key allowed it
+  never forbids a key that is valid without it), and if there is none either,
+  every reported key (a cycle, below); the next round judges what is left
+  again, and the rule stops when nothing is reported. Each round only
   removes a key, so it ends. The result does not depend on the order of the
   attributes (a test shuffles them). In a pure cycle, key A forbidden only by
   B and B only by A, neither key is valid without the other and no finer rule
   can choose, so both are omitted (the safe direction: no value is written that
   the record itself forbids), both are named, the record is marked and
-  `EmitChecked` returns an error. The schema as shipped produces no such pair
-  that the tests found (none in the counted corpus and the hostile fuzz, which
-  count the rounds that reach this fallback and assert it is zero), so there
-  is no row for it; the rule is stated so that one added later behaves as
-  here. Nothing else is omitted and nothing is altered, so no recording
+  `EmitChecked` returns an error. The schema as shipped produces one, with
+  three keys: a refusal as `path_not_canonical` beside a canonical `url.path`
+  (the reason is forbidden by the path), a `url.path` that does not read as
+  the `object_ref.subresource` the record names (the path is forbidden by the
+  subresource), and that subresource (a refusal as `path_not_canonical` names
+  none, so the reason forbids it). Every key of the cycle, and the object keys
+  the reason forbids, are omitted, none for a fault of its own; a test holds
+  the record and the keys. Nothing else is omitted and nothing is altered, so no recording
   reference (stream id, object key, hash, capture) whose own value is valid is
   lost to another key's fault: a refusal reason on an answered stream open is
   forbidden by the outcome and forbids a stream id in turn; the reason goes
@@ -1129,11 +1133,17 @@ valid except one that carried a path that is not canonical (below), which
   a value of `denial_reason` on a `pam.request` and a `pam.stream` and not on
   a `pam.replay`, and it has the shape of the other refusals made before any
   stream existed: valid on a denied record only, with no stream id, no
-  content, no duration and no status (each present is `unexpected`). A
-  `pam.stream` refused for it does not need `object_ref.subresource`: the
-  proxy refused the path before it could tell which subresource it names.
-  `url.path` is written as it was received, when it passes its format, and
-  otherwise it is omitted and marked as for any other key.
+  content, no duration and no status (each present is `unexpected`). It also
+  names no object: the proxy refused the path before it read anything from
+  it, so `k8s.namespace.name` and `object_ref.api_group`, `api_version`,
+  `resource`, `name` and `subresource` are `unexpected` on it (condition
+  `pam_path_not_read`), and a `pam.stream` refused for it does not need a
+  subresource. This replaces any "no subresource required" reading: no object
+  at all is allowed, so naming a subresource cannot pull `api_version` and
+  `resource` in. The same keys stay allowed on the other three refusals made
+  before a stream, which read the path. `url.path`, as it was received, is the
+  evidence: it is written when it passes its format, and otherwise omitted and
+  marked as for any other key.
 - **What canonical means, in one place**: `audit.CanonicalPath(path)` reports
   it, and `audit.NonCanonicalPathExpressions()` returns the RE2 expressions it
   applies (the live SQL applies the same). A path is NOT canonical when it

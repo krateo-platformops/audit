@@ -16,15 +16,20 @@ timestamp: 2026-12-19T00:00:00Z
     that has an empty segment, a `.` or `..` segment, or a percent-encoded `/`
     or `.`), on `pam.request` and `pam.stream` and not on `pam.replay`, with
     the shape of the other refusals before a stream (denied only; no stream
-    id, content, duration or status). A `pam.stream` refused for it does not
-    need a subresource.
+    id, content, duration or status). It names no object: the proxy refused
+    the path before it read anything from it, so `k8s.namespace.name` and
+    `object_ref.api_group`, `api_version`, `resource`, `name` and
+    `subresource` are `unexpected` on it, and a `pam.stream` refused for it
+    needs no subresource. `url.path`, as received, is the evidence. The same
+    keys stay allowed on the other three refusals before a stream.
   - `audit.CanonicalPath` and `audit.NonCanonicalPathExpressions`: the one
     definition of a canonical path, used by the path reader and by the live
     SQL. The reader derives nothing from a path that is not canonical, where
     it collapsed `//` before.
-  - The schema now evaluates the twenty-five conditions of pam: the
-    twenty-four of v0.19.0 and `pam_reason_contradicts_path` (a
-    `path_not_canonical` denial whose `url.path` is canonical is refused).
+  - The schema now evaluates the twenty-six conditions of pam: the
+    twenty-four of v0.19.0, `pam_reason_contradicts_path` (a
+    `path_not_canonical` denial whose `url.path` is canonical is refused) and
+    `pam_path_not_read` (a `path_not_canonical` denial names no object).
     `pam_path_contradicts_record` also refuses an answered record whose
     `url.path` is not canonical, and has one equivalence: a denied record
     that names the subresource `proxy` on a path in the deprecated
@@ -45,18 +50,28 @@ timestamp: 2026-12-19T00:00:00Z
     (tagged 2026-12-19), and its only writer, the agp PAM hop
     (agentgateway-policies#266), is unreleased, so no pam record exists
     outside tests.
-  - pam: the strict omit rule of `Emit` runs to a fixed point. A key that is
-    forbidden only because another key, itself omitted in the same emit, is
-    present is judged again against the record as it will be written and kept
-    if it is then valid. Under v0.19.0 a refusal reason on an answered stream
-    open (forbidden by the outcome) took the stream id with it, because both
-    were omitted in one step; now the reason is omitted and marked and the
-    stream id stays. `Emit` output changes only for a strict pam record that
-    carries both a true value and a value omitted for its own fault, which now
-    keeps the true value. v0.19.0's only writer, the agp PAM hop
-    (agentgateway-policies#266), is unreleased, so no released writer's
-    records change. The golden differential below does not change: none of
-    its pam events falls in this case.
+  - pam: the strict omit rule of `Emit` runs to a fixed point, in rounds. A
+    key that is forbidden only because another key, itself omitted in the same
+    emit, is present is judged again against the record as it will be written
+    and kept if it is then valid. Under v0.19.0 a refusal reason on an
+    answered stream open (forbidden by the outcome) took the stream id with it,
+    because both were omitted in one step; now the reason is omitted and
+    marked and the stream id stays. A pure cycle (A forbidden only by B, B only
+    by A) omits every key of it, the safe direction, and `EmitChecked` errors;
+    the schema produces one (a `path_not_canonical` refusal beside a canonical
+    `url.path` and a subresource the path does not carry), and a test holds
+    it. `Emit` output changes for a strict pam record with several faults, in
+    two ways. It keeps a true value that v0.21.0 omitted (a stream id, a
+    duration, a path, a subresource). And it can omit a value v0.21.0 kept:
+    on 60,000 random strict pam attribute sets, 316 refusal reasons that
+    v0.21.0 kept beside an omitted outcome, path or status are omitted now,
+    and in every one the reason is forbidden in the record as it is written
+    (a test checks that adding an omitted reason back is reported by `Check`),
+    so keeping it would have made the output of `EmitChecked` fail `Check`.
+    v0.19.0's only writer, the agp PAM hop (agentgateway-policies#266), is
+    unreleased, so no released writer's records change. The golden
+    differential below does not change: none of its pam events falls in these
+    cases.
   - Compatibility: for the generated corpus of `testdata/v0.19.0/differential.txt`,
     `Check`, `RequiredKeys`, the gap markers and `Emit` are identical to
     v0.19.0's for every record that does not use a new value, key or action,

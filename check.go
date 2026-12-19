@@ -435,6 +435,8 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return actionIs(present, ActionPAMReplay) || actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...) && !refusedBeforeStream(present), true
 	case CondPAMSessionRequired:
 		return actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...) && !refusedBeforeStream(present) || servedReplay(present), true
+	case CondPAMPathNotRead:
+		return strOf(present, KeyDenialReason) == DenialReasonPathNotCanonical, true
 	case CondPAMReasonContradictsPath:
 		return reasonContradictsPath(present), true
 	case CondPAMStreamTarget:

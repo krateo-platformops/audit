@@ -205,3 +205,41 @@ func TestPAM_ARecordThatConformedBeforeIsRefusedOnlyForANonCanonicalPath(t *test
 	}
 	runRecs(t, recs)
 }
+
+// A refusal as path_not_canonical names no object (v0.22.0, pam_path_not_read):
+// the proxy refused the path before it read anything from it, so the record
+// has no namespace, group, version, resource, name or subresource, and
+// url.path as received is the evidence. The same keys stay allowed on the
+// other three refusals before a stream, which read the path.
+func TestPAM_PathNotCanonicalNamesNoObject(t *testing.T) {
+	noObject := []string{"k8s.namespace.name", "krateo.audit.object_ref.api_version", "krateo.audit.object_ref.resource", "krateo.audit.object_ref.name"}
+	keys := map[string]any{
+		"k8s.namespace.name":                  "tenant-a",
+		"krateo.audit.object_ref.api_group":   "apps",
+		"krateo.audit.object_ref.api_version": "v1",
+		"krateo.audit.object_ref.resource":    "deployments",
+		"krateo.audit.object_ref.name":        "web",
+		"krateo.audit.object_ref.subresource": "scale",
+	}
+	const bad = "/apis/apps/v1/namespaces/tenant-a//deployments/web/scale"
+	const good = "/apis/apps/v1/namespaces/tenant-a/deployments/web/scale"
+	var recs []rec
+	for _, action := range []struct{ name, act, phase string }{{"request", "pam.request", "request"}, {"stream", "pam.stream", "open"}} {
+		// Each key alone is unexpected on the reason; the record without any of them is fine.
+		recs = append(recs, rec{"no object, as a " + action.name, "denied", refusal(notCanonical, action.act, action.phase, "", bad, nil, noObject...), "OK"})
+		for k, v := range keys {
+			recs = append(recs, rec{k + " on path_not_canonical, as a " + action.name, "denied", refusal(notCanonical, action.act, action.phase, "", bad, map[string]any{k: v}, noObject...), k + ":unexpected"})
+		}
+		// The whole derived object beside the path: every key is reported.
+		recs = append(recs, rec{"the whole object on path_not_canonical, as a " + action.name, "denied", refusal(notCanonical, action.act, action.phase, "", bad, keys), "k8s.namespace.name:unexpected krateo.audit.object_ref.api_group:unexpected krateo.audit.object_ref.api_version:unexpected krateo.audit.object_ref.resource:unexpected krateo.audit.object_ref.name:unexpected krateo.audit.object_ref.subresource:unexpected"})
+	}
+	// Controls: the same keys on the three other refusals before a stream are allowed (they read the path).
+	for _, r := range []string{"subresource_not_allowed", "upgrade_not_allowed", "protocol_not_allowed"} {
+		recs = append(recs, rec{"the whole object on " + r + ", as a request", "denied", refusal(r, "pam.request", "request", "scale", good, keys), "OK"})
+	}
+	// A record denied for any other reason, with the same object, is still fine.
+	other := refusal("grant_not_active", "pam.request", "request", "scale", good, keys)
+	other.del = nil // a denial that is not a refusal before a stream keeps its duration
+	recs = append(recs, rec{"the whole object on a denial for another reason", "denied", other, "OK"})
+	runRecs(t, recs)
+}

@@ -531,7 +531,8 @@ These are the names pam-hop uses for them:
   when more than one fits is subresource, then upgrade, then protocol; the
   library does not enforce it. `path_not_canonical` (v0.22.0, a path with an
   empty segment, a `.` or `..` segment, or an encoded `/` or `.`) is a fourth
-  of them; its place in that order is pam-hop's and is not stated here. The upgrade protocol `protocol_not_allowed`
+  of them, and the only one that names no object (the path was refused
+  unread); its place in that order is pam-hop's and is not stated here. The upgrade protocol `protocol_not_allowed`
   refuses is SPDY (a WebSocket upgrade is accepted);
 - the step-up group the PAM token does not carry: `krateo:loa:2` (there is no
   `step_up_required` or step-up value in pam's set).

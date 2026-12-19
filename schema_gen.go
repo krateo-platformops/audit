@@ -1297,6 +1297,12 @@ const (
 	// path is not canonical and the record's own path is. A record without a
 	// url.path (omitted and marked) says nothing.
 	CondPAMReasonContradictsPath Condition = "pam_reason_contradicts_path"
+	// CondPAMPathNotRead: krateo.audit.denial_reason is path_not_canonical: the
+	// proxy refused the request path before it read anything from it, so the
+	// record names no object. k8s.namespace.name and
+	// krateo.audit.object_ref.api_group, api_version, resource, name and
+	// subresource are unexpected on it; url.path, as received, is the evidence.
+	CondPAMPathNotRead Condition = "pam_path_not_read"
 	// CondPAMStatusContradicts: http.response.status_code contradicts the answered
 	// record's outcome: a success whose status is not 100 to 399, a failure whose
 	// status is not 400 to 599, 101 on a record that is not a pam.stream, or a
@@ -1350,7 +1356,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "action", "verb", "method", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -2104,7 +2110,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "Kubernetes target outside the core group"},
 			WriterController: {Level: LevelConditional, When: "Kubernetes target outside the core group"},
-			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target outside the core group", Format: "k8s_object_name"},
+			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target outside the core group", NotWhen: CondPAMPathNotRead, Format: "k8s_object_name"},
 		},
 	},
 	{
@@ -2130,7 +2136,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
 			WriterController: {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
-			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, Format: "dns_label"},
+			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, NotWhen: CondPAMPathNotRead, Format: "dns_label"},
 		},
 	},
 	{
@@ -2156,7 +2162,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
 			WriterController: {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
-			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, Format: "dns_label"},
+			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, NotWhen: CondPAMPathNotRead, Format: "dns_label"},
 		},
 	},
 	{
@@ -2182,7 +2188,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "a subresource was addressed"},
 			WriterController: {Level: LevelConditional, When: "a subresource was addressed"},
-			WriterPAM:        {Level: LevelConditional, When: "the record is a pam.stream that is not a watch", Check: CondPAMStreamTarget, Markable: true, OnlyWhen: CondPAMSubresourceFits, Format: "dns_label"},
+			WriterPAM:        {Level: LevelConditional, When: "the record is a pam.stream that is not a watch", Check: CondPAMStreamTarget, Markable: true, OnlyWhen: CondPAMSubresourceFits, NotWhen: CondPAMPathNotRead, Format: "dns_label"},
 		},
 	},
 	{
@@ -2208,7 +2214,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "the target is a named object"},
 			WriterController: {Level: LevelConditional, When: "the target is a named object"},
-			WriterPAM:        {Level: LevelConditional, When: "the target is a named object", Format: "k8s_name_segment"},
+			WriterPAM:        {Level: LevelConditional, When: "the target is a named object", NotWhen: CondPAMPathNotRead, Format: "k8s_name_segment"},
 		},
 	},
 	{
@@ -2260,7 +2266,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "the target is namespaced"},
 			WriterController: {Level: LevelConditional, When: "the target is namespaced"},
-			WriterPAM:        {Level: LevelConditional, When: "the target is namespaced", Format: "k8s_namespace"},
+			WriterPAM:        {Level: LevelConditional, When: "the target is namespaced", NotWhen: CondPAMPathNotRead, Format: "k8s_namespace"},
 		},
 	},
 	{

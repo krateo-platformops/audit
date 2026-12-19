@@ -985,14 +985,25 @@ func strictAttributes(w Writer, attrs []attribute.KeyValue) (kept []attribute.Ke
 		if len(reported) == 0 {
 			break
 		}
-		doubtful := append(slices.Clone(reported), excused...)
 		omitNow := map[string]bool{}
-		// A key forbidden by the rest of the record, with every other doubtful
-		// key removed, goes.
+		// A key is a root when no other single doubtful key explains it: it is
+		// still forbidden (and not excused) with any one other reported or
+		// excused key removed. Removing all of them at once would let a
+		// key look forbidden because the keys that make it valid went too (a
+		// subresource that goes takes the recorded stream with it), or look
+		// valid because the keys that show it is not (the object a path
+		// contradicts).
+		doubtful := append(slices.Clone(reported), excused...)
+		var roots []string
 		for _, k := range reported {
-			if stillForbidden(w, kept, k, doubtful, omitted) {
-				omitNow[k] = true
+			if !slices.ContainsFunc(doubtful, func(j string) bool {
+				return j != k && !stillForbidden(w, kept, k, []string{j}, omitted)
+			}) {
+				roots = append(roots, k)
 			}
+		}
+		for _, k := range roots {
+			omitNow[k] = true
 		}
 		// Otherwise every reported key is forbidden by another doubtful key. A
 		// key kept only on the chance that an omitted key would have allowed it

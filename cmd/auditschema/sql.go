@@ -54,6 +54,7 @@ var conditionSQL = map[audit.Condition]string{
 		"(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyVerb) + " NOT IN ('', 'watch')) AND " +
 		attr(audit.KeyObjectSubresource) + " != '' AND " + attr(audit.KeyObjectSubresource) + " NOT IN " + inList(audit.StreamSubresources()) + "))",
 	audit.CondPAMPathContradicts:       pamPathContradictsSQL(),
+	audit.CondPAMPathNotRead:           "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonPathNotCanonical) + ")",
 	audit.CondPAMReasonContradictsPath: "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonPathNotCanonical) + " AND " + attr(audit.KeyURLPath) + " != '' AND NOT " + notCanonicalSQL() + ")",
 	audit.CondPAMStatusContradicts: "(" + attr(audit.KeyHTTPStatusCode) + " != '' AND ((" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND NOT match(" + attr(audit.KeyHTTPStatusCode) + ", '^[1-3][0-9]{2}$')) OR (" +
 		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + " AND NOT match(" + attr(audit.KeyHTTPStatusCode) + ", '^[45][0-9]{2}$')) OR (" +
