@@ -41,8 +41,8 @@ const (
 	// token, the person the actor acts for (the token's sub). Read only from a
 	// signed act chain, never from baggage. Never on a public actor's record
 	// (v0.15.0): it names a person. On the pam writer (v0.19.0) only on a denied
-	// record: pam-hop refuses a delegated token (delegation_refused), and a served
-	// record carries none.
+	// record: the proxy refuses a delegated token (delegation_refused), and a
+	// served record carries none.
 	KeyOnBehalfOf = "krateo.audit.on_behalf_of.user.name"
 	// KeyDelegation is "krateo.audit.delegation". The signed act chain, outermost
 	// actor first and ending with the subject, each entry <class>:<subject>. A
@@ -1158,13 +1158,21 @@ const (
 	CondPAMPathContradicts Condition = "pam_path_contradicts_record"
 	// CondPAMStatusContradicts: http.response.status_code contradicts the answered
 	// record's outcome: a success whose status is not 100 to 399, a failure whose
-	// status is not 400 to 599, or 101 on a record that is not a pam.stream.
+	// status is not 400 to 599, 101 on a record that is not a pam.stream, or a
+	// success open record of an exec, attach or portforward stream whose status is
+	// not 101 (the protocol switch that opened it).
 	CondPAMStatusContradicts Condition = "pam_status_contradicts_outcome"
-	// CondPAMVerbContradicts: krateo.audit.verb is one the HTTP method cannot
-	// mean: GET is get, list or watch; HEAD is get or head; POST is create or
-	// post; PUT is update or put; PATCH is patch; DELETE is delete or
-	// deletecollection; OPTIONS is options. Any other method constrains no verb.
-	CondPAMVerbContradicts Condition = "pam_verb_contradicts_method"
+	// CondPAMVerbContradicts: krateo.audit.verb is one the record cannot have. The
+	// HTTP method cannot mean it: GET is get, list or watch; HEAD is get or head;
+	// POST is create or post; PUT is update or put; PATCH is patch; DELETE is
+	// delete or deletecollection; OPTIONS is options (any other method constrains
+	// no verb). Or the action cannot have it: a pam.request never has the verb
+	// watch (a watch is a pam.stream), and a pam.replay is a read, with the verb
+	// get.
+	CondPAMVerbContradicts Condition = "pam_verb_contradicts_record"
+	// CondPAMMethodContradicts: http.request.method is one the record cannot have:
+	// a pam.replay is a read, with the method GET.
+	CondPAMMethodContradicts Condition = "pam_method_contradicts_record"
 	// CondPAMDeniedClose: krateo.audit.record_phase is close and
 	// krateo.audit.outcome is denied: a close record of a stream the proxy refused
 	// to open.
@@ -1196,7 +1204,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMDeniedClose, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "action", "verb", "method", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -1421,7 +1429,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "On a delegated token, the person the actor acts for (the token's sub). Read only from a signed act chain, never from baggage. Never on a public actor's record (v0.15.0): it names a person. On the pam writer (v0.19.0) only on a denied record: pam-hop refuses a delegated token (delegation_refused), and a served record carries none.",
+		Description:    "On a delegated token, the person the actor acts for (the token's sub). Read only from a signed act chain, never from baggage. Never on a public actor's record (v0.15.0): it names a person. On the pam writer (v0.19.0) only on a denied record: the proxy refuses a delegated token (delegation_refused), and a served record carries none.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
@@ -1635,7 +1643,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelRequired, Markable: true},
 			WriterAction:     {Level: LevelConditional, When: "the action was an HTTP request"},
 			WriterController: {Level: LevelConditional, When: "the action was an HTTP request"},
-			WriterPAM:        {Level: LevelRequired},
+			WriterPAM:        {Level: LevelRequired, NotWhen: CondPAMMethodContradicts},
 		},
 	},
 	{

@@ -453,6 +453,8 @@ func evalCondition(c Condition, present map[string]attribute.Value) (holds, know
 		return statusContradicts(present), true
 	case CondPAMVerbContradicts:
 		return verbContradicts(present), true
+	case CondPAMMethodContradicts:
+		return methodContradicts(present), true
 	case CondPAMDeniedClose:
 		return deniedClose(present), true
 	case CondPAMDelegated:

@@ -269,10 +269,13 @@ conditions:
     description: "url.path, read the way the Kubernetes API server reads it, disagrees with the record. The object is derived from the path (requestinfo.go of kubernetes/kubernetes at v1.31.0): the first api or apis segment starts it, so a prefix is tolerated; the path is percent-decoded once, slashes are collapsed and the trailing ones trimmed; core or named group and version; an optional namespaces/<ns> (status and finalize after it are subresources of the namespace); then resource, name and subresource; the deprecated watch and proxy forms before the resource, after which a proxy has no subresource; whatever follows the subresource is a tail. A path that is not a resource path claims nothing. It disagrees when (1) the derived subresource is a stream subresource (the Kubernetes API's session-carrying stream subresources exec, attach and portforward, plus log) and the record is not a stream record that names it (a pam.stream that is not a watch, whose subresource is that one or is marked missing; for log only, a pam.request naming log), whether or not it names any object; or (2) the record names a namespace, resource, name or subresource and they are not what the path derives. Two exceptions: the namespace of a namespace object, and a name a list or watch took from a field selector (the record's verb is list or watch, the path ends at the collection and has no deprecated verb form: the only case in which RequestInfo takes a name from the query)."
   - id: pam_status_contradicts_outcome
     go: CondPAMStatusContradicts
-    description: "http.response.status_code contradicts the answered record's outcome: a success whose status is not 100 to 399, a failure whose status is not 400 to 599, or 101 on a record that is not a pam.stream."
-  - id: pam_verb_contradicts_method
+    description: "http.response.status_code contradicts the answered record's outcome: a success whose status is not 100 to 399, a failure whose status is not 400 to 599, 101 on a record that is not a pam.stream, or a success open record of an exec, attach or portforward stream whose status is not 101 (the protocol switch that opened it)."
+  - id: pam_verb_contradicts_record
     go: CondPAMVerbContradicts
-    description: "krateo.audit.verb is one the HTTP method cannot mean: GET is get, list or watch; HEAD is get or head; POST is create or post; PUT is update or put; PATCH is patch; DELETE is delete or deletecollection; OPTIONS is options. Any other method constrains no verb."
+    description: "krateo.audit.verb is one the record cannot have. The HTTP method cannot mean it: GET is get, list or watch; HEAD is get or head; POST is create or post; PUT is update or put; PATCH is patch; DELETE is delete or deletecollection; OPTIONS is options (any other method constrains no verb). Or the action cannot have it: a pam.request never has the verb watch (a watch is a pam.stream), and a pam.replay is a read, with the verb get."
+  - id: pam_method_contradicts_record
+    go: CondPAMMethodContradicts
+    description: "http.request.method is one the record cannot have: a pam.replay is a read, with the method GET."
   - id: pam_denied_close
     go: CondPAMDeniedClose
     description: "krateo.audit.record_phase is close and krateo.audit.outcome is denied: a close record of a stream the proxy refused to open."
@@ -735,7 +738,7 @@ keys:
       On a delegated token, the person the actor acts for (the token's sub).
       Read only from a signed act chain, never from baggage. Never on a
       public actor's record (v0.15.0): it names a person. On the pam writer (v0.19.0) only on a denied
-      record: pam-hop refuses a delegated token (delegation_refused), and a
+      record: the proxy refuses a delegated token (delegation_refused), and a
       served record carries none.
     not_when: public_actor
     writers:
@@ -880,7 +883,7 @@ keys:
       gateway: {level: required, markable: true}
       action: {level: required, markable: true}
       controller: {level: required, markable: true}
-      pam: {level: required, not_when: pam_verb_contradicts_method}
+      pam: {level: required, not_when: pam_verb_contradicts_record}
 
   - name: http.request.method
     go: HTTPMethod
@@ -904,7 +907,7 @@ keys:
       gateway: {level: required, markable: true}
       action: {level: conditional, when: the action was an HTTP request}
       controller: {level: conditional, when: the action was an HTTP request}
-      pam: required
+      pam: {level: required, not_when: pam_method_contradicts_record}
 
   - name: http.request.method_original
     go: HTTPMethodOriginal
@@ -1201,21 +1204,21 @@ keys:
       # only with exact naming on (backfill.go:157, exactUsernames.enabled,
       # off by default), so authn writes no such record on its default path.
       controller: {level: optional, values: [kept_resource_policy, kept_existing_value]}
-      # pam's refusals (v0.19.0). A denied pam record is pam-hop's OWN refusal,
+      # pam's refusals (v0.19.0). A denied pam record is the proxy's OWN refusal,
       # made before it forwarded anything, so it carries no status code. It
       # runs no authorization check of its own (no rbac_not_allowed): an
-      # apiserver 403 that pam-hop forwards is a failure with the apiserver's
+      # apiserver 403 that the proxy forwards is a failure with the apiserver's
       # status, never a denial. Two more are failures, never denials: the 503
       # when the audit record could not be delivered, and the 500 when the
       # record failed its own Check. Their meanings:
-      #   Every denied pam record carries one of these: pam-hop's refusals are
+      #   Every denied pam record carries one of these: the proxy's refusals are
       #   all listed, so a record with outcome denied and no reason is a
       #   mislabelled forwarded refusal.
       #   audience_mismatch (the request writer's value, v0.17.0): the bearer
-      #   token verified but its `aud` names other recipients (pam-hop
+      #   token verified but its `aud` names other recipients (the proxy
       #   requires its own audience).
       #   audience_missing: the token verified but carries no `aud`; on the
-      #   privileged path pam-hop requires its own audience, so unlike the
+      #   privileged path the proxy requires its own audience, so unlike the
       #   request writer's audience_mismatch case a token with no `aud` is
       #   refused.
       #   subject_invalid: the token VERIFIED (signature, issuer, expiry)

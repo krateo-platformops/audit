@@ -290,7 +290,7 @@ func (e *sqlEval) term(row map[string]string) (string, error) {
 	switch t {
 	case "if", "multiIf":
 		return e.conditional(row)
-	case "extract", "replaceRegexpOne", "replaceRegexpAll", "decodeURLComponent":
+	case "extract", "replaceRegexpOne", "replaceRegexpAll", "decodeURLComponent", "lower", "replaceAll":
 		return e.function(row)
 	}
 	if t == "concat" || t == "position" {
@@ -522,6 +522,41 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 			for _, av := range [][]attribute.KeyValue{nil, {s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyVerb, "get")}, {s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyVerb, "get")},
 				{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyVerb, "watch")}, {s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyVerb, "list")}, {s(audit.KeyAction, audit.ActionPAMReplay)}} {
 				row := append(append([]attribute.KeyValue{s(audit.KeyURLPath, path)}, obj...), av...)
+				rows = append(rows, row)
+			}
+		}
+	}
+	// What an action may be: a request is never a watch, a replay is a read, and
+	// a replay's path carries its own session id (third review, L1).
+	const sidA, sidB = "00000000-0000-4000-8000-0000000000aa", "00000000-0000-4000-8000-0000000000BB"
+	for _, a := range []string{audit.ActionPAMRequest, audit.ActionPAMStream, audit.ActionPAMReplay} {
+		for _, m := range []string{"GET", "POST", "HEAD"} {
+			for _, v := range []string{"get", "watch", "create", "list"} {
+				rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, a), s(audit.KeyHTTPMethod, m), s(audit.KeyVerb, v)})
+			}
+		}
+		for _, sid := range []string{"", sidA, "(not a uuid"} {
+			for _, path := range []string{"", "/sessions/" + sidA + "/replay", "/sessions/" + strings.ToUpper(sidA) + "/replay", "/sessions/" + sidB + "/replay",
+				"/sessions/" + sidA + "/x/" + sidB, "/sessions/x/replay", "/api/v1/namespaces/ns/pods/p"} {
+				row := []attribute.KeyValue{s(audit.KeyAction, a)}
+				if sid != "" {
+					row = append(row, s(audit.KeyPAMSessionID, sid))
+				}
+				if path != "" {
+					row = append(row, s(audit.KeyURLPath, path))
+				}
+				rows = append(rows, row)
+			}
+		}
+	}
+	// A stream's open record is opened by a protocol switch, or it was not.
+	for _, sr := range []string{"exec", "portforward", "log", ""} {
+		for _, ph := range []string{audit.RecordPhaseOpen, audit.RecordPhaseClose} {
+			for _, st := range []int64{101, 200} {
+				row := []attribute.KeyValue{s(audit.KeyAction, audit.ActionPAMStream), s(audit.KeyRecordPhase, ph), s(audit.KeyOutcome, audit.OutcomeSuccess), attribute.Int64(audit.KeyHTTPStatusCode, st)}
+				if sr != "" {
+					row = append(row, s(audit.KeyObjectSubresource, sr))
+				}
 				rows = append(rows, row)
 			}
 		}
@@ -792,6 +827,18 @@ func (e *sqlEval) function(row map[string]string) (string, error) {
 	}
 	if err := e.eat(")"); err != nil {
 		return "", err
+	}
+	if name == "replaceAll" { // literal, as ClickHouse's
+		if len(args) != 3 {
+			return "", fmt.Errorf("replaceAll takes three arguments")
+		}
+		return strings.ReplaceAll(args[0], args[1], args[2]), nil
+	}
+	if name == "lower" {
+		if len(args) != 1 {
+			return "", fmt.Errorf("lower takes one argument")
+		}
+		return strings.ToLower(args[0]), nil
 	}
 	if name == "decodeURLComponent" {
 		if len(args) != 1 {

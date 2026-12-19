@@ -40,7 +40,12 @@ through the generated `+"`audit.Key*`"+` constants and test their records with
 	}
 	for _, w := range s.Writers {
 		if w.StrictEmit {
-			fmt.Fprintf(&b, "\nThe `%s` writer is **strict**: `Emit` never writes a value that this schema refuses for it (its type, enum, format or bounds, the writer's own format or bounds, an action it declares no set for). It omits the value, names the key's marker in `krateo.audit.incomplete` (or the standalone marker `refused_value` for a key with no marker of its own), never strips or alters a value, and builds the LogRecord body from the record itself: `Event.Message` is not used.\n", w.ID)
+			fmt.Fprintf(&b, "\nThe `%s` writer is **strict**: `Emit` omits a key whose own value this schema refuses for it (its type, enum, format or bounds, the writer's own format or bounds, a key it may not write, an action it declares no set for), then a key refused only for the shape of the record, but never a key refused only because a key it omitted governs it. It names each omitted key's marker in `krateo.audit.incomplete` (or the standalone marker `refused_value` for a key with no marker of its own), never strips or alters a value, and builds the LogRecord body from the record itself: `Event.Message` is not used.\n", w.ID)
+		}
+	}
+	for _, w := range s.Writers {
+		if w.ActionScoped {
+			fmt.Fprintf(&b, "\nThe `%s` writer is **action scoped**: its records carry only the `krateo.action` literals it declares in per-action closed sets. An `Emitter` that names no writer counts it among the writers that may have written a record only when the record's action is one of them.\n", w.ID)
 		}
 	}
 

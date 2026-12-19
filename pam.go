@@ -1,6 +1,8 @@
 package audit
 
 import (
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -147,6 +149,9 @@ func subresourceFits(present map[string]attribute.Value) bool {
 //     collection, the record's verb is list or watch, and the path does not
 //     carry the deprecated `/watch/` or `/proxy/` form.
 func pathContradicts(present map[string]attribute.Value) bool {
+	if replayNamesOtherSession(present) {
+		return true
+	}
 	kp, ok := parseKubePath(strOf(present, KeyURLPath))
 	if !ok {
 		return false
@@ -170,19 +175,51 @@ func pathContradicts(present map[string]attribute.Value) bool {
 	return !(selector && (verb == "list" || verb == "watch"))
 }
 
+// UUIDPattern is the RE2 pattern of a UUID as it may stand in a path, lowercase
+// (the path is lowercased before it is looked at).
+const UUIDPattern = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
+
+var uuidRE = regexp.MustCompile(UUIDPattern)
+
+// replayNamesOtherSession is the third rule of condition
+// pam_path_contradicts_record: a pam.replay's path, wherever it carries a UUID
+// (the form of a session id), carries the record's own session id and no
+// other. A path with no UUID, or a record whose session id is no UUID,
+// claims nothing here.
+func replayNamesOtherSession(present map[string]attribute.Value) bool {
+	sid := strings.ToLower(strOf(present, KeyPAMSessionID))
+	if !actionIs(present, ActionPAMReplay) || !regexp.MustCompile("^"+UUIDPattern+"$").MatchString(sid) {
+		return false
+	}
+	return slices.ContainsFunc(uuidRE.FindAllString(strings.ToLower(strOf(present, KeyURLPath)), -1), func(u string) bool { return u != sid })
+}
+
+// statusRanges is the table of condition pam_status_contradicts_outcome: the
+// status codes an answered record's outcome allows, inclusive. 101 (switching
+// protocols) is a success only on a pam.stream.
+var statusRanges = map[string][2]int{OutcomeSuccess: {100, 399}, OutcomeFailure: {400, 599}}
+
+// StatusRanges returns, per answered outcome, the first and last status code
+// the outcome allows on a pam record (v0.19.0); 101 only on a pam.stream.
+func StatusRanges() map[string][2]int { return maps.Clone(statusRanges) }
+
+// statusUpgrade is the status of a protocol switch: a stream's.
+const statusUpgrade = 101
+
 // statusContradicts is condition pam_status_contradicts_outcome.
 func statusContradicts(present map[string]attribute.Value) bool {
 	st, ok := intOf(present, KeyHTTPStatusCode)
 	if !ok {
 		return false
 	}
-	switch strOf(present, KeyOutcome) {
-	case OutcomeSuccess:
-		return st < 100 || st > 399 || st == 101 && !actionIs(present, ActionPAMStream)
-	case OutcomeFailure:
-		return st < 400 || st > 599
+	outcome := strOf(present, KeyOutcome)
+	r, answered := statusRanges[outcome]
+	if !answered {
+		return false
 	}
-	return false
+	// A stream that was recorded was opened by a protocol switch.
+	opened := outcome == OutcomeSuccess && actionIs(present, ActionPAMStream) && phaseIs(present, RecordPhaseOpen) && subresourceIs(present, recordedSubresources...)
+	return int(st) < r[0] || int(st) > r[1] || st == statusUpgrade && !actionIs(present, ActionPAMStream) || opened && st != statusUpgrade
 }
 
 // verbsOfMethod is the table of condition pam_verb_contradicts_method: the
@@ -203,13 +240,40 @@ func VerbsOfMethod() map[string][]string {
 	return out
 }
 
+// What an action may be, beside its method's table (condition
+// pam_verb_contradicts_record and pam_method_contradicts_record): a watch is a
+// stream, never a request; a replay is a read.
+const (
+	// PAMRequestRefusedVerb is the verb a pam.request never has.
+	PAMRequestRefusedVerb = "watch"
+	// PAMReplayVerb and PAMReplayMethod are the verb and method of a pam.replay.
+	PAMReplayVerb   = "get"
+	PAMReplayMethod = "GET"
+)
+
 func verbContradicts(present map[string]attribute.Value) bool {
 	verb, method := strOf(present, KeyVerb), strOf(present, KeyHTTPMethod)
-	vs, ok := verbsOfMethod[method]
 	// A verb outside the closed set is bad-enum already; it is not also a
 	// contradiction.
-	return ok && slices.Contains(schemaKeys[schemaIndex[KeyVerb]].Values, verb) && !slices.Contains(vs, verb)
+	if !slices.Contains(schemaKeys[schemaIndex[KeyVerb]].Values, verb) {
+		return false
+	}
+	if actionIs(present, ActionPAMRequest) && verb == PAMRequestRefusedVerb || actionIs(present, ActionPAMReplay) && verb != PAMReplayVerb {
+		return true
+	}
+	vs, ok := verbsOfMethod[method]
+	return ok && !slices.Contains(vs, verb)
 }
+
+// methodContradicts is condition pam_method_contradicts_record.
+func methodContradicts(present map[string]attribute.Value) bool {
+	m := strOf(present, KeyHTTPMethod)
+	return actionIs(present, ActionPAMReplay) && m != "" && m != PAMReplayMethod
+}
+
+// RecordedSubresources returns the stream subresources the proxy records a
+// session of (v0.19.0): exec, attach and portforward.
+func RecordedSubresources() []string { return slices.Clone(recordedSubresources) }
 
 func deniedClose(present map[string]attribute.Value) bool {
 	return phaseIs(present, RecordPhaseClose) && strOf(present, KeyOutcome) == OutcomeDenied

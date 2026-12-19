@@ -76,3 +76,13 @@ func TestEmit_WriterlessMarksWhatV0180Marked(t *testing.T) {
 }
 
 func pick2(rnd *rand.Rand, xs ...int) int { return xs[rnd.Intn(len(xs))] }
+
+// Only the pam writer is scoped to its own actions: no existing writer is, so
+// no existing writer's gaps are ever left out of a writer-less Emitter's marks.
+func TestActionScoped_OnlyPAM(t *testing.T) {
+	for _, w := range Writers() {
+		if got := ActionScoped(w); got != (w == WriterPAM) {
+			t.Errorf("ActionScoped(%s) = %v", w, got)
+		}
+	}
+}

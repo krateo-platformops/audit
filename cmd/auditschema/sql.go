@@ -54,9 +54,13 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPAMPathContradicts: pamPathContradictsSQL(),
 	audit.CondPAMStatusContradicts: "(" + attr(audit.KeyHTTPStatusCode) + " != '' AND ((" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND NOT match(" + attr(audit.KeyHTTPStatusCode) + ", '^[1-3][0-9]{2}$')) OR (" +
 		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + " AND NOT match(" + attr(audit.KeyHTTPStatusCode) + ", '^[45][0-9]{2}$')) OR (" +
-		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyHTTPStatusCode) + " = '101' AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionPAMStream) + ")))",
+		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyHTTPStatusCode) + " = '101' AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionPAMStream) + ") OR (" +
+		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseOpen) +
+		" AND " + attr(audit.KeyObjectSubresource) + " IN " + inList(audit.RecordedSubresources()) + " AND " + attr(audit.KeyHTTPStatusCode) + " != '101')))",
 	audit.CondPAMVerbContradicts: pamVerbContradictsSQL(),
-	audit.CondPAMDeniedClose:     "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + ")",
+	audit.CondPAMMethodContradicts: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " AND " + attr(audit.KeyHTTPMethod) + " != '' AND " +
+		attr(audit.KeyHTTPMethod) + " != " + lit(audit.PAMReplayMethod) + ")",
+	audit.CondPAMDeniedClose: "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + ")",
 	audit.CondPAMDelegated: "(" + attr(audit.KeyDelegation) + " != '' OR " + attr(audit.KeyOnBehalfOf) + " != '' OR " +
 		attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonDelegationRefused) + ")",
 	audit.CondPAMStdioStored:   "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach') AND " + pamCaptureStoredSQL + ")",
@@ -400,7 +404,10 @@ func pamPathContradictsSQL() string {
 	body := "(" + stream + " OR (" + named + " AND t != " + record + " AND NOT " + namespaceObject + " AND NOT " + selector + "))"
 	bind := func(v, expr, inner string) string { return "arrayMap(" + v + " -> " + inner + ", [" + expr + "])[1]" }
 	claim := "(r != '' AND NOT match(r, " + reLit(x.VerbOnly) + ") AND " + bind("q", "replaceRegexpOne(r, "+reLit(x.Verb)+", '')", bind("t", derived, body)) + ")"
-	return "(" + path + " != '' AND " + bind("n", normal, bind("r", "extract(n, "+reLit(x.Rest)+")", claim)) + ")"
+	// A replay's path carries its own session id and no other UUID.
+	sid := "lower(" + attr(audit.KeyPAMSessionID) + ")"
+	replay := "(" + action + " = " + lit(audit.ActionPAMReplay) + " AND match(" + sid + ", " + reLit("^"+audit.UUIDPattern+"$") + ") AND match(replaceAll(lower(" + path + "), " + sid + ", '/'), " + reLit(audit.UUIDPattern) + "))"
+	return "(" + path + " != '' AND (" + replay + " OR " + bind("n", normal, bind("r", "extract(n, "+reLit(x.Rest)+")", claim)) + "))"
 }
 
 // pamVerbContradictsSQL is condition pam_verb_contradicts_method: the verbs
@@ -412,6 +419,9 @@ func pamVerbContradictsSQL() string {
 		arms = append(arms, "("+attr(audit.KeyHTTPMethod)+" = "+lit(m)+" AND "+attr(audit.KeyVerb)+" NOT IN "+inList(table[m])+")")
 	}
 	known, _ := audit.LookupKey(audit.KeyVerb)
+	arms = append(arms,
+		"("+attr(audit.KeyAction)+" = "+lit(audit.ActionPAMRequest)+" AND "+attr(audit.KeyVerb)+" = "+lit(audit.PAMRequestRefusedVerb)+")",
+		"("+attr(audit.KeyAction)+" = "+lit(audit.ActionPAMReplay)+" AND "+attr(audit.KeyVerb)+" != "+lit(audit.PAMReplayVerb)+")")
 	return "(" + attr(audit.KeyVerb) + " IN " + inList(known.Values) + " AND (" + strings.Join(arms, " OR ") + "))"
 }
 

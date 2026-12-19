@@ -21,7 +21,7 @@ timestamp: 2026-12-17T00:00:00Z
     `krateo.audit.pam.session_id`, `krateo.audit.pam.grant_id`,
     `krateo.audit.object_ref.container` and the recording's
     `krateo.audit.content.*` (`object_key`, `sha256`, `bytes.*`, `capture`).
-  - The schema evaluates the twenty-two conditions `pam_timed`, `pam_answered`, `pam_recorded_stream`, `pam_served_replay`, `pam_session`, `pam_session_required`, `pam_stream_target`, `pam_capture_stored`, `pam_object_stored`, `pam_stdio_stream`, `pam_forward_stream`, `pam_subresource_fits`, `pam_path_contradicts_record`, `pam_status_contradicts_outcome`, `pam_verb_contradicts_method`, `pam_denied_close`, `pam_delegated`, `pam_stdio_stored`, `pam_forward_stored`, `pam_null_digest`, `pam_key_extension_mismatch` and `pam_container_target` on the record.
+  - The schema evaluates the twenty-three conditions `pam_timed`, `pam_answered`, `pam_recorded_stream`, `pam_served_replay`, `pam_session`, `pam_session_required`, `pam_stream_target`, `pam_capture_stored`, `pam_object_stored`, `pam_stdio_stream`, `pam_forward_stream`, `pam_subresource_fits`, `pam_path_contradicts_record`, `pam_status_contradicts_outcome`, `pam_verb_contradicts_record`, `pam_method_contradicts_record`, `pam_denied_close`, `pam_delegated`, `pam_stdio_stored`, `pam_forward_stored`, `pam_null_digest`, `pam_key_extension_mismatch` and `pam_container_target` on the record.
   - pam's population scope is
     `github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit`
     (pam-hop). A scope is now a module path under an organisation the schema
@@ -77,12 +77,11 @@ timestamp: 2026-12-17T00:00:00Z
     the schema. In the SQL from `auditschema sql`, nine membership lists gain
     the pam keys (nine lines; no line of an existing writer loses or reorders
     a key). And a writer-less `Emitter` marks differently for `pam.*`
-    actions: it marks the pam keys' markers there, and only there.
-  - Review round 2: a pam record's `url.path` and object agree (a path that
-    ends in a stream subresource, `exec`, `attach`, `portforward` or `log`,
-    must carry that subresource, a watch on one is refused, and the
-    namespace, resource and name match the path); `object_ref.subresource`
-    is a closed set for pam; a pam text key is bounded and has no control or
+    actions only: there it also counts the pam writer, and marks the pam
+    keys' markers; for every other action it marks exactly what v0.18.0
+    marked, which `go test` checks against the markers of the writers v0.18.0
+    had.
+  - Review round 2: pam text keys are bounded and have no control or
     format character; names, API versions and source addresses have their
     formats; `user.roles` is conditional on the token carrying groups, and
     `source_ips` and the received time are markable; a served record has a
@@ -93,6 +92,26 @@ timestamp: 2026-12-17T00:00:00Z
     its bytes, a denied stream close is refused, and the nil UUID, year 0000
     and the all-zero or empty-input hash of a recording with bytes are
     refused. The schema language gains `not_when` on a writer's requirement.
+  - Review round 3: `url.path` is read as the Kubernetes API server reads it
+    (`requestinfo.go` at v1.31.0, derived by one function, with Kubernetes'
+    own cases as its table test), not by how it ends. A path whose derived
+    subresource is exec, attach, portforward or log must be a stream record
+    that names it, with or without object keys; named object keys must equal
+    the derivation, but for the namespace of a namespace object and a name a
+    list or watch took from a selector; a path that is no API path claims
+    nothing. The stream subresources are the Kubernetes API's
+    session-carrying ones plus log, in the library, and which a proxy serves
+    is in [coverage.md](./coverage.md). Strict `Emit` omits only a key whose
+    own value is refused, then the keys refused only for the shape of the
+    record, and never one governed by a key it omitted, so no valid recording
+    reference is lost to an unrelated bad field; the record is written with
+    the gap marked. A `pam.request` is never a watch, a `pam.replay` is a
+    read (verb `get`, method `GET`, and a UUID in its path is its session's),
+    and the open record of an exec, attach or portforward stream that
+    succeeded has status 101. The verb and status tables are in Go and the
+    schema's text is tested against them. A writer may be `action_scoped`
+    (pam): an `Emitter` with no writer counts it among the writers that may
+    have written a record only when the action is one it declares.
   - `Emit` and `Event` write the pam records: `RequestID`, `RecordPhase`,
     `Duration`, `Container`, `PAM`, `Content`.
 - **2026-12-17**: v0.18.0. Additive: no record of an earlier release
