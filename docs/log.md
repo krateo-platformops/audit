@@ -68,6 +68,8 @@ timestamp: 2026-12-19T00:00:00Z
     and in every one the reason is forbidden in the record as it is written
     (a test checks that adding an omitted reason back is reported by `Check`),
     so keeping it would have made the output of `EmitChecked` fail `Check`.
+    The one exception is a pure cycle, which omits every key of it by design
+    (3 of 5,337 omissions of a reason in the test's corpus).
     v0.19.0's only writer, the agp PAM hop (agentgateway-policies#266), is
     unreleased, so no released writer's records change. The golden
     differential below does not change: none of its pam events falls in these
