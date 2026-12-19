@@ -977,6 +977,14 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   An `Emitter` that does not declare the pam writer is not strict, even when
   it is given pam fields: it writes what it is given, as before.
 - **A strict consumer calls `EmitChecked` and fails closed.**
+  Plain `Emit` of a strict writer can write a record that does not conform in exactly one case:
+  a key kept because the key that governs it was omitted (the second pass of
+  the omit rule above, or a search that went past its bound). The record then
+  carries the gap in `krateo.audit.incomplete`, `Check` reports the kept key
+  `unexpected` or `not-for-action`, and `EmitChecked` returns a non-nil error.
+  Every other record `Emit` writes conforms, a gap (`missing`, `incomplete`)
+  excepted. A strict consumer therefore must call `EmitChecked`, because
+  `Emit` discards that error.
   `EmitChecked(ctx, ev) error` runs exactly the code of `Emit` and writes the
   same record; `Emit` discards what `EmitChecked` returns and its signature
   and behaviour are unchanged. For a strict writer the error is non-nil
