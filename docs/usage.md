@@ -722,6 +722,21 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   exec, attach, portforward and log. The set is the library's, taken from
   Kubernetes; which of them a proxy serves is in [coverage.md](./coverage.md),
   and serving another needs no schema release.
+  - *What the path check is for.* A pam writer records the path it sends to
+    the Kubernetes API server: a proxy served under a prefix removes its own
+    prefix before recording. The checker's tolerance of a leading prefix is a
+    courtesy for consistency checking, not a control, and a prefix that itself
+    contains an `api` or `apis` segment defeats it (the path is read from the
+    first such segment: `/api/gw/api/v1/namespaces/a/pods/p/exec` is not
+    judged as the exec of pod `p`, and the library pins that as a known
+    non-detection). The checker refuses records that contradict THEMSELVES; it
+    cannot know what really happened, and a writer that records a false path
+    is outside what a schema can catch: that is what a consumer's own tests
+    against `audit.Check` and the recording store are for.
+  - *`log` is a request or a stream.* A path that derives `log` must name
+    `log` on the record, as a `pam.request` (a plain GET) or as a `pam.stream`
+    (a followed log), and never as a watch or a replay. A `log` stream's open
+    may answer 200 or 101; an exec, attach or portforward open answers 101.
   - *`url.path` is read as the Kubernetes API server reads it* (the schema's
     condition `pam_path_contradicts_record`, not a match on how the path
     ends). The object is derived from the path (`requestinfo.go` of

@@ -1700,7 +1700,13 @@ keys:
       target form: never beside object_ref or server.address. No query. The
       pam writer (v0.19.0) writes it on every record, as the path it served,
       beside the object that path names: its target is at least one of the
-      two.
+      two. A pam writer records the path it sends to the Kubernetes API
+      server; a proxy served under a prefix removes its own prefix before
+      recording. The checker's tolerance of a leading prefix is a courtesy for
+      consistency checking, not a control: a prefix that itself contains an
+      api or apis segment defeats it. The checker refuses records that
+      contradict themselves; it cannot know what really happened, and a writer
+      that records a false path is outside what a schema can catch.
     writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: required, format: printable_text, not_when: pam_path_contradicts_record}}
 
   # --- which endpointRef (v0.12.0, snowplow#1283) ----------------------------

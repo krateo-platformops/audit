@@ -245,7 +245,13 @@ const (
 	// writer's third target form: never beside object_ref or server.address. No
 	// query. The pam writer (v0.19.0) writes it on every record, as the path it
 	// served, beside the object that path names: its target is at least one of the
-	// two.
+	// two. A pam writer records the path it sends to the Kubernetes API server; a
+	// proxy served under a prefix removes its own prefix before recording. The
+	// checker's tolerance of a leading prefix is a courtesy for consistency
+	// checking, not a control: a prefix that itself contains an api or apis
+	// segment defeats it. The checker refuses records that contradict themselves;
+	// it cannot know what really happened, and a writer that records a false path
+	// is outside what a schema can catch.
 	KeyURLPath = "url.path"
 	// KeyEndpointRefNamespace is "krateo.audit.endpoint_ref.namespace". The
 	// namespace of the endpointRef a RESTAction stage named when it dialled an
@@ -2417,7 +2423,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The path of a route the writer served that names no Kubernetes object and no external endpoint (a non-resource path, as the apiserver calls it), e.g. snowplow's /debug/shadow-parity. The request writer's third target form: never beside object_ref or server.address. No query. The pam writer (v0.19.0) writes it on every record, as the path it served, beside the object that path names: its target is at least one of the two.",
+		Description:    "The path of a route the writer served that names no Kubernetes object and no external endpoint (a non-resource path, as the apiserver calls it), e.g. snowplow's /debug/shadow-parity. The request writer's third target form: never beside object_ref or server.address. No query. The pam writer (v0.19.0) writes it on every record, as the path it served, beside the object that path names: its target is at least one of the two. A pam writer records the path it sends to the Kubernetes API server; a proxy served under a prefix removes its own prefix before recording. The checker's tolerance of a leading prefix is a courtesy for consistency checking, not a control: a prefix that itself contains an api or apis segment defeats it. The checker refuses records that contradict themselves; it cannot know what really happened, and a writer that records a false path is outside what a schema can catch.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelOptional},
 			WriterGateway:    {Level: LevelNotApplicable},
