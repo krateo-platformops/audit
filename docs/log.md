@@ -47,10 +47,11 @@ timestamp: 2026-12-17T00:00:00Z
     `pam_timed`, `pam_session` and `pam_session_required`; `pam_stream_target`
     also holds for the reason, so the subresource is required).
   - Strict emit: pam is a strict writer (`audit.StrictEmit`). `Emit` omits
-    any key `Check` would refuse for pam, for any reason except that the key
-    is missing or incomplete: not in the schema, not for the writer, not for
-    the action, outside its `only_when` or `not_when`, a bad format, enum or
-    bound, an undeclared action. It omits the
+    keys by the two-pass rule of `docs/usage.md` (first every key whose own
+    value `Check` refuses, then every key the rest of the record forbids,
+    except one forbidden only because a first-pass omission changed what
+    forbids it), and `EmitChecked` returns an error when it omitted a key or
+    the record does not conform. It omits the
     value, never strips it (a query in `url.path` is not cut, the path is
     left out), and names the gap in `krateo.audit.incomplete` by the key's own
     marker, or by the new standalone marker `refused_value` for a key with

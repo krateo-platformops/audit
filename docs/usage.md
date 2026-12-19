@@ -911,19 +911,37 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   `PAM` (`SessionID`, `GrantID`) and `Content` (`ObjectKey`, `SHA256`,
   `Capture`, and `Bytes`, whose four counts are `*int64`: build them with
   `audit.Int64`, and a pointer to 0 is written). pam is a **strict** writer
-  (`audit.StrictEmit(audit.WriterPAM)`): Emit omits a key whose own value
-  Check refuses (a key not in the schema or not for pam, a path with a query,
-  a container name that is a command, a grant that is a token, a status out
-  of range, a verb or capture outside its set, a control character in a name
-  or user agent, a stream id, object key or hash that is not of its format),
-  and then a key Check refuses only for the shape of the record (content on
-  an open record, a status beside a denial, a status that contradicts the
-  outcome, a path that contradicts the record), which is any key Check would
-  refuse for any reason except that the key is missing or incomplete. It
-  never strips or alters a value, and it never omits a key because of another
-  key it omitted: a key whose value is valid and which is refused only because
-  the key that governs it was omitted is kept, so no valid recording
-  reference (stream id, object key, hash) is lost to an unrelated bad field.
+  (`audit.StrictEmit(audit.WriterPAM)`): Emit omits keys by this rule, in
+  order. First pass, on the record as given: every key whose own value Check
+  refuses (a key not in the schema or not for pam, a path with a query, a
+  container name that is a command, a grant that is a token, a status out of
+  range, a verb or capture outside its set, a control character in a name or
+  user agent, a stream id, object key or hash that is not of its format), and
+  a value of a per-action key that no action at all allows. Second pass, on
+  what remains: every key Check reports `unexpected` or `not-for-action`,
+  that is a key the rest of the record forbids (content on an open record, a
+  status beside a denial, a status that contradicts the outcome, a path that
+  contradicts the record), EXCEPT a key that is forbidden only because a
+  first-pass omission changed what forbids it (the action was omitted, or a
+  condition that governs the key decides otherwise for some values the omitted
+  keys could have had): that key is kept, the record is written not
+  conforming with the gap marked, and `EmitChecked` returns an error. Nothing
+  else is omitted, nothing is altered, and no third pass runs, so no recording
+  reference (stream id, object key, hash, capture) whose own value is valid is
+  lost to another key's fault.
+  The keys whose standing depends on another key's value, and what stays
+  when that key is the one omitted: `record_phase` (the action: a phase some
+  action allows stays, one no action allows goes), `duration_ms` (the
+  phase), `pam.session_id` (action, subresource), `content.*` (phase,
+  subresource, outcome, capture; the object key and hash also the
+  capture), `object_ref.container` (subresource), `object_ref.subresource`
+  (action, verb), `http.response.status_code` (outcome, action, phase),
+  `url.path` (the object keys, verb, action) and `verb` (method, action):
+  each stays when a key it depends on is omitted for a bad value of its own.
+  `TestEmitPAM_KeysScopedByAnOmittedKeyStay` has one record for each case, and
+  `TestEmitPAM_NoTrueRecordingReferenceIsDroppedForAnotherFault` counts the
+  references over a corpus of faulted events, and none is lost but to its own
+  refusal.
   Each omitted key is named in `krateo.audit.incomplete`: by the key's own
   marker when the key has one (`actor`, `verb`, `subresource`, `stream_id`,
   `content_object_key`, `content_hash`, `grant_id`, ...) and by the

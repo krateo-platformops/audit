@@ -145,3 +145,35 @@ func TestPAM_UpgradeAndProtocolRefusalsHaveTheSameShape(t *testing.T) {
 		}
 	}
 }
+
+// A stream the proxy ended mid-session (a grant revoked or expired) closes as a
+// failure or a success, never as a denial: its close keeps its session id, its
+// duration and its recording reference, and conforms. A close that is denied
+// does not conform today, whichever the reason: the refusal reasons are
+// written before any stream exists, as the open or the request record.
+func TestEmitPAM_ACloseOfAStreamCutMidSessionKeepsItsReferences(t *testing.T) {
+	for name, capture := range map[string]string{"capped": audit.ContentCaptureTerminatedAtCap, "failed capture": audit.ContentCaptureFailed, "complete": audit.ContentCaptureComplete} {
+		ev := closeEvent()
+		ev.Outcome, ev.StatusCode, ev.TokenAudience = audit.OutcomeFailure, 500, ""
+		ev.Content.Capture = capture
+		if capture == audit.ContentCaptureFailed {
+			ev.Content.ObjectKey, ev.Content.SHA256 = "", ""
+		}
+		err, attrs := emitCheckedRecord(t, audit.WriterPAM, ev)
+		if err != nil || len(audit.Check(audit.WriterPAM, attrs)) > 0 || hasKey(attrs, audit.KeyIncomplete) {
+			t.Errorf("%s: err=%v violations=%v", name, err, audit.Check(audit.WriterPAM, attrs))
+		}
+		for _, k := range []string{audit.KeyPAMSessionID, audit.KeyDurationMS, audit.KeyContentCapture} {
+			if !hasKey(attrs, k) {
+				t.Errorf("%s: %s is absent", name, k)
+			}
+		}
+	}
+	// A denied close is no shape the schema allows, for any reason.
+	var recs []rec
+	for _, r := range []string{"grant_not_active", "grant_not_approved", "subresource_not_allowed", "upgrade_not_allowed", "protocol_not_allowed"} {
+		recs = append(recs, rec{"a denied close, " + r, "denied", mod{set: map[string]any{subDenial: r, "krateo.action": "pam.stream", "krateo.audit.record_phase": "close", subKey: "exec",
+			"krateo.audit.pam.session_id": "00000000-0000-4000-8000-0000000000aa", "url.path": podPath + "/exec"}}, "krateo.audit.record_phase:unexpected"})
+	}
+	runRecs(t, recs)
+}

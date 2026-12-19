@@ -34,7 +34,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -842,24 +841,32 @@ func hostPort(addr string) string {
 // whose Emit refused a value (v0.19.0) for a key with no marker of its own.
 const MarkerRefusedValue = "refused_value"
 
-// strictAttributes is attrs without the keys the writer's own Check refuses
-// on their own account, never a key it refuses only because another was
-// refused. In two steps, on the record as given and then on what is left:
+// strictAttributes is attrs without the keys a strict writer omits, by this
+// rule, stated once (docs/usage.md repeats it word for word):
 //
-//  1. the keys whose own value Check refuses: outside the schema, not for the
-//     writer, of the wrong type, enum, format or bounds, a duplicate, a v0.3 key
+//   - First pass, on the record as given: omit every key whose own value Check
+//     refuses, that is every Check reason except missing, incomplete,
+//     unexpected and not-for-action: a key outside the schema or not for the
+//     writer, of the wrong type, set, format or bounds, a duplicate, a v0.3 key
 //     that disagrees with its replacement; and a krateo.action the writer
-//     declares no set for. They are omitted, never altered, so a query in a path
-//     or a command in a name does not survive stripped.
-//  2. the keys Check then refuses only for the shape of the record (unexpected,
-//     not-for-action: content on an open record, a status beside a denial), but
-//     not one whose condition reads a key step 1 omitted: that key's value is
-//     fine and its record is now incomplete, not wrong, so it is kept, and Check
-//     reports it unexpected until the caller supplies what was refused.
+//     declares no set for; and a value of a per-action key that NO action
+//     allows (Check cannot say so once the action is omitted, and it is wrong
+//     whatever the action was). A key omitted is never altered or stripped.
+//   - Second pass, on what remains: omit every key Check reports unexpected or
+//     not-for-action, that is a key the rest of the record forbids (content on
+//     an open record, a status beside a denial, a status that contradicts the
+//     outcome, a path that contradicts the record), EXCEPT a key that is
+//     forbidden only because a first-pass omission changed what forbids it:
+//     the action was omitted (not-for-action), or a condition that governs the
+//     key decides otherwise for some values the omitted keys could have had
+//     (conditionReads). That key is kept: its own value is fine, the record
+//     is written not conforming, with the gap marked, and EmitChecked returns
+//     an error. There is no third pass: omitting a key in the second pass
+//     never takes another.
 //
-// Nothing is repeated: omitting one key never strips another, so no valid
-// recording reference is lost to an unrelated bad field. Every key taken out is
-// in refused; the record may still not conform, and says so by its markers.
+// So no recording reference (a stream id, an object key, a hash, a capture)
+// whose own value is valid is dropped because of another key's fault. Every
+// key taken out is in refused.
 func strictAttributes(w Writer, attrs []attribute.KeyValue) (kept []attribute.KeyValue, refused []string) {
 	declared := declaredActions(w)
 	kept = slices.Clone(attrs)
@@ -941,72 +948,101 @@ func refusedBecauseOfOmitted(w Writer, v Violation, present map[string]attribute
 		if c == "" {
 			continue
 		}
-		for _, kv := range omitted {
-			if conditionReads(c, present, kv) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// conditionReads reports whether condition c, evaluated on present, depends on
-// the key of omitted: it decides otherwise with the key given its original
-// value, or any literal a condition compares a string with, or a number, than
-// with the key absent.
-func conditionReads(c Condition, present map[string]attribute.Value, omitted attribute.KeyValue) bool {
-	base, _ := evalCondition(c, present)
-	k := string(omitted.Key)
-	with := maps.Clone(present)
-	for _, p := range append([]attribute.Value{omitted.Value}, conditionProbes()...) {
-		with[k] = p
-		if got, _ := evalCondition(c, with); got != base {
+		if conditionReads(c, present, omitted) {
 			return true
 		}
 	}
 	return false
 }
 
-var (
-	conditionProbesOnce sync.Once
-	conditionProbeSet   []attribute.Value
-)
+// conditionReads reports whether condition c, evaluated on present, depends on
+// the keys strictAttributes omitted: it decides otherwise when the omitted
+// keys are given, together, some values they could have had (the key's own
+// original value, each value its closed sets name, a few generic ones) than
+// with all of them absent. The keys are tried jointly, not one at a time: a
+// condition that needs two of them (a close AND an answered outcome) is read
+// by both. Past maxJointProbes combinations it answers true: a key kept
+// because of that is written beside a record that says it does not conform.
+func conditionReads(c Condition, present map[string]attribute.Value, omitted []attribute.KeyValue) bool {
+	base, _ := evalCondition(c, present)
+	sets := make([][]attribute.Value, len(omitted))
+	total := 1
+	for i, kv := range omitted {
+		sets[i] = append([]attribute.Value{kv.Value}, keyProbes(string(kv.Key))...)
+		total *= len(sets[i])
+		if total > maxJointProbes {
+			return true
+		}
+	}
+	with := maps.Clone(present)
+	var walk func(i int) bool
+	walk = func(i int) bool {
+		if i == len(omitted) {
+			got, _ := evalCondition(c, with)
+			return got != base
+		}
+		k := string(omitted[i].Key)
+		for _, p := range sets[i] {
+			with[k] = p
+			if walk(i + 1) {
+				return true
+			}
+		}
+		delete(with, k)
+		return false
+	}
+	return walk(0)
+}
 
-// conditionProbes are the values conditionReads tries a key with: every string
-// the schema's closed sets name (of a key, of a writer, of an action) and the
-// actions that have a set, the
-// literals the conditions compare with that no closed set names (the stream
-// subresources), a string nothing compares with, the bools and some numbers
-// (status codes, byte counts).
-func conditionProbes() []attribute.Value {
-	conditionProbesOnce.Do(func() {
-		seen := map[string]bool{}
-		add := func(set []string) {
-			for _, s := range set {
-				if !seen[s] {
-					seen[s] = true
-					conditionProbeSet = append(conditionProbeSet, attribute.StringValue(s))
-				}
+// maxJointProbes bounds conditionReads' search.
+const maxJointProbes = 20000
+
+// keyProbes are the values conditionReads tries key k with: what the schema
+// says k may hold (its closed sets, per writer and per action, the actions
+// themselves for the action key), the stream subresources for a subresource,
+// "probe" (a string nothing compares with), the numbers a condition compares
+// a count or a status with, and the bools.
+func keyProbes(k string) []attribute.Value {
+	var out []attribute.Value
+	seen := map[string]bool{}
+	add := func(set ...string) {
+		for _, s := range set {
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, attribute.StringValue(s))
 			}
 		}
-		for i := range schemaKeys {
-			add(schemaKeys[i].Values)
-			for _, r := range schemaKeys[i].Writers {
-				add(r.Values)
-				for a, vs := range r.ActionValues {
-					add([]string{a})
-					add(vs)
+	}
+	add("probe")
+	if i, ok := schemaIndex[k]; ok {
+		spec := &schemaKeys[i]
+		switch spec.Type {
+		case "int":
+			for _, n := range []int64{0, 1, 101, 200, 404} {
+				out = append(out, attribute.Int64Value(n))
+			}
+			return out
+		case "bool":
+			return []attribute.Value{attribute.BoolValue(true), attribute.BoolValue(false)}
+		}
+		add(spec.Values...)
+		for _, r := range spec.Writers {
+			add(r.Values...)
+			for a, vs := range r.ActionValues {
+				if k == KeyAction {
+					add(a)
 				}
+				add(vs...)
 			}
 		}
-		add(streamSubresources)
-		add([]string{"probe"})
-		for _, n := range []int64{0, 1, 101, 200, 404} {
-			conditionProbeSet = append(conditionProbeSet, attribute.Int64Value(n))
-		}
-		conditionProbeSet = append(conditionProbeSet, attribute.BoolValue(true), attribute.BoolValue(false))
-	})
-	return conditionProbeSet
+	}
+	if k == KeyAction {
+		add(ActionPAMRequest, ActionPAMStream, ActionPAMReplay)
+	}
+	if k == KeyObjectSubresource {
+		add(streamSubresources...)
+	}
+	return out
 }
 
 // declaredActions are the krateo.action literals writer w declares: the
