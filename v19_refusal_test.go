@@ -177,3 +177,29 @@ func TestEmitPAM_ACloseOfAStreamCutMidSessionKeepsItsReferences(t *testing.T) {
 	}
 	runRecs(t, recs)
 }
+
+// A pam.replay is a read of a stored recording: it has no subresource and no
+// upgrade, so none of the three refusals before a stream is a value of its
+// denial reason (the schema's per-action set, not a rule in code). Any other
+// denial reason of a replay, and each of the three on a request or a stream,
+// still conform.
+func TestPAM_NoRefusalBeforeAStreamOnAReplay(t *testing.T) {
+	deniedReplay := func(reason string) mod {
+		return mod{set: map[string]any{"krateo.audit.outcome": "denied", subDenial: reason},
+			del: []string{"http.response.status_code", "krateo.audit.token.audience", "krateo.audit.content.object_key"}}
+	}
+	var recs []rec
+	for _, r := range []string{"subresource_not_allowed", "upgrade_not_allowed", "protocol_not_allowed"} {
+		recs = append(recs,
+			rec{"a denied replay with " + r, "replay", deniedReplay(r), subDenial + ":bad-enum"},
+			rec{r + " on a request still conforms", "denied", refusal(r, "pam.request", "request", "proxy", podPath+"/proxy/x", nil), "OK"},
+			rec{r + " on a stream still conforms", "denied", refusal(r, "pam.stream", "open", "exec", podPath+"/exec", nil), "OK"},
+		)
+	}
+	// The controls: the three still conform on a request and a stream (TestPAM_SubresourceNotAllowed
+	// and TestPAM_UpgradeAndProtocolRefusalsHaveTheSameShape hold the rows), and every other denial of a replay does.
+	for _, r := range []string{"grant_not_active", "grant_not_approved", "credential_invalid", "credential_mismatch", "audience_missing"} {
+		recs = append(recs, rec{"a denied replay with " + r, "replay", deniedReplay(r), "OK"})
+	}
+	runRecs(t, recs)
+}

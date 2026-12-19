@@ -40,7 +40,10 @@ timestamp: 2026-12-17T00:00:00Z
     does not allow this subresource) and `upgrade_not_allowed` (the proxy
     forwards no protocol upgrade on this request), pam's only, and aligns
     `protocol_not_allowed` with them (it no longer allows a stream id or a
-    duration: only the unreleased pam writer has the value). Valid on a denied record,
+    duration: only the unreleased pam writer has the value). The three are not
+    values of a `pam.replay`'s denial reason: pam's `denial_reason` is a per-action
+    set (a key may now mix per-writer sets for some writers with per-action sets
+    for others, as long as no one writer has both). Valid on a denied record,
     with, for `subresource_not_allowed`, `krateo.audit.object_ref.subresource` required and well formed (not
     limited to the stream set); all three have no stream id, content, duration or status
     (the condition `pam_refused_before_stream`, which takes those keys out of

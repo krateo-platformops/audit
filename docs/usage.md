@@ -858,7 +858,10 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   proxy refuses, SPDY for pam-hop, is in `docs/coverage.md`). The order a
   proxy applies when more than one fits (subresource, then upgrade, then
   protocol) is the consumer's behaviour and is not enforced by the library.
-  All three carry no stream id, no content, no duration and no status (each
+  None of the three is a value of a `pam.replay`'s denial reason: a replay is
+  a read of a stored recording, with no subresource and no upgrade, and
+  `denial_reason` is a per-action set for pam, so `Check` reports it
+  `bad-enum` there. All three carry no stream id, no content, no duration and no status (each
   present is `unexpected`) and are valid on a denied record only;
   `protocol_not_allowed` was looser before this release's review (a stream id
   or a duration was allowed on it) and is now the same. `subresource_not_allowed`

@@ -646,11 +646,13 @@ func (k *key) validateWriterValues(writers []writer) error {
 		return nil
 	}
 	kind := "per-writer values"
-	if perAction {
+	if !perWriter {
 		kind = "per-action values"
 	}
-	if perWriter && perAction {
-		return fmt.Errorf("key %q: per-writer values and per-action values exclude each other", k.Name)
+	for _, w := range writers {
+		if r := k.Writers[w.ID]; r.Values != nil && r.Actions != nil {
+			return fmt.Errorf("key %q, writer %q: per-writer values and per-action values exclude each other", k.Name, w.ID)
+		}
 	}
 	if k.Type != "string" {
 		return fmt.Errorf("key %q: %s need a string key, not %s", k.Name, kind, k.Type)
@@ -667,12 +669,12 @@ func (k *key) validateWriterValues(writers []writer) error {
 		if !writes {
 			continue
 		}
-		sets := map[string][]string{"": r.Values}
-		if perAction {
+		sets, writerPerAction := map[string][]string{"": r.Values}, r.Actions != nil
+		if writerPerAction {
 			sets = r.Actions
 		}
 		for action, values := range sets {
-			if perAction && !actionName.MatchString(action) {
+			if writerPerAction && !actionName.MatchString(action) {
 				return fmt.Errorf("key %q, writer %q: action %q is not a krateo.action literal (dot-separated lower_snake_case)", k.Name, w.ID, action)
 			}
 			if len(values) == 0 {

@@ -636,7 +636,8 @@ const (
 	// krateo.audit.denial_reason value of writer request.
 	DenialReasonSubjectNotAPerson = "subject_not_a_person"
 	// DenialReasonAudienceMismatch is "audience_mismatch", a
-	// krateo.audit.denial_reason value of writer request, pam.
+	// krateo.audit.denial_reason value of action pam.replay, pam.request,
+	// pam.stream (writer request, pam).
 	DenialReasonAudienceMismatch = "audience_mismatch"
 	// DenialReasonNamespaceNotAllowed is "namespace_not_allowed", a
 	// krateo.audit.denial_reason value of writer request.
@@ -654,43 +655,56 @@ const (
 	// krateo.audit.denial_reason value of writer controller.
 	DenialReasonKeptExistingValue = "kept_existing_value"
 	// DenialReasonAudienceMissing is "audience_missing", a
-	// krateo.audit.denial_reason value of writer pam.
+	// krateo.audit.denial_reason value of action pam.replay, pam.request,
+	// pam.stream (writer pam).
 	DenialReasonAudienceMissing = "audience_missing"
 	// DenialReasonSubjectInvalid is "subject_invalid", a
-	// krateo.audit.denial_reason value of writer pam.
+	// krateo.audit.denial_reason value of action pam.replay, pam.request,
+	// pam.stream (writer pam).
 	DenialReasonSubjectInvalid = "subject_invalid"
 	// DenialReasonGrantClaimInvalid is "grant_claim_invalid", a
-	// krateo.audit.denial_reason value of writer pam.
+	// krateo.audit.denial_reason value of action pam.replay, pam.request,
+	// pam.stream (writer pam).
 	DenialReasonGrantClaimInvalid = "grant_claim_invalid"
 	// DenialReasonGrantNotActive is "grant_not_active", a
-	// krateo.audit.denial_reason value of writer pam.
+	// krateo.audit.denial_reason value of action pam.replay, pam.request,
+	// pam.stream (writer pam).
 	DenialReasonGrantNotActive = "grant_not_active"
 	// DenialReasonGrantNotApproved is "grant_not_approved", a
-	// krateo.audit.denial_reason value of writer pam.
+	// krateo.audit.denial_reason value of action pam.replay, pam.request,
+	// pam.stream (writer pam).
 	DenialReasonGrantNotApproved = "grant_not_approved"
 	// DenialReasonRequesterMismatch is "requester_mismatch", a
-	// krateo.audit.denial_reason value of writer pam.
+	// krateo.audit.denial_reason value of action pam.replay, pam.request,
+	// pam.stream (writer pam).
 	DenialReasonRequesterMismatch = "requester_mismatch"
 	// DenialReasonCredentialInvalid is "credential_invalid", a
-	// krateo.audit.denial_reason value of writer pam.
+	// krateo.audit.denial_reason value of action pam.replay, pam.request,
+	// pam.stream (writer pam).
 	DenialReasonCredentialInvalid = "credential_invalid" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// DenialReasonCredentialMismatch is "credential_mismatch", a
-	// krateo.audit.denial_reason value of writer pam.
+	// krateo.audit.denial_reason value of action pam.replay, pam.request,
+	// pam.stream (writer pam).
 	DenialReasonCredentialMismatch = "credential_mismatch" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// DenialReasonCredentialGrantMismatch is "credential_grant_mismatch", a
-	// krateo.audit.denial_reason value of writer pam.
+	// krateo.audit.denial_reason value of action pam.replay, pam.request,
+	// pam.stream (writer pam).
 	DenialReasonCredentialGrantMismatch = "credential_grant_mismatch" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// DenialReasonDelegationRefused is "delegation_refused", a
-	// krateo.audit.denial_reason value of writer pam.
+	// krateo.audit.denial_reason value of action pam.replay, pam.request,
+	// pam.stream (writer pam).
 	DenialReasonDelegationRefused = "delegation_refused"
 	// DenialReasonProtocolNotAllowed is "protocol_not_allowed", a
-	// krateo.audit.denial_reason value of writer pam.
+	// krateo.audit.denial_reason value of action pam.request, pam.stream (writer
+	// pam).
 	DenialReasonProtocolNotAllowed = "protocol_not_allowed"
 	// DenialReasonSubresourceNotAllowed is "subresource_not_allowed", a
-	// krateo.audit.denial_reason value of writer pam.
+	// krateo.audit.denial_reason value of action pam.request, pam.stream (writer
+	// pam).
 	DenialReasonSubresourceNotAllowed = "subresource_not_allowed"
 	// DenialReasonUpgradeNotAllowed is "upgrade_not_allowed", a
-	// krateo.audit.denial_reason value of writer pam.
+	// krateo.audit.denial_reason value of action pam.request, pam.stream (writer
+	// pam).
 	DenialReasonUpgradeNotAllowed = "upgrade_not_allowed"
 	// CheckResultAvailable is "available", a krateo.audit.check_result value of
 	// action authn.username.check (writer request).
@@ -1767,7 +1781,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
-			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, Values: []string{"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}},
+			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, ActionValues: map[string][]string{"pam.replay": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused"}, "pam.request": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}, "pam.stream": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}}},
 		},
 	},
 	{

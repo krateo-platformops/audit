@@ -159,7 +159,20 @@ func TestSchema_CauseRefAndDenialReason(t *testing.T) {
 	}
 	for _, w := range Writers() {
 		r := d.Writers[w]
-		if !slices.Equal(r.Values, want[w]) {
+		if w == WriterPAM {
+			// pam's set is per action (v0.19.0): a replay is a read, with no subresource and no upgrade.
+			wantAct := map[string][]string{"pam.request": want[w], "pam.stream": want[w], "pam.replay": slices.DeleteFunc(slices.Clone(want[w]), func(v string) bool {
+				return v == "protocol_not_allowed" || v == "subresource_not_allowed" || v == "upgrade_not_allowed"
+			})}
+			if len(r.Values) != 0 || len(r.ActionValues) != len(wantAct) {
+				t.Errorf("denial_reason for pam: values %v, per-action sets %v", r.Values, r.ActionValues)
+			}
+			for a, vs := range wantAct {
+				if !slices.Equal(r.ActionValues[a], vs) {
+					t.Errorf("denial_reason for pam on %s = %v, want %v", a, r.ActionValues[a], vs)
+				}
+			}
+		} else if !slices.Equal(r.Values, want[w]) {
 			t.Errorf("denial_reason values for %s = %v, want %v", w, r.Values, want[w])
 		}
 		wantLevel := map[bool]Level{true: LevelOptional, false: LevelNotApplicable}[want[w] != nil]
