@@ -89,7 +89,7 @@
 # emitted without it and names the key's marker in krateo.audit.incomplete;
 # Check reports it as incomplete.
 
-updated: "2026-12-21T00:00:00Z" # the generated docs/schema.md timestamp
+updated: "2026-12-22T00:00:00Z" # the generated docs/schema.md timestamp
 schema_version: "1"
 event_name: audit
 
@@ -463,6 +463,15 @@ formats:
     description: >-
       an IPv4 or IPv6 address in its textual form, with no zone and no prefix
       length (Go's netip.ParseAddr, unzoned).
+  # v0.24.0.
+  - id: canonical_ip_address
+    go: CanonicalIPAddress
+    description: >-
+      exactly one bare IPv4 or IPv6 address in its canonical textual form: an
+      ip_address (no port, no zone, no brackets, no prefix length, no spaces,
+      no leading zeros) that is also what Go's netip.Addr.String gives back,
+      so an IPv6 address is in its lowercase short form, and an IPv4-mapped
+      IPv6 address (`::ffff:a.b.c.d`) is written as the plain IPv4 address.
   - id: dns_label
     go: DNSLabel
     pattern: '^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$'
@@ -1983,13 +1992,43 @@ keys:
     marker_only: [pam]
     description: >-
       Kubernetes sourceIPs: forwarded entries, then the TCP peer. Only the
-      last entry is established by the writer.
+      last entry is established by the writer, and it is the peer the writer
+      saw, which may be a proxy or a load balancer, not the client. The
+      earlier entries are claims made by whoever forwarded the request. For
+      the address of the client, see krateo.request.client_address.
     writers:
       request: required
       gateway: required
       action: {level: conditional, when: the action was a received request}
       controller: not_applicable
       pam: {level: required, markable: true, format: ip_address}
+
+  # v0.24.0: the client's address, when a trusted edge established it.
+  - name: krateo.request.client_address
+    go: ClientAddress
+    type: string
+    semconv: none
+    identity: true
+    format: canonical_ip_address
+    description: >-
+      The address of the client that made the request, as established by a
+      trusted edge in front of the writer. A writer sets it only when that
+      edge vouches for it (for example a gateway that knows which proxies it
+      trusts), and leaves it out otherwise: its absence means "not
+      established", and is no gap, so there is no marker and no condition.
+      It must never be filled from a header that a client can write. Exactly
+      one bare IPv4 or IPv6 address (format canonical_ip_address): no port,
+      no zone, no brackets; an IPv4-mapped IPv6 address is written as plain
+      IPv4 and an IPv6 address in its canonical short form. It is not
+      identity of a person's account and never a policy key, but an address
+      can be personal data, so it is handled as identity data, kept out of
+      spans and ordinary logs, like krateo.request.source_ips. Optional.
+    writers:
+      request: optional
+      gateway: optional
+      action: optional
+      controller: not_applicable
+      pam: optional
 
   - name: user_agent.original
     go: UserAgent

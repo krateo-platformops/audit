@@ -97,6 +97,8 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyMembershipGroup: attribute.StringValue("/org-a/dev"),
 	// the CRM system a CRM action talked to (v0.23.0).
 	audit.KeyCRMProvider: attribute.StringValue("hubspot"),
+	// the client's address, as a trusted edge established it (v0.24.0).
+	audit.KeyClientAddress: attribute.StringValue("203.0.113.7"),
 	// v0.19.0: the pam writer's keys. The phase is per action (richRow sets
 	// it and krateo.action, for pam, to a stream's close).
 	audit.KeyRequestID:           attribute.StringValue("example-request"),

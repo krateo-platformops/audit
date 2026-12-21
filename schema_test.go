@@ -177,7 +177,8 @@ func TestSchema_IdentityAndAssertion(t *testing.T) {
 		"krateo.audit.identity.claim",     // v0.15.0, audit#37
 		"krateo.audit.pam.grant_id",       // v0.19.0: a grant's name can carry a person's
 		"krateo.audit.approver.user.name", // the grant exchange: who approved a grant
-		"krateo.audit.membership.group"}   // identity-lifecycle#100
+		"krateo.audit.membership.group",   // identity-lifecycle#100
+		"krateo.request.client_address"}   // v0.24.0: an address can be personal data
 	slices.Sort(identity)
 	slices.Sort(want)
 	if !slices.Equal(identity, want) {

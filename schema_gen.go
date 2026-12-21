@@ -320,8 +320,24 @@ const (
 	KeyRequestURI = "krateo.request.uri"
 	// KeySourceIPs is "krateo.request.source_ips". Kubernetes sourceIPs: forwarded
 	// entries, then the TCP peer. Only the last entry is established by the
-	// writer.
+	// writer, and it is the peer the writer saw, which may be a proxy or a load
+	// balancer, not the client. The earlier entries are claims made by whoever
+	// forwarded the request. For the address of the client, see
+	// krateo.request.client_address.
 	KeySourceIPs = "krateo.request.source_ips"
+	// KeyClientAddress is "krateo.request.client_address". The address of the
+	// client that made the request, as established by a trusted edge in front of
+	// the writer. A writer sets it only when that edge vouches for it (for example
+	// a gateway that knows which proxies it trusts), and leaves it out otherwise:
+	// its absence means "not established", and is no gap, so there is no marker
+	// and no condition. It must never be filled from a header that a client can
+	// write. Exactly one bare IPv4 or IPv6 address (format canonical_ip_address):
+	// no port, no zone, no brackets; an IPv4-mapped IPv6 address is written as
+	// plain IPv4 and an IPv6 address in its canonical short form. It is not
+	// identity of a person's account and never a policy key, but an address can be
+	// personal data, so it is handled as identity data, kept out of spans and
+	// ordinary logs, like krateo.request.source_ips. Optional.
+	KeyClientAddress = "krateo.request.client_address"
 	// KeyUserAgent is "user_agent.original". The User-Agent header, cut at 1024
 	// bytes with ...TRUNCATED, as the apiserver does.
 	KeyUserAgent = "user_agent.original"
@@ -895,6 +911,13 @@ const (
 	// textual form, with no zone and no prefix length (Go's netip.ParseAddr,
 	// unzoned).
 	FormatIPAddress = "ip_address"
+	// FormatCanonicalIPAddress is the format "canonical_ip_address": exactly one
+	// bare IPv4 or IPv6 address in its canonical textual form: an ip_address (no
+	// port, no zone, no brackets, no prefix length, no spaces, no leading zeros)
+	// that is also what Go's netip.Addr.String gives back, so an IPv6 address is
+	// in its lowercase short form, and an IPv4-mapped IPv6 address
+	// (`::ffff:a.b.c.d`) is written as the plain IPv4 address.
+	FormatCanonicalIPAddress = "canonical_ip_address"
 	// FormatDNSLabel is the format "dns_label": a DNS-1123 label: 1 to 63 of
 	// `[a-z0-9-]`, starting and ending with a letter or digit (a container name).
 	FormatDNSLabel = "dns_label"
@@ -936,7 +959,7 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatK8sNameSegment, FormatIPAddress, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
@@ -1055,6 +1078,14 @@ func ValidK8sNameSegment(s string) bool { return ValidFormat(FormatK8sNameSegmen
 // length (Go's netip.ParseAddr, unzoned).
 func ValidIPAddress(s string) bool { return ValidFormat(FormatIPAddress, s) }
 
+// ValidCanonicalIPAddress reports whether s is of format canonical_ip_address, as Check enforces it:
+// exactly one bare IPv4 or IPv6 address in its canonical textual form: an
+// ip_address (no port, no zone, no brackets, no prefix length, no spaces, no
+// leading zeros) that is also what Go's netip.Addr.String gives back, so an
+// IPv6 address is in its lowercase short form, and an IPv4-mapped IPv6 address
+// (`::ffff:a.b.c.d`) is written as the plain IPv4 address.
+func ValidCanonicalIPAddress(s string) bool { return ValidFormat(FormatCanonicalIPAddress, s) }
+
 // ValidDNSLabel reports whether s is of format dns_label, as Check enforces it:
 // a DNS-1123 label: 1 to 63 of `[a-z0-9-]`, starting and ending with a letter
 // or digit (a container name).
@@ -1106,28 +1137,29 @@ func ValidTokenAudience(s string) bool { return ValidFormat(FormatTokenAudience,
 
 // formatValidators is each format's generated validator.
 var formatValidators = map[string]func(string) bool{
-	FormatDelegationLink:  ValidDelegationLink,
-	FormatMarkerList:      ValidMarkerList,
-	FormatSHA256Hex:       ValidSHA256Hex,
-	FormatContentHash:     ValidContentHash,
-	FormatUUID:            ValidUUID,
-	FormatOpaqueID:        ValidOpaqueID,
-	FormatSessionID:       ValidSessionID,
-	FormatUUIDRFC4122:     ValidUUIDRFC4122,
-	FormatPAMObjectKey:    ValidPAMObjectKey,
-	FormatK8sObjectName:   ValidK8sObjectName,
-	FormatPrintableText:   ValidPrintableText,
-	FormatGroupPath:       ValidGroupPath,
-	FormatProviderToken:   ValidProviderToken,
-	FormatK8sNameSegment:  ValidK8sNameSegment,
-	FormatIPAddress:       ValidIPAddress,
-	FormatDNSLabel:        ValidDNSLabel,
-	FormatK8sNamespace:    ValidK8sNamespace,
-	FormatEndpointRefName: ValidEndpointRefName,
-	FormatURLPath:         ValidURLPath,
-	FormatRFC3339:         ValidRFC3339,
-	FormatIdentityClaim:   ValidIdentityClaim,
-	FormatTokenAudience:   ValidTokenAudience,
+	FormatDelegationLink:     ValidDelegationLink,
+	FormatMarkerList:         ValidMarkerList,
+	FormatSHA256Hex:          ValidSHA256Hex,
+	FormatContentHash:        ValidContentHash,
+	FormatUUID:               ValidUUID,
+	FormatOpaqueID:           ValidOpaqueID,
+	FormatSessionID:          ValidSessionID,
+	FormatUUIDRFC4122:        ValidUUIDRFC4122,
+	FormatPAMObjectKey:       ValidPAMObjectKey,
+	FormatK8sObjectName:      ValidK8sObjectName,
+	FormatPrintableText:      ValidPrintableText,
+	FormatGroupPath:          ValidGroupPath,
+	FormatProviderToken:      ValidProviderToken,
+	FormatK8sNameSegment:     ValidK8sNameSegment,
+	FormatIPAddress:          ValidIPAddress,
+	FormatCanonicalIPAddress: ValidCanonicalIPAddress,
+	FormatDNSLabel:           ValidDNSLabel,
+	FormatK8sNamespace:       ValidK8sNamespace,
+	FormatEndpointRefName:    ValidEndpointRefName,
+	FormatURLPath:            ValidURLPath,
+	FormatRFC3339:            ValidRFC3339,
+	FormatIdentityClaim:      ValidIdentityClaim,
+	FormatTokenAudience:      ValidTokenAudience,
 }
 
 // The writer classes.
@@ -2793,13 +2825,39 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "Kubernetes sourceIPs: forwarded entries, then the TCP peer. Only the last entry is established by the writer.",
+		Description:    "Kubernetes sourceIPs: forwarded entries, then the TCP peer. Only the last entry is established by the writer, and it is the peer the writer saw, which may be a proxy or a load balancer, not the client. The earlier entries are claims made by whoever forwarded the request. For the address of the client, see krateo.request.client_address.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelRequired},
 			WriterGateway:    {Level: LevelRequired},
 			WriterAction:     {Level: LevelConditional, When: "the action was a received request"},
 			WriterController: {Level: LevelNotApplicable},
 			WriterPAM:        {Level: LevelRequired, Markable: true, Format: "ip_address"},
+		},
+	},
+	{
+		Name:           KeyClientAddress,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "canonical_ip_address",
+		Marker:         "",
+		Identity:       true,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The address of the client that made the request, as established by a trusted edge in front of the writer. A writer sets it only when that edge vouches for it (for example a gateway that knows which proxies it trusts), and leaves it out otherwise: its absence means \"not established\", and is no gap, so there is no marker and no condition. It must never be filled from a header that a client can write. Exactly one bare IPv4 or IPv6 address (format canonical_ip_address): no port, no zone, no brackets; an IPv4-mapped IPv6 address is written as plain IPv4 and an IPv6 address in its canonical short form. It is not identity of a person's account and never a policy key, but an address can be personal data, so it is handled as identity data, kept out of spans and ordinary logs, like krateo.request.source_ips. Optional.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelOptional},
+			WriterGateway:    {Level: LevelOptional},
+			WriterAction:     {Level: LevelOptional},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelOptional},
 		},
 	},
 	{

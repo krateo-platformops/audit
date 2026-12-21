@@ -4,10 +4,44 @@ title: audit — log
 description: Curated history of the audit package.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, log]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-22T00:00:00Z
 ---
 
 # Log
+
+- **2026-12-22**: v0.24.0. Additive: no content hash changes and
+  `schema_version` stays `"1"`; no record that was valid becomes invalid, and
+  a record without the new key is byte for byte what v0.23.0 wrote and said
+  (the corpus of `testdata/v0.23.0`, run by `TestDifferential_V0230`).
+  - `krateo.request.client_address` (`Event.ClientAddress`): the address of
+    the client that made the request, as established by a trusted edge in
+    front of the writer. A writer sets it only when that edge vouches for it
+    (for example a gateway that knows which proxies it trusts) and leaves it
+    out otherwise; its absence means "not established" and is no gap: there
+    is no condition and no marker. It must never be filled from a header a
+    client can write. It is not identity of an account and never a policy key.
+    Optional for the request, gateway, action and pam writers; not applicable
+    to the controller writer (`Check` reports it `not-for-writer`).
+  - `identity: true`, like `krateo.request.source_ips`: an address can be
+    personal data. The flag keeps the key out of spans and ordinary log
+    lines, puts it on the SQL leak detector's list of keys that may appear
+    only in the audit table, and lists it in the identity-bearing keys of the
+    schema documentation.
+  - A new format, `canonical_ip_address` (`audit.ValidCanonicalIPAddress`):
+    an `ip_address` that is also in canonical form (no `::ffff:` mapped
+    form, lowercase short IPv6, no leading zeros). The existing
+    `ip_address` format and `krateo.request.source_ips` keep their rules, so
+    no existing record changes status. `audit.NormalizeClientAddress` is the
+    form `Emit` writes.
+  - `Emit` normalises (IPv4-mapped IPv6 as plain IPv4, IPv6 in netip's
+    short form) and omits a value that is not one bare address, without a
+    marker. The strict pam writer follows the same rule (a bad optional value
+    is omitted); a record built by hand with a bad value is omitted by its
+    omit rule and reported by `EmitChecked`.
+  - The description of `krateo.request.source_ips` is clarified, its rules
+    are not changed: the last entry is the TCP peer the writer saw, which
+    may be a proxy or a load balancer, and the earlier entries are claims;
+    the client's address is the new key.
 
 - **2026-12-21**: v0.23.0. Additive: no content hash changes and
   `schema_version` stays `"1"`; no record that was valid becomes invalid

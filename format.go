@@ -76,6 +76,11 @@ func formatRule(format string) (rule func(string) bool, ok bool) {
 			a, err := netip.ParseAddr(v)
 			return err == nil && a.Zone() == ""
 		}, true
+	case FormatCanonicalIPAddress:
+		return func(v string) bool {
+			a, err := netip.ParseAddr(v)
+			return err == nil && a.Zone() == "" && !a.Is4In6() && a.String() == v
+		}, true
 	case FormatTokenAudience:
 		return func(v string) bool { return validDNSSubdomain(v) || validHTTPSAudience(v) }, true
 	}
@@ -277,4 +282,18 @@ func validGroupPath(v string) bool {
 		}
 	}
 	return true
+}
+
+// NormalizeClientAddress is the form Emit writes krateo.request.client_address
+// in (v0.24.0): s, which must be exactly one bare IPv4 or IPv6 address (no
+// port, no zone, no brackets, no spaces, no leading zeros), as an IPv4-mapped
+// IPv6 address's plain IPv4 form or an IPv6 address's canonical short form
+// (netip.Addr.String). ok is false for anything else, including the empty
+// string; the result is then empty.
+func NormalizeClientAddress(s string) (norm string, ok bool) {
+	a, err := netip.ParseAddr(s)
+	if err != nil || a.Zone() != "" {
+		return "", false
+	}
+	return a.Unmap().String(), true
 }
