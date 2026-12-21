@@ -52,6 +52,10 @@ const diffMembershipKey = "krateo.audit.membership.group"
 // diffCRMKey is the key of v0.23.0, left out of the draws for the same reason.
 const diffCRMKey = "krateo.audit.crm.provider"
 
+// diffClientKey is the key of v0.24.0, left out of the draws for the same
+// reason; its name is written out so this file compiles against v0.23.0.
+const diffClientKey = "krateo.request.client_address"
+
 // diffUsesNewAction reports whether the record is one of the two exchanges,
 // whose success the release makes stricter (the audience, the approver).
 func diffUsesNewAction(action string) bool {
@@ -118,7 +122,7 @@ func diffRecord(rnd *rand.Rand, w Writer) []attribute.KeyValue {
 	attrs := baseRecord(w)
 	n := rnd.Intn(8)
 	keys := slices.DeleteFunc(Keys(), func(k KeySpec) bool {
-		return k.Name == diffApproverKey || k.Name == diffMembershipKey || k.Name == diffCRMKey
+		return k.Name == diffApproverKey || k.Name == diffMembershipKey || k.Name == diffCRMKey || k.Name == diffClientKey
 	})
 	for i := 0; i < n; i++ {
 		switch rnd.Intn(3) {

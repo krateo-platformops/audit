@@ -251,10 +251,25 @@ type Event struct {
 	ServerAddress string
 
 	// What the writer received, for a writer that serves requests.
-	RequestURI   string    // krateo.request.uri: path and query only
-	SourceIPs    []string  // krateo.request.source_ips: forwarded entries, then the peer
-	UserAgent    string    // user_agent.original, cut at 1024 bytes as the apiserver does
-	ReceivedTime time.Time // krateo.request.received_time_unix_nano (zero => omitted)
+	RequestURI string   // krateo.request.uri: path and query only
+	SourceIPs  []string // krateo.request.source_ips: forwarded entries, then the peer
+	// ClientAddress is the address of the client that made the request, as
+	// established by a trusted edge in front of the writer
+	// (krateo.request.client_address, v0.24.0). Set it only when that edge
+	// vouches for it (for example a gateway that knows which proxies it
+	// trusts); leave it empty otherwise, which means "not established" and is
+	// no gap. Never fill it from a header a client can write. It is not
+	// identity of an account and never a policy key; it is handled as
+	// identity data because an address can be personal data. Exactly one bare
+	// IPv4 or IPv6 address: Emit writes an IPv4-mapped IPv6 address as plain
+	// IPv4 and an IPv6 address in its canonical short form
+	// (NormalizeClientAddress); a value that is not an address (a port, a
+	// zone, brackets, a host name, spaces, two addresses) is omitted, with no
+	// marker. Not the last entry of SourceIPs, which is the TCP peer and may
+	// be a proxy.
+	ClientAddress string
+	UserAgent     string    // user_agent.original, cut at 1024 bytes as the apiserver does
+	ReceivedTime  time.Time // krateo.request.received_time_unix_nano (zero => omitted)
 
 	// The RESTAction stage that performed the action.
 	RESTActionNamespace string // krateo.restaction.namespace
@@ -759,6 +774,11 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 
 	add(KeyRequestURI, ev.RequestURI)
 	strs(KeySourceIPs, ev.SourceIPs)
+	// Only a bare address, normalised; anything else is omitted, no marker:
+	// an absent client address is "not established", never a gap.
+	if a, ok := NormalizeClientAddress(ev.ClientAddress); ok {
+		add(KeyClientAddress, a)
+	}
 	add(KeyUserAgent, truncateUserAgent(ev.UserAgent))
 	if !ev.ReceivedTime.IsZero() {
 		num(KeyRequestReceivedTime, ev.ReceivedTime.UnixNano())

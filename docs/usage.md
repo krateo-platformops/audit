@@ -4,7 +4,7 @@ title: audit — usage
 description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0, v0.18.0, v0.19.0 and v0.20.0, testing a writer against the schema, and checking the live table.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, usage]
-timestamp: 2026-12-17T00:00:00Z
+timestamp: 2026-12-22T00:00:00Z
 ---
 
 # Usage
@@ -1211,6 +1211,41 @@ no record the controller, request, action or gateway writer emits today.
   `ActionAccessRequestCRMCleanup`. A non-empty value that is not a token is
   omitted by Emit and the marker `crm_provider` names the gap; an empty value
   is omitted and not marked. Never free text, never personal data.
+
+## Adopting v0.24.0
+
+Additive. A plain bump changes no content hash and no record any writer emits
+today: a record without the new key is byte for byte what v0.23.0 wrote.
+
+- **`krateo.request.client_address`.** `Event.ClientAddress` is the address of
+  the client that made the request, **as established by a trusted edge in
+  front of the writer**. Set it only when that edge vouches for it (for
+  example a gateway that knows which proxies it trusts); leave it empty
+  otherwise. Empty means "not established", which is no gap: nothing is
+  marked and `Check` does not report it missing. **Never fill it from a
+  header a client can write** (`X-Forwarded-For`, `Forwarded`, a client's own
+  claim): that is what `krateo.request.source_ips` records, as claims. It is
+  not identity of an account and never a policy key; do not authorise on it.
+- It is optional for the request, gateway, action and pam writers, and
+  refused for the controller writer.
+- **Form.** Exactly one bare IPv4 or IPv6 address, no port, no zone, no
+  brackets. `Emit` writes an IPv4-mapped IPv6 address (`::ffff:203.0.113.7`)
+  as plain IPv4 and an IPv6 address in its canonical short form
+  (`audit.NormalizeClientAddress`), and omits a value that is not an address
+  (a port, a zone, brackets, a host name, two addresses, spaces, leading
+  zeros), with no marker. `Check` refuses a record whose value is not already
+  in that form (`bad-format`, format `canonical_ip_address`,
+  `audit.ValidCanonicalIPAddress`); hand-built records are normalised with
+  `NormalizeClientAddress` first. The strict pam writer omits a bad value, as
+  it does for any bad optional value.
+- **Identity data.** `identity: true`, as for `krateo.request.source_ips`: an
+  address can be personal data. Like every identity key it goes to the audit
+  record only, never to a span, a metric label or an ordinary log line, and
+  the leak detector (`auditschema sql`) searches the other tables for it.
+- **`krateo.request.source_ips`** is unchanged. Its last entry is the TCP peer
+  the writer saw, which may be a proxy or a load balancer, and the earlier
+  entries are claims by whoever forwarded the request. Read the client's
+  address from the new key, when it is there.
 
 ## Testing a writer
 

@@ -26,7 +26,7 @@ func fuzzEvent(r *rand.Rand, base audit.Event) audit.Event {
 	ev := base
 	n := 1 + r.Intn(6)
 	for i := 0; i < n; i++ {
-		switch r.Intn(45) {
+		switch r.Intn(46) {
 		case 0:
 			ev.Message = "ZZSECRET msg"
 		case 1:
@@ -122,6 +122,8 @@ func fuzzEvent(r *rand.Rand, base audit.Event) audit.Event {
 			ev.PAM = audit.PAM{SessionID: pick(r), GrantID: pick(r)}
 		case 44:
 			ev.Content = audit.Content{ObjectKey: pick(r), SHA256: pick(r), Capture: pick(r), Bytes: audit.ContentBytes{Stdin: audit.Int64(int64(r.Intn(3) - 1)), Forward: audit.Int64(int64(r.Intn(3) - 1))}}
+		case 45:
+			ev.ClientAddress = []string{"203.0.113.7", "::ffff:203.0.113.7", "2001:DB8::1", "203.0.113.7:443", "fe80::1%eth0", pick(r)}[r.Intn(6)]
 		}
 	}
 	return ev
