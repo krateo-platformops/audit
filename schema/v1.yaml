@@ -89,7 +89,7 @@
 # emitted without it and names the key's marker in krateo.audit.incomplete;
 # Check reports it as incomplete.
 
-updated: "2026-12-19T00:00:00Z" # the generated docs/schema.md timestamp
+updated: "2026-12-21T00:00:00Z" # the generated docs/schema.md timestamp
 schema_version: "1"
 event_name: audit
 
@@ -252,6 +252,20 @@ conditions:
     description: >-
       krateo.action is membership.join or membership.leave: the record is
       of a user added to a group, or removed from one.
+  # v0.23.0.
+  - id: crm_action
+    go: CondCRMAction
+    description: >-
+      krateo.action is crm.request_copy, crm.outcome_update or
+      accessrequest.crm_cleanup: the record is of a call to a CRM system.
+  - id: grant_unread
+    go: CondGrantUnread
+    description: >-
+      krateo.audit.denial_reason is grant_claim_invalid, audience_missing or
+      audience_mismatch: the refusal came before the verified token named a
+      grant, so the record has no grant to name. delegation_refused and
+      subject_invalid are not in it: those refusals follow a token that was
+      read in full, so the grant it names may be on the record.
   # v0.19.0.
   - id: pam_timed
     go: CondPAMTimed
@@ -428,6 +442,14 @@ formats:
       Nested paths, spaces, letters of any script and dashes are kept. A bare
       name, which two groups may share, does not start with `/` and is
       refused; so is `/` alone, which names no group.
+  # v0.23.0.
+  - id: provider_token
+    go: ProviderToken
+    pattern: '^[a-z][a-z0-9-]{0,62}$'
+    description: >-
+      a lowercase provider token: 1 to 63 of `[a-z0-9-]`, starting with a
+      letter. A format, not a vocabulary: the writer chooses the token, and
+      the schema does not list the providers. Never free text.
   - id: k8s_name_segment
     go: K8sNameSegment
     pattern: '^[A-Za-z0-9][A-Za-z0-9._:@=+,~-]{0,252}$'
@@ -1470,6 +1492,31 @@ keys:
       controller: {level: conditional, when: the denial reason is kept_existing_value, check: kept_existing_value}
       pam: not_applicable
 
+  # v0.23.0: the CRM system a record's action talked to.
+  - name: krateo.audit.crm.provider
+    go: CRMProvider
+    type: string
+    semconv: none
+    format: provider_token
+    marker: crm_provider
+    marker_only: [controller]
+    only_when: crm_action
+    description: >-
+      The CRM system the record's CRM action talked to, as a lowercase
+      provider token chosen by the writer (for example hubspot). Never free
+      text and never personal data. The format is closed, the vocabulary is
+      not: a new provider needs no schema change. Only on the actions
+      crm.request_copy, crm.outcome_update and accessrequest.crm_cleanup, and
+      optional on them. A value that is present but not a token is omitted by
+      Emit and the marker crm_provider (the controller writer's only) names
+      the gap; an absent provider is no gap and is not marked.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: optional}
+      pam: not_applicable
+
   # v0.21.0 (identity-lifecycle#100): the group a record's action added the
   # affected user to, or removed them from. Generic: any writer that grants or
   # revokes group membership, whatever the system that holds the group.
@@ -2312,15 +2359,21 @@ keys:
     identity: true
     marker: grant_id
     marker_only: [pam]
+    not_when: grant_unread
     description: >-
-      The approved break-glass grant that authorises the request, when the
-      identity it came with was given by a grant. Identity: a grant's name is
+      The grant the verified token names. On an answered record that grant
+      authorised the call, when the identity it came with was given by a
+      grant. On a denied record it is the grant the token named, which may be
+      unapproved, revoked or missing; it is never written on a denial whose
+      reason is grant_claim_invalid, audience_missing or audience_mismatch
+      (grant_unread: the refusal came before the token named a grant), and
+      is unconstrained on delegation_refused and subject_invalid. Identity: a grant's name is
       chosen by people and can carry a person's name, so it stays out of
       spans and ordinary log lines. Presenting it grants nothing, because
       access needs authn's step-up token and the client certificate is held
       in a Secret only the proxy reads. Absent when the identity did not come
-      from a grant. pam's only (v0.19.0).
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the apiserver answered (the grant authorised it), check: pam_answered, markable: true}}
+      from a grant. pam's only (v0.19.0; on a denied record, v0.23.0).
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the apiserver answered (the grant authorised it); on a denied record the key is optional and names the grant the token named, check: pam_answered, markable: true}}
 
   - name: krateo.audit.content.object_key
     go: ContentObjectKey

@@ -151,6 +151,16 @@ const (
 	// per conflicting key. Never a value, neither the one found nor the one the
 	// writer would have written: they are identities.
 	KeyAuthorizationKey = "krateo.audit.authorization_key"
+	// KeyCRMProvider is "krateo.audit.crm.provider". The CRM system the record's
+	// CRM action talked to, as a lowercase provider token chosen by the writer
+	// (for example hubspot). Never free text and never personal data. The format
+	// is closed, the vocabulary is not: a new provider needs no schema change.
+	// Only on the actions crm.request_copy, crm.outcome_update and
+	// accessrequest.crm_cleanup, and optional on them. A value that is present but
+	// not a token is omitted by Emit and the marker crm_provider (the controller
+	// writer's only) names the gap; an absent provider is no gap and is not
+	// marked.
+	KeyCRMProvider = "krateo.audit.crm.provider"
 	// KeyMembershipGroup is "krateo.audit.membership.group". The group the action
 	// added the affected user to or removed them from, always the full path the
 	// group holds in the system that owns it (/org-a/dev), never a bare name that
@@ -421,13 +431,19 @@ const (
 	// presenting it reads nothing, as a replay is a new request that is authorised
 	// on its own. pam's only (v0.19.0).
 	KeyPAMSessionID = "krateo.audit.pam.session_id"
-	// KeyPAMGrantID is "krateo.audit.pam.grant_id". The approved break-glass grant
-	// that authorises the request, when the identity it came with was given by a
-	// grant. Identity: a grant's name is chosen by people and can carry a person's
-	// name, so it stays out of spans and ordinary log lines. Presenting it grants
-	// nothing, because access needs authn's step-up token and the client
+	// KeyPAMGrantID is "krateo.audit.pam.grant_id". The grant the verified token
+	// names. On an answered record that grant authorised the call, when the
+	// identity it came with was given by a grant. On a denied record it is the
+	// grant the token named, which may be unapproved, revoked or missing; it is
+	// never written on a denial whose reason is grant_claim_invalid,
+	// audience_missing or audience_mismatch (grant_unread: the refusal came before
+	// the token named a grant), and is unconstrained on delegation_refused and
+	// subject_invalid. Identity: a grant's name is chosen by people and can carry
+	// a person's name, so it stays out of spans and ordinary log lines. Presenting
+	// it grants nothing, because access needs authn's step-up token and the client
 	// certificate is held in a Secret only the proxy reads. Absent when the
-	// identity did not come from a grant. pam's only (v0.19.0).
+	// identity did not come from a grant. pam's only (v0.19.0; on a denied record,
+	// v0.23.0).
 	KeyPAMGrantID = "krateo.audit.pam.grant_id"
 	// KeyContentObjectKey is "krateo.audit.content.object_key". The opaque key of
 	// the stored recording of a session, of the form
@@ -864,6 +880,11 @@ const (
 	// name, which two groups may share, does not start with `/` and is refused; so
 	// is `/` alone, which names no group.
 	FormatGroupPath = "group_path"
+	// FormatProviderToken is the format "provider_token": a lowercase provider
+	// token: 1 to 63 of `[a-z0-9-]`, starting with a letter. A format, not a
+	// vocabulary: the writer chooses the token, and the schema does not list the
+	// providers. Never free text.
+	FormatProviderToken = "provider_token" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// FormatK8sNameSegment is the format "k8s_name_segment": the name of a
 	// Kubernetes object as a URL path segment: 1 to 253 of `[A-Za-z0-9._:@=+,~-]`,
 	// starting with a letter or digit. It admits what RBAC and other names carry
@@ -915,7 +936,7 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatK8sNameSegment, FormatIPAddress, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatK8sNameSegment, FormatIPAddress, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
@@ -928,6 +949,7 @@ var formatPatterns = map[string]*regexp.Regexp{
 	FormatPAMObjectKey:   regexp.MustCompile("^sessions/(?:(?:0{3}[1-9]|0{2}[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})/(?:(?:0[13578]|1[02])/(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)/(?:0[1-9]|[12][0-9]|30)|02/(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:0[48]|[2468][048]|[13579][26])00)/02/29)/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(cast|pfwd)$"),
 	FormatK8sObjectName:  regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9.]{0,251}[a-z0-9])$"),
 	FormatPrintableText:  regexp.MustCompile("^[^\\x00-\\x1f\\x7f-\\x9f\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2060}-\\x{2064}\\x{2066}-\\x{2069}\\x{feff}]{1,1000}$"),
+	FormatProviderToken:  regexp.MustCompile("^[a-z][a-z0-9-]{0,62}$"),
 	FormatK8sNameSegment: regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:@=+,~-]{0,252}$"),
 	FormatDNSLabel:       regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
 	FormatK8sNamespace:   regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
@@ -1015,6 +1037,12 @@ func ValidPrintableText(s string) bool { return ValidFormat(FormatPrintableText,
 // no group.
 func ValidGroupPath(s string) bool { return ValidFormat(FormatGroupPath, s) }
 
+// ValidProviderToken reports whether s is of format provider_token, as Check enforces it:
+// a lowercase provider token: 1 to 63 of `[a-z0-9-]`, starting with a letter.
+// A format, not a vocabulary: the writer chooses the token, and the schema
+// does not list the providers. Never free text.
+func ValidProviderToken(s string) bool { return ValidFormat(FormatProviderToken, s) }
+
 // ValidK8sNameSegment reports whether s is of format k8s_name_segment, as Check enforces it:
 // the name of a Kubernetes object as a URL path segment: 1 to 253 of
 // `[A-Za-z0-9._:@=+,~-]`, starting with a letter or digit. It admits what RBAC
@@ -1090,6 +1118,7 @@ var formatValidators = map[string]func(string) bool{
 	FormatK8sObjectName:   ValidK8sObjectName,
 	FormatPrintableText:   ValidPrintableText,
 	FormatGroupPath:       ValidGroupPath,
+	FormatProviderToken:   ValidProviderToken,
 	FormatK8sNameSegment:  ValidK8sNameSegment,
 	FormatIPAddress:       ValidIPAddress,
 	FormatDNSLabel:        ValidDNSLabel,
@@ -1207,6 +1236,15 @@ const (
 	// CondMembershipChange: krateo.action is membership.join or membership.leave:
 	// the record is of a user added to a group, or removed from one.
 	CondMembershipChange Condition = "membership_change"
+	// CondCRMAction: krateo.action is crm.request_copy, crm.outcome_update or
+	// accessrequest.crm_cleanup: the record is of a call to a CRM system.
+	CondCRMAction Condition = "crm_action"
+	// CondGrantUnread: krateo.audit.denial_reason is grant_claim_invalid,
+	// audience_missing or audience_mismatch: the refusal came before the verified
+	// token named a grant, so the record has no grant to name. delegation_refused
+	// and subject_invalid are not in it: those refusals follow a token that was
+	// read in full, so the grant it names may be on the record.
+	CondGrantUnread Condition = "grant_unread"
 	// CondPAMTimed: krateo.audit.record_phase is request or close, and the record
 	// is not pam_refused_before_stream (the record ends what it timed; an open
 	// record has not ended; a refusal before any stream timed nothing).
@@ -1356,9 +1394,9 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGrantUnread, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
-var schemaMarkers = []string{"actor", "actor_class", "approver", "action", "verb", "method", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
+var schemaMarkers = []string{"actor", "actor_class", "approver", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
 var schemaTarget = TargetRule{
 	Marker: "target",
@@ -1419,6 +1457,7 @@ var schemaActionScoped = map[Writer]bool{
 // writers that may.
 var schemaMarkerWriters = map[string][]Writer{
 	"approver":           {WriterRequest},
+	"crm_provider":       {WriterController},
 	"membership_group":   {WriterController},
 	"audience":           {WriterRequest},
 	"subresource":        {WriterPAM},
@@ -1980,6 +2019,32 @@ var schemaKeys = []KeySpec{
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelConditional, When: "the denial reason is kept_existing_value", Check: CondKeptExistingValue},
+			WriterPAM:        {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCRMProvider,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "provider_token",
+		Marker:         "crm_provider",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCRMAction,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The CRM system the record's CRM action talked to, as a lowercase provider token chosen by the writer (for example hubspot). Never free text and never personal data. The format is closed, the vocabulary is not: a new provider needs no schema change. Only on the actions crm.request_copy, crm.outcome_update and accessrequest.crm_cleanup, and optional on them. A value that is present but not a token is omitted by Emit and the marker crm_provider (the controller writer's only) names the gap; an absent provider is no gap and is not marked.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelNotApplicable},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelOptional},
 			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
@@ -3374,17 +3439,17 @@ var schemaKeys = []KeySpec{
 		DualWrite:      false,
 		NoDualWrite:    nil,
 		OnlyWhen:       "",
-		NotWhen:        "",
+		NotWhen:        CondGrantUnread,
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The approved break-glass grant that authorises the request, when the identity it came with was given by a grant. Identity: a grant's name is chosen by people and can carry a person's name, so it stays out of spans and ordinary log lines. Presenting it grants nothing, because access needs authn's step-up token and the client certificate is held in a Secret only the proxy reads. Absent when the identity did not come from a grant. pam's only (v0.19.0).",
+		Description:    "The grant the verified token names. On an answered record that grant authorised the call, when the identity it came with was given by a grant. On a denied record it is the grant the token named, which may be unapproved, revoked or missing; it is never written on a denial whose reason is grant_claim_invalid, audience_missing or audience_mismatch (grant_unread: the refusal came before the token named a grant), and is unconstrained on delegation_refused and subject_invalid. Identity: a grant's name is chosen by people and can carry a person's name, so it stays out of spans and ordinary log lines. Presenting it grants nothing, because access needs authn's step-up token and the client certificate is held in a Secret only the proxy reads. Absent when the identity did not come from a grant. pam's only (v0.19.0; on a denied record, v0.23.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the apiserver answered (the grant authorised it)", Check: CondPAMAnswered, Markable: true},
+			WriterPAM:        {Level: LevelConditional, When: "the apiserver answered (the grant authorised it); on a denied record the key is optional and names the grant the token named", Check: CondPAMAnswered, Markable: true},
 		},
 	},
 	{

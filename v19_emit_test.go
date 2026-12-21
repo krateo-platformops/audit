@@ -408,3 +408,22 @@ func TestEmitPAM_CredentialInvalid(t *testing.T) {
 		seen[r] = true
 	}
 }
+
+// v0.23.0: the grant a denial's token named is written on a denial that
+// follows a token read in full, and never on one that came before it.
+func TestEmitPAM_DeniedGrantIDByReason(t *testing.T) {
+	for reason, written := range map[string]bool{
+		audit.DenialReasonGrantNotActive:    true,
+		audit.DenialReasonSubjectInvalid:    true,
+		audit.DenialReasonGrantClaimInvalid: false,
+		audit.DenialReasonAudienceMissing:   false,
+		audit.DenialReasonAudienceMismatch:  false,
+	} {
+		ev := deniedEvent()
+		ev.DenialReason = reason
+		got := emitPAM(t, ev) // asserts the record conforms
+		if _, ok := attrOf(got, audit.KeyPAMGrantID); ok != written {
+			t.Errorf("%s: grant_id written = %v, want %v", reason, ok, written)
+		}
+	}
+}

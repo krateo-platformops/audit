@@ -95,6 +95,8 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyTokenAudience: attribute.StringValue("agentiko"),
 	// the group a membership action targeted.
 	audit.KeyMembershipGroup: attribute.StringValue("/org-a/dev"),
+	// the CRM system a CRM action talked to (v0.23.0).
+	audit.KeyCRMProvider: attribute.StringValue("hubspot"),
 	// v0.19.0: the pam writer's keys. The phase is per action (richRow sets
 	// it and krateo.action, for pam, to a stream's close).
 	audit.KeyRequestID:           attribute.StringValue("example-request"),
@@ -175,6 +177,7 @@ func richRow(t *testing.T, w audit.Writer) []attribute.KeyValue {
 	}
 	if w == audit.WriterController { // a membership change: its condition holds, so the group is allowed and required
 		cur[audit.KeyAction] = attribute.StringValue(audit.ActionMembershipJoin)
+		delete(cur, audit.KeyCRMProvider) // allowed on a CRM action only
 	}
 	var out []attribute.KeyValue
 	for _, k := range audit.Keys() { // schema order, v0.3 keys after their replacements' values are known
@@ -425,6 +428,17 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		rows = append(rows, pamRows(rich)...)
 	}
 	s := attribute.String
+	if w == audit.WriterController {
+		// v0.23.0: the CRM provider is allowed on the CRM actions only. The rich
+		// row is a membership change, so the key is dropped from it above.
+		crm := setKey(rich, s(audit.KeyAction, audit.ActionCRMRequestCopy), s(audit.KeyCRMProvider, "hubspot"))
+		crm = dropKeys(crm, func(k string) bool { return k == audit.KeyMembershipGroup })
+		rows = append(rows,
+			fixtureRow{"a CRM action with its provider", crm},
+			fixtureRow{"a CRM action, no provider", dropKeys(crm, func(k string) bool { return k == audit.KeyCRMProvider })},
+			fixtureRow{"a provider on another action", setKey(rich, s(audit.KeyCRMProvider, "hubspot"))},
+		)
+	}
 	if w == audit.WriterRequest {
 		// The two exchanges: the audience and the approver are required on a success.
 		ok := setKey(rich, s(audit.KeyAction, audit.ActionGrantExchange), s(audit.KeyOutcome, audit.OutcomeSuccess))
@@ -493,6 +507,8 @@ func pamRows(rich []attribute.KeyValue) []fixtureRow {
 		{"denied close", setKey(dropKeys(rich, func(k string) bool { return k == audit.KeyHTTPStatusCode || k == audit.KeyTokenAudience }), s(audit.KeyOutcome, audit.OutcomeDenied))},
 		{"delegation_refused, no chain", setKey(dropKeys(rich, func(k string) bool { return k == audit.KeyDelegation || k == audit.KeyOnBehalfOf }), s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonDelegationRefused))},
 		{"another denial, no chain", setKey(dropKeys(rich, func(k string) bool { return k == audit.KeyDelegation || k == audit.KeyOnBehalfOf }), s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonGrantNotActive))},
+		{"a refusal before the token named a grant, with a grant", setKey(dropKeys(rich, func(k string) bool { return k == audit.KeyDelegation || k == audit.KeyOnBehalfOf }), s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonGrantClaimInvalid))},
+		{"a refusal before the token named a grant, no grant", dropKeys(setKey(dropKeys(rich, func(k string) bool { return k == audit.KeyDelegation || k == audit.KeyOnBehalfOf }), s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonAudienceMissing)), func(k string) bool { return k == audit.KeyPAMGrantID })},
 		{"a stream of an unknown subresource", setKey(rich, s(audit.KeyObjectSubresource, "proxy"))},
 		{"a log stream", setKey(rich, s(audit.KeyObjectSubresource, "log"))},
 	}

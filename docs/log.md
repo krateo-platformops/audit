@@ -9,6 +9,34 @@ timestamp: 2026-12-19T00:00:00Z
 
 # Log
 
+- **2026-12-21**: v0.23.0. Additive: no content hash changes and
+  `schema_version` stays `"1"`; no record that was valid becomes invalid
+  except a pam denial that names a grant it cannot have named (below).
+  - pam: `krateo.audit.pam.grant_id` is the grant the verified token names.
+    On an answered record that grant authorised the call; on a denied record
+    it is the grant the token named, which may be unapproved, revoked or
+    missing. The pam writer's entry covers denied records (optional there; it
+    stays required on an answered one).
+  - A rule for it, in the schema's own mechanism (`not_when`, the new
+    condition `grant_unread`): the key is unexpected on a denial whose reason
+    is `grant_claim_invalid`, `audience_missing` or `audience_mismatch`, where
+    the refusal came before the token named a grant. It is unconstrained on
+    `delegation_refused` and `subject_invalid`. Emit omits it there, as for any
+    other key a rule refuses; the SQL form of the condition is generated from
+    the same list (`audit.GrantUnreadReasons`). This is a tightening: a pam
+    writer that wrote a grant on one of those three denials now has the key
+    refused by `Check`.
+  - `krateo.audit.crm.provider` (`Event.CRMProvider`): the CRM system a CRM
+    action talked to, as a lowercase provider token chosen by the writer
+    (`hubspot`). A closed format (`provider_token`, `^[a-z][a-z0-9-]{0,62}$`),
+    not a closed vocabulary, so a new provider needs no schema change. The
+    controller writer's, optional, and only on `crm.request_copy`,
+    `crm.outcome_update` and `accessrequest.crm_cleanup` (the new condition
+    `crm_action`, `audit.ActionCRMRequestCopy`, `ActionCRMOutcomeUpdate`,
+    `ActionAccessRequestCRMCleanup`). Emit omits a non-empty value that is not
+    a token and marks `crm_provider` (the controller writer's only); an empty
+    value is omitted and not marked. Not identity.
+
 - **2026-12-19**: v0.22.0. Additive: no content hash changes and
   `schema_version` stays `"1"`; no other writer's judgement changes, and no
   record of the request, gateway, action or controller writer.

@@ -1189,6 +1189,29 @@ valid except one that carried a path that is not canonical (below), which
   is not canonical was valid under v0.19.0 when it named what the collapsed
   or decoded path gave, and is not now. pam has no released writer.
 
+## Adopting v0.23.0
+
+Additive, with one narrow tightening. A plain bump changes no content hash and
+no record the controller, request, action or gateway writer emits today.
+
+- **`grant_id` on a denial (pam).** `krateo.audit.pam.grant_id` is the grant
+  the verified token names. On an answered record it authorised the call; on a
+  denied record it is the grant the token named, which may be unapproved,
+  revoked or missing, and it is optional there. It is refused (`unexpected`)
+  on a denial whose reason is `grant_claim_invalid`, `audience_missing` or
+  `audience_mismatch` (condition `grant_unread`), because the refusal came
+  before the token named a grant; Emit omits it there. On `delegation_refused`
+  and `subject_invalid` it is unconstrained. A pam writer that wrote a grant on
+  one of the three refusals must stop writing it.
+- **`krateo.audit.crm.provider`.** `Event.CRMProvider` names the CRM system a
+  CRM action talked to, as a lowercase token (`hubspot`): 1 to 63 of
+  `[a-z0-9-]`, starting with a letter. Validate with
+  `audit.ValidProviderToken`. It is the controller writer's, optional, and
+  allowed only on `audit.ActionCRMRequestCopy`, `ActionCRMOutcomeUpdate` and
+  `ActionAccessRequestCRMCleanup`. A non-empty value that is not a token is
+  omitted by Emit and the marker `crm_provider` names the gap; an empty value
+  is omitted and not marked. Never free text, never personal data.
+
 ## Testing a writer
 
 Drive each emit site through the real SDK and assert the record conforms for
