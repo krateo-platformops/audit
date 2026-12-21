@@ -418,6 +418,11 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return ok && r.Type() == attribute.STRING && r.AsString() == DenialReasonKeptExistingValue, true
 	case CondMembershipChange:
 		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave), true
+	case CondCRMAction:
+		return actionIs(present, crmActions...), true
+	case CondGrantUnread:
+		r, ok := present.Get(KeyDenialReason)
+		return ok && r.Type() == attribute.STRING && slices.Contains(grantUnreadReasons, r.AsString()), true
 	case CondPublicActor:
 		c, ok := present.Get(KeyActorClass)
 		return ok && c.Type() == attribute.STRING && c.AsString() == string(ClassPublic), true

@@ -49,6 +49,9 @@ const diffApproverKey = "krateo.audit.approver.user.name"
 // the release adds would shift every one of them.
 const diffMembershipKey = "krateo.audit.membership.group"
 
+// diffCRMKey is the key of v0.23.0, left out of the draws for the same reason.
+const diffCRMKey = "krateo.audit.crm.provider"
+
 // diffUsesNewAction reports whether the record is one of the two exchanges,
 // whose success the release makes stricter (the audience, the approver).
 func diffUsesNewAction(action string) bool {
@@ -81,8 +84,21 @@ var diffPathExcluded []string
 // that is not canonical (v0.22.0 judges it differently on an answered record).
 // The new denial reason of v0.22.0, path_not_canonical, is a value, not a key,
 // and is not in diffPool: the draws index the pool, so adding it would shift
-// every one of them; the corpus never draws it.
+// every one of them; the corpus never draws it. (v0.23.0 also leaves out a pam
+// denial that names a grant it cannot have named.)
 func diffUsesNewReason(w Writer, attrs []attribute.KeyValue) bool {
+	// v0.23.0: a pam denial that names a grant before the token named one is
+	// refused (grant_id, not_when grant_unread); written by hand so this file
+	// compiles against v0.19.0.
+	var grant, unread bool
+	for _, kv := range attrs {
+		grant = grant || string(kv.Key) == "krateo.audit.pam.grant_id"
+		unread = unread || string(kv.Key) == "krateo.audit.denial_reason" &&
+			slices.Contains([]string{"grant_claim_invalid", "audience_missing", "audience_mismatch"}, kv.Value.Emit())
+	}
+	if w == WriterPAM && grant && unread {
+		return true
+	}
 	for _, kv := range attrs {
 		if w == WriterPAM && string(kv.Key) == "url.path" && diffNonCanonicalPath(kv.Value.Emit()) {
 			diffPathExcluded = append(diffPathExcluded, kv.Value.Emit())
@@ -101,7 +117,9 @@ func diffUsesNewReason(w Writer, attrs []attribute.KeyValue) bool {
 func diffRecord(rnd *rand.Rand, w Writer) []attribute.KeyValue {
 	attrs := baseRecord(w)
 	n := rnd.Intn(8)
-	keys := slices.DeleteFunc(Keys(), func(k KeySpec) bool { return k.Name == diffApproverKey || k.Name == diffMembershipKey })
+	keys := slices.DeleteFunc(Keys(), func(k KeySpec) bool {
+		return k.Name == diffApproverKey || k.Name == diffMembershipKey || k.Name == diffCRMKey
+	})
 	for i := 0; i < n; i++ {
 		switch rnd.Intn(3) {
 		case 0: // drop a key

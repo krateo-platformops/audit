@@ -114,6 +114,12 @@ var formatCases = map[string][]struct {
 		{"a\u200bb", false}, {"a\u200db", false}, {"a\u2060b", false}, {"a\ufeffb", false}, {"é ü ñ", true}, {"a\u00a0b", true},
 	},
 	// v0.21.0 (identity-lifecycle#100): the full path of a group.
+	// v0.23.0: a lowercase provider token.
+	FormatProviderToken: {
+		{"hubspot", true}, {"a", true}, {"salesforce-sandbox", true}, {"crm2", true}, {strings.Repeat("a", 63), true},
+		{strings.Repeat("a", 64), false}, {"HubSpot", false}, {"hub spot", false}, {"", false}, {"2crm", false}, {"-crm", false},
+		{"hub_spot", false}, {"hubspot\n", false}, {"hubspöt", false},
+	},
 	FormatGroupPath: {
 		{"/org-a/dev", true}, {"/a", true}, {"/org a/dev team", true}, {"/日本語/é", true}, {"/" + strings.Repeat("a", 999), true}, {"/" + strings.Repeat("a", 1000), false},
 		{"dev", false}, {"org-a/dev", false}, {"/", false}, {"", false}, {" /a", false},

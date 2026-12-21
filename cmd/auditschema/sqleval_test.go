@@ -438,8 +438,12 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 			rows = append(rows, []attribute.KeyValue{s(k, v)})
 		}
 	}
-	for _, v := range []string{audit.ActionMembershipJoin, audit.ActionMembershipLeave, "call"} {
+	for _, v := range append([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave, "call"}, audit.CRMActions()...) {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, v)})
+	}
+	// Every denial reason of grant_unread, and ones that are not.
+	for _, v := range append([]string{audit.DenialReasonDelegationRefused, audit.DenialReasonSubjectInvalid, audit.DenialReasonGrantNotActive}, audit.GrantUnreadReasons()...) {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyDenialReason, v)})
 	}
 	// Every action and phase pam declares, alone and together: the pam
 	// conditions decide on the phase and the action.

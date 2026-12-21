@@ -392,6 +392,9 @@ func TestPAM_DenialReasons(t *testing.T) {
 		if slices.Contains(RefusalsBeforeAStream(), r) {
 			denied = without(denied, KeyDurationMS) // a refusal before any stream timed nothing
 		}
+		if slices.Contains(GrantUnreadReasons(), r) {
+			denied = without(denied, KeyPAMGrantID) // v0.23.0: the refusal came before the token named a grant
+		}
 		if got := Check(WriterPAM, with(denied, attribute.String(KeyDenialReason, r))); len(got) > 0 {
 			t.Errorf("%s: %v", r, got)
 		}

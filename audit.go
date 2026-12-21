@@ -176,6 +176,14 @@ type Event struct {
 	// group_path (ValidGroupPath); otherwise omitted and marked. Only on the
 	// actions ActionMembershipJoin and ActionMembershipLeave.
 	MembershipGroup string
+	// CRMProvider is the CRM system the action talked to, as a lowercase
+	// provider token chosen by the writer (krateo.audit.crm.provider,
+	// v0.23.0), for example "hubspot". Never free text, never personal data.
+	// Written only when it is of format provider_token (ValidProviderToken);
+	// a non-empty value that is not one is omitted and marked. Omitted when
+	// empty. Only on the actions ActionCRMRequestCopy, ActionCRMOutcomeUpdate
+	// and ActionAccessRequestCRMCleanup.
+	CRMProvider string
 	// IdentityClaim is the verified identity's claim on a sign-in record
 	// (krateo.audit.identity.claim, v0.15.0): authn's
 	// storage.EncodeClaim(strategy, issuer, subject), built after the
@@ -523,6 +531,13 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// the gap is named. An absent group is no gap (the key is optional).
 		markers = insertMarker(markers, "membership_group")
 	}
+	if ev.CRMProvider != "" && !ValidProviderToken(ev.CRMProvider) &&
+		slices.Contains(crmActions, ev.Action) &&
+		(e.writer == "" || MarkerAllowed("crm_provider", e.writer)) {
+		// A provider the Event names that is not a token: omitted above, and
+		// the gap is named. An absent provider is no gap (the key is optional).
+		markers = insertMarker(markers, "crm_provider")
+	}
 	if ev.Action == ActionGrantExchange && ev.ApproverUserName != "" && !ValidPrintableText(ev.ApproverUserName) && (e.writer == "" || MarkerAllowed(MarkerApprover, e.writer)) {
 		// A malformed approver is left out; the gap is named only where the key
 		// could be required (a grant.exchange record). On any other action the
@@ -701,6 +716,10 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyDenialReason, ev.DenialReason)
 	add(KeyCheckResult, ev.CheckResult)
 	add(KeyAuthorizationKey, ev.AuthorizationKey)
+	// Only a token; a value that is not one is omitted and marked by emit.
+	if ValidProviderToken(ev.CRMProvider) {
+		add(KeyCRMProvider, ev.CRMProvider)
+	}
 	// Only a full path; a value that is not one is omitted and marked by emit.
 	if ValidGroupPath(ev.MembershipGroup) {
 		add(KeyMembershipGroup, ev.MembershipGroup)
@@ -1243,7 +1262,7 @@ func keyProbes(k string) []attribute.Value {
 		}
 	}
 	if k == KeyAction {
-		add(ActionPAMRequest, ActionPAMStream, ActionPAMReplay, ActionMembershipJoin, ActionMembershipLeave)
+		add(ActionPAMRequest, ActionPAMStream, ActionPAMReplay, ActionMembershipJoin, ActionMembershipLeave, ActionCRMRequestCopy, ActionCRMOutcomeUpdate, ActionAccessRequestCRMCleanup)
 	}
 	if k == KeyObjectSubresource {
 		add(streamSubresources...)

@@ -1,6 +1,7 @@
 package audit_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -199,7 +200,11 @@ func TestPAM_NoRefusalBeforeAStreamOnAReplay(t *testing.T) {
 	// The controls: the three still conform on a request and a stream (TestPAM_SubresourceNotAllowed
 	// and TestPAM_UpgradeAndProtocolRefusalsHaveTheSameShape hold the rows), and every other denial of a replay does.
 	for _, r := range []string{"grant_not_active", "grant_not_approved", "credential_invalid", "credential_mismatch", "audience_missing"} {
-		recs = append(recs, rec{"a denied replay with " + r, "replay", deniedReplay(r), "OK"})
+		m := deniedReplay(r)
+		if slices.Contains(audit.GrantUnreadReasons(), r) {
+			m.del = append(m.del, "krateo.audit.pam.grant_id") // v0.23.0: no grant named before the refusal
+		}
+		recs = append(recs, rec{"a denied replay with " + r, "replay", m, "OK"})
 	}
 	runRecs(t, recs)
 }
