@@ -225,7 +225,13 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 	}
 
 	if a, ok := present[KeyAffectedUser]; ok {
-		if u, ok := present[KeyUserName]; ok && a.Type() == attribute.STRING && a.AsString() == u.AsString() {
+		// A person may add themselves to a group, or remove themselves from
+		// one (v0.25.0): the exception is those two actions'.
+		selfChange := false
+		if act, ok := present[KeyAction]; ok && act.Type() == attribute.STRING {
+			selfChange = act.AsString() == ActionMembershipJoin || act.AsString() == ActionMembershipLeave
+		}
+		if u, ok := present[KeyUserName]; ok && !selfChange && a.Type() == attribute.STRING && a.AsString() == u.AsString() {
 			out = append(out, Violation{Key: KeyAffectedUser, Reason: ReasonAffectedUserIsActor})
 		}
 	}
@@ -418,6 +424,21 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return ok && r.Type() == attribute.STRING && r.AsString() == DenialReasonKeptExistingValue, true
 	case CondMembershipChange:
 		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave), true
+	case CondGroupAction:
+		return actionIs(present, groupActions...), true
+	case CondGroupDelete:
+		return actionIs(present, ActionGroupDelete), true
+	case CondGroupKnown:
+		return actionIs(present, groupActions...) && !refusedBeforeKnown(present), true
+	case CondPersonKnown:
+		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave) && !refusedBeforeKnown(present), true
+	case CondGroupDeleteCounted:
+		return actionIs(present, ActionGroupDelete) && !refusedBeforeKnown(present), true
+	case CondPhasePresent:
+		_, ok := present.Get(KeyRecordPhase)
+		return ok, true
+	case CondOutcomePhaseConflict:
+		return outcomePhaseConflict(present), true
 	case CondCRMAction:
 		return actionIs(present, crmActions...), true
 	case CondGrantUnread:

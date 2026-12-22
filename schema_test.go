@@ -138,7 +138,7 @@ func TestSchema_ClassesAndOutcomesMatchTheEnums(t *testing.T) {
 		t.Errorf("the request writer's classes %v, want the credential classes and %s", got, ClassPublic)
 	}
 	oc, _ := LookupKey(KeyOutcome)
-	if got := []string{OutcomeSuccess, OutcomeFailure, OutcomeDenied}; !slices.Equal(got, oc.Values) {
+	if got := []string{OutcomeSuccess, OutcomeFailure, OutcomeDenied, OutcomeUnknown}; !slices.Equal(got, oc.Values) {
 		t.Errorf("Outcome constants %v differ from the schema's %v", got, oc.Values)
 	}
 }
@@ -178,7 +178,8 @@ func TestSchema_IdentityAndAssertion(t *testing.T) {
 		"krateo.audit.pam.grant_id",       // v0.19.0: a grant's name can carry a person's
 		"krateo.audit.approver.user.name", // the grant exchange: who approved a grant
 		"krateo.audit.membership.group",   // identity-lifecycle#100
-		"krateo.request.client_address"}   // v0.24.0: an address can be personal data
+		"krateo.request.client_address",
+		"krateo.audit.affected_user.uid"} // v0.24.0: an address can be personal data
 	slices.Sort(identity)
 	slices.Sort(want)
 	if !slices.Equal(identity, want) {

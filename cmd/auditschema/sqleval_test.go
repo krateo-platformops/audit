@@ -438,6 +438,29 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 			rows = append(rows, []attribute.KeyValue{s(k, v)})
 		}
 	}
+	// v0.25.0: every group action, every phase of a change, every outcome (the
+	// outcome_phase_conflict condition decides on the outcome and the phase),
+	// and every refusal before the group is known.
+	for _, v := range audit.GroupActions() {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, v)})
+	}
+	for _, v := range audit.GroupRefusedBeforeKnown() {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyDenialReason, v)},
+			[]attribute.KeyValue{s(audit.KeyAction, audit.ActionGroupDelete), s(audit.KeyDenialReason, v)},
+			[]attribute.KeyValue{s(audit.KeyAction, audit.ActionMembershipJoin), s(audit.KeyDenialReason, v)})
+	}
+	for _, ph := range []string{"", audit.RecordPhaseIntent, audit.RecordPhaseResult, audit.RecordPhaseRequest} {
+		for _, o := range []string{"", audit.OutcomeSuccess, audit.OutcomeUnknown, audit.OutcomeDenied} {
+			var row []attribute.KeyValue
+			if ph != "" {
+				row = append(row, s(audit.KeyRecordPhase, ph))
+			}
+			if o != "" {
+				row = append(row, s(audit.KeyOutcome, o))
+			}
+			rows = append(rows, row, append(slices.Clone(row), s(audit.KeyAction, audit.ActionGroupDelete)))
+		}
+	}
 	for _, v := range append([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave, "call"}, audit.CRMActions()...) {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, v)})
 	}

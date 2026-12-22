@@ -42,7 +42,8 @@ func TestCheck_MembershipGroup(t *testing.T) {
 		{"the marker is valid on a controller record", WriterController, with(join(WriterController), attribute.String(KeyIncomplete, "membership_group")), nil},
 		// The key is not written by the other writers (widening later is additive).
 		{"not on a request record", WriterRequest, with(join(WriterRequest), group), []Violation{v(KeyMembershipGroup, ReasonNotForWriter)}},
-		{"not on an action record", WriterAction, with(join(WriterAction), group), []Violation{v(KeyMembershipGroup, ReasonNotForWriter)}},
+		// v0.25.0: the action writer writes it, on its group actions, with the person's id and a phase.
+		{"on an action record (v0.25.0)", WriterAction, with(join(WriterAction), group), []Violation{v(KeyAffectedUserUID, ReasonMissing), v(KeyRecordPhase, ReasonMissing)}},
 		{"never on the gateway's hop record", WriterGateway, with(join(WriterGateway), group), []Violation{v(KeyMembershipGroup, ReasonNotForWriter)}},
 		{"not on a pam record", WriterPAM, with(pamRequestRecord(), group), []Violation{v(KeyMembershipGroup, ReasonNotForWriter)}},
 	} {
@@ -56,7 +57,7 @@ func TestCheck_MembershipGroup(t *testing.T) {
 			}
 		})
 	}
-	if k, ok := LookupKey(KeyMembershipGroup); !ok || k.Semconv != "none" || k.OnlyWhen != CondMembershipChange || k.Format != FormatGroupPath {
+	if k, ok := LookupKey(KeyMembershipGroup); !ok || k.Semconv != "none" || k.OnlyWhen != CondGroupAction || k.Format != FormatGroupPath {
 		t.Errorf("LookupKey: %+v %v", k, ok)
 	}
 }

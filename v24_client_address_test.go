@@ -264,8 +264,9 @@ func TestSourceIPs_RulesUnchanged(t *testing.T) {
 // own code, v20_diff_gen_test.go) is what the working tree says and writes,
 // byte for byte, for a record without the key: Check, RequiredKeys, the gap
 // markers and every Emit record (attributes, body, severity) of each writer.
-func TestDifferential_V0230(t *testing.T) {
-	b, err := os.ReadFile("testdata/v0.23.0/differential.txt")
+// differentialAgainst compares the corpus with testdata/<tag>/differential.txt.
+func differentialAgainst(t *testing.T, tag string) {
+	b, err := os.ReadFile("testdata/" + tag + "/differential.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,13 +282,15 @@ func TestDifferential_V0230(t *testing.T) {
 	}
 	for k, w := range want {
 		if got[k] != w {
-			t.Errorf("%s differs from v0.23.0", k)
+			t.Errorf("%s differs from %s", k, tag)
 		}
 		if strings.Count(w, "--------") > len(w)/8/4 {
 			t.Errorf("%s: %d of %d records are outside the differential", k, strings.Count(w, "--------"), len(w)/8)
 		}
 	}
 }
+
+func TestDifferential_V0230(t *testing.T) { differentialAgainst(t, "v0.23.0") }
 
 // For any value an Event names, Emit's record passes its own Check for every
 // writer that may carry the key: the value is written normalised and valid, or

@@ -185,8 +185,8 @@ func TestSQL_IsGeneratedFromTheSchema(t *testing.T) {
 	}
 	// ARRAY JOIN needs the key and marker arrays to be the same length.
 	keys := regexp.MustCompile(`WITH (\[[^\]]*\]) AS required_keys,\n\s+(\[[^\]]*\]) AS required_markers`).FindAllStringSubmatch(sql, -1)
-	if len(keys) != 4 {
-		t.Fatalf("%d required-keys queries, want 4", len(keys))
+	if len(keys) != 5 {
+		t.Fatalf("%d required-keys queries, want 5", len(keys))
 	}
 	for _, m := range keys {
 		if strings.Count(m[1], "', '") != strings.Count(m[2], "', '") {

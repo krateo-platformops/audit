@@ -97,6 +97,9 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyMembershipGroup: attribute.StringValue("/org-a/dev"),
 	// the CRM system a CRM action talked to (v0.23.0).
 	audit.KeyCRMProvider: attribute.StringValue("hubspot"),
+	// the person a membership action was done to, and a deleted group's size (v0.25.0).
+	audit.KeyAffectedUserUID:  attribute.StringValue("00000000-0000-4000-8000-0000000000cc"),
+	audit.KeyGroupMemberCount: attribute.Int64Value(3),
 	// the client's address, as a trusted edge established it (v0.24.0).
 	audit.KeyClientAddress: attribute.StringValue("203.0.113.7"),
 	// v0.19.0: the pam writer's keys. The phase is per action (richRow sets
@@ -135,6 +138,7 @@ func firstActionValue(key string, w audit.Writer) (action, value string, ok bool
 var fixtureDenialReason = map[audit.Writer]string{
 	audit.WriterRequest:    audit.DenialReasonGroupNotAllowed,
 	audit.WriterController: audit.DenialReasonKeptExistingValue,
+	audit.WriterAction:     audit.DenialReasonGroupProtected,
 	audit.WriterPAM:        audit.DenialReasonGrantNotApproved,
 }
 
@@ -439,6 +443,29 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"a CRM action with its provider", crm},
 			fixtureRow{"a CRM action, no provider", dropKeys(crm, func(k string) bool { return k == audit.KeyCRMProvider })},
 			fixtureRow{"a provider on another action", setKey(rich, s(audit.KeyCRMProvider, "hubspot"))},
+		)
+	}
+	if w == audit.WriterAction {
+		// v0.25.0: the group actions. The rich row takes the first action that
+		// declares a phase (group.create); these rows make the person's id and
+		// the member count each required and absent, and absent where a refusal
+		// before the group is known excuses them.
+		leave := setKey(rich, s(audit.KeyAction, audit.ActionMembershipLeave), s(audit.KeyRecordPhase, audit.RecordPhaseResult))
+		del := setKey(rich, s(audit.KeyAction, audit.ActionGroupDelete), s(audit.KeyRecordPhase, audit.RecordPhaseResult))
+		drop := func(attrs []attribute.KeyValue, k string) []attribute.KeyValue {
+			return dropKeys(attrs, func(n string) bool { return n == k })
+		}
+		denied := func(attrs []attribute.KeyValue, r string) []attribute.KeyValue {
+			return setKey(attrs, s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, r))
+		}
+		rows = append(rows,
+			fixtureRow{"a leave with its person's id", leave},
+			fixtureRow{"a leave without the person's id", drop(leave, audit.KeyAffectedUserUID)},
+			fixtureRow{"a refused leave without the id", drop(denied(leave, audit.DenialReasonNotAdministrator), audit.KeyAffectedUserUID)},
+			fixtureRow{"a group.delete with its count", del},
+			fixtureRow{"a group.delete without the count", drop(del, audit.KeyGroupMemberCount)},
+			fixtureRow{"a refused group.delete without the count", drop(denied(del, audit.DenialReasonHumanRequired), audit.KeyGroupMemberCount)},
+			fixtureRow{"a refused group.delete naming the group, without the count", drop(denied(del, audit.DenialReasonGroupInUse), audit.KeyGroupMemberCount)},
 		)
 	}
 	if w == audit.WriterRequest {

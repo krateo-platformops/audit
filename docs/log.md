@@ -9,6 +9,78 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-22**: v0.25.0. Group management for the action writer, and the
+  two phases of a change. Every record valid in v0.24.0 stays valid (the
+  corpus of `testdata/v0.24.0`, `TestDifferential_V0240`); the changes in
+  what an Emitter writes are listed last.
+  - Actions of the action writer (`audit.GroupActions`): `group.create`,
+    `group.describe`, `group.delete` (new, `ActionGroupCreate`,
+    `ActionGroupDescribe`, `ActionGroupDelete`), and `membership.join` and
+    `membership.leave` (the controller's, now also the action writer's). The
+    actor is a person, an agent or a service, as `actor_class` says; its
+    rules are unchanged. A new population (scope) for the group service,
+    writer `action`.
+  - `krateo.audit.record_phase` gains `intent` (written before the change,
+    with no outcome) and `result` (after it, with the outcome). Required for
+    the five actions of the action writer, whose set is `intent`, `result`.
+    The controller writer's phase is optional on any action (`intent`,
+    `result`), so a record without one stays valid and a controller that
+    writes the two phases, its retention deletes included, can. The schema
+    names no controller retention action; the phases are not tied to one.
+    pam's phases (`request`, `open`, `close`) are unchanged.
+  - `krateo.audit.request_id` is also the action and controller writers',
+    required when the record carries a phase, the same on both records of a
+    change. `audit.NewRequestID` mints it; `Emit` mints one for an Event that
+    has a phase and no id (action and controller writers). Never taken from
+    a client.
+  - New outcome `unknown` (`OutcomeUnknown`): the call was sent and no answer
+    came. On a result only. Rules, one condition (`outcome_phase_conflict`),
+    reported `unexpected` on `krateo.audit.outcome`: an intent with an
+    outcome, `unknown` on a record that is not a result, `unknown` on any
+    writer that has no results (request, gateway, pam). A result with no
+    outcome is `missing`, as before. The v0.3 `outcome` accepts the value and
+    `Emit` never writes it.
+  - `krateo.audit.affected_user.uid` (`Event.AffectedUserUID`): the identity
+    provider's unchanging id of the person, identity data, format
+    `printable_text`, only on `membership.join` and `membership.leave`.
+    Required for the action writer except on a refusal before the person is
+    known (`not_administrator`, `human_required`, `group_names_not_full`,
+    `step_up_required`, `origin_not_allowed`: `audit.GroupRefusedBeforeKnown`).
+    Optional for the controller writer, with the marker `affected_user_uid`
+    (the controller's only). `affected_user.name` stays optional.
+  - The person acting on their own membership: `affected_user.name` may equal
+    `user.name` on `membership.join` and `membership.leave`. The rule
+    (`affected-user-is-actor`) stays for every other action and writer.
+  - `krateo.audit.membership.group` on all five actions, required for the
+    action writer except on the five refusals above; the controller writer's
+    stays optional and on join and leave only. The group is a full path.
+  - `krateo.audit.group.member_count` (`Event.GroupMemberCount`, an int, at
+    least 0): the number of people in a group being deleted, on both
+    `group.delete` records; required except on the five refusals.
+  - Denial reasons of the action writer: `group_protected`, `group_declared`,
+    `group_in_use`, `group_changed`, `group_names_not_full`,
+    `not_administrator`, `human_required`, `step_up_required`,
+    `origin_not_allowed`. `step_up_required` already was the request writer's
+    value, with another cause; the others are new. A refusal is one record:
+    phase `result`, outcome `denied`, no intent.
+  - A group's deletion: the `group.delete` intent with the count, one
+    `membership.leave` intent per person, all with one request id, then one
+    `group.delete` result that settles them all.
+  - `audit.RecordKey(requestID, phase, action, uid)`, `Event.RecordKey` and
+    `audit.RecordKeyOf`: the key of one record of a change, to match an
+    exporter's acknowledgement and to recognise a record delivered twice. Each
+    part is length-prefixed, so no two records of a change share a key.
+  - Examples for readers: `examples/group-records/*.json` (a pair, a lone
+    intent, an unknown, a refusal, a deletion with three people, a self-join).
+  - Changed output of an Emitter: a controller's `membership.join` or
+    `membership.leave` with no `AffectedUserUID` is now marked
+    `affected_user_uid` (the record stays valid); for the action and
+    controller writers a `RequestID` or `RecordPhase` no longer marks the
+    record `writer` (the request and gateway writers' still do).
+  - A tightening of the messages, not of validity: the action writer's
+    `denial_reason` was `not-for-writer` and is now `bad-enum` for a value
+    outside its set.
+
 - **2026-12-22**: v0.24.0. Additive: no content hash changes and
   `schema_version` stays `"1"`; no record that was valid becomes invalid, and
   a record without the new key is byte for byte what v0.23.0 wrote and said
