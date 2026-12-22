@@ -421,9 +421,9 @@ func TestParse_ReplacedKeyWriterOverrides(t *testing.T) {
 		for _, w := range s.Writers {
 			repl := s.key(k.ReplacedBy).Writers[w.ID].Level
 			want := "optional"
-			if repl == "not_applicable" || repl == "not_established" || w.ID == "pam" {
+			if repl == "not_applicable" || repl == "not_established" || w.ID == "pam" || w.ID == "identity_provider" {
 				want = repl
-				if w.ID == "pam" {
+				if w.ID == "pam" || w.ID == "identity_provider" { // the override: a deprecated key is never written by them
 					want = "not_applicable"
 				}
 			}
