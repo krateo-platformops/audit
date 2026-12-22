@@ -1835,7 +1835,6 @@ keys:
     go: AuthenticationMethods
     type: string[]
     semconv: none
-    format: authentication_method
     only_when: methods_allowed
     description: >-
       The ways a person proved who they are at this sign-in: a list of
@@ -1858,7 +1857,7 @@ keys:
       while the caller is unknown and on a summary of repeated attempts. A
       service account's login leaves it out: the action says it already.
     writers:
-      request: optional
+      request: {level: optional, format: authentication_method}
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
