@@ -516,7 +516,7 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"a success without the actor's id", drop(rich, audit.KeyUserID)},
 			fixtureRow{"a denial without the actor's id", drop(setKey(rich, s(audit.KeyOutcome, audit.OutcomeDenied)), audit.KeyUserID, audit.KeyUserName, audit.KeyActorClass, audit.KeyAffectedUserUID, audit.KeyCredentialType)},
 			fixtureRow{"a reset request with no actor", noActor},
-			fixtureRow{"a reset request with the actor's id", setKey(noActor, s(audit.KeyUserID, "9b2f7c0e-1d3a-4c55-8e0f-6a1b2c3d4e5f"))},
+			fixtureRow{"a reset request with the actor's id", setKey(noActor, attribute.KeyValue{Key: attribute.Key(audit.KeyUserID), Value: fixtureValue[audit.KeyUserID]})},
 			fixtureRow{"a reset request with a name", setKey(noActor, s(audit.KeyUserName, "example-user"))},
 			fixtureRow{"a reset request with a class", setKey(noActor, s(audit.KeyActorClass, "human"))},
 			fixtureRow{"an actor with no class and no application", drop(rich, audit.KeyActorClass, audit.KeyIdentityProviderClientID)},
