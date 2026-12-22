@@ -499,6 +499,16 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"a CRM action, no provider", dropKeys(crm, func(k string) bool { return k == audit.KeyCRMProvider })},
 			fixtureRow{"a provider on another action", setKey(rich, s(audit.KeyCRMProvider, "hubspot"))},
 		)
+		// v0.28.0: error.type goes with a failure or an unknown outcome only, from the list.
+		failed := dropKeys(setKey(rich, s(audit.KeyOutcome, audit.OutcomeFailure)), func(k string) bool { return k == audit.KeyDenialReason })
+		rows = append(rows,
+			fixtureRow{"a failure, no error.type", failed},
+			fixtureRow{"a failure with error.type", setKey(failed, s(audit.KeyErrorType, audit.ErrorTypeNoAnswer))},
+			fixtureRow{"an unknown outcome with error.type", setKey(failed, s(audit.KeyOutcome, audit.OutcomeUnknown), s(audit.KeyErrorType, audit.ErrorTypeOther))},
+			fixtureRow{"a failure, error.type off the list", setKey(failed, s(audit.KeyErrorType, "timeout"))},
+			fixtureRow{"a denial with error.type", setKey(rich, s(audit.KeyErrorType, audit.ErrorTypeTransport))},
+			fixtureRow{"a success with error.type", setKey(failed, s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyErrorType, audit.ErrorTypeTransport))},
+		)
 	}
 	if w == audit.WriterIdentityProvider {
 		// v0.27.0: the actor's id is required on a success and absent on a reset
