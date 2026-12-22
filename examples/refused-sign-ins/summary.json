@@ -1,0 +1,96 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "authn"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "github.com/krateo-platformops/authn/audit"
+          },
+          "logRecords": [
+            {
+              "eventName": "audit",
+              "attributes": [
+                {
+                  "key": "event.name",
+                  "value": {
+                    "stringValue": "audit"
+                  }
+                },
+                {
+                  "key": "krateo.audit.schema_version",
+                  "value": {
+                    "stringValue": "1"
+                  }
+                },
+                {
+                  "key": "krateo.action",
+                  "value": {
+                    "stringValue": "authn.login.basic"
+                  }
+                },
+                {
+                  "key": "krateo.audit.verb",
+                  "value": {
+                    "stringValue": "post"
+                  }
+                },
+                {
+                  "key": "krateo.audit.outcome",
+                  "value": {
+                    "stringValue": "denied"
+                  }
+                },
+                {
+                  "key": "outcome",
+                  "value": {
+                    "stringValue": "denied"
+                  }
+                },
+                {
+                  "key": "krateo.audit.denial_reason",
+                  "value": {
+                    "stringValue": "bad_credentials"
+                  }
+                },
+                {
+                  "key": "krateo.audit.dry_run",
+                  "value": {
+                    "boolValue": false
+                  }
+                },
+                {
+                  "key": "krateo.audit.repeated.count",
+                  "value": {
+                    "intValue": "41"
+                  }
+                },
+                {
+                  "key": "krateo.audit.repeated.first_time_unix_nano",
+                  "value": {
+                    "intValue": "1766361601000000000"
+                  }
+                },
+                {
+                  "key": "krateo.audit.repeated.last_time_unix_nano",
+                  "value": {
+                    "intValue": "1766361659000000000"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -550,6 +550,13 @@ var actionLiterals = []actionLiteral{
 	// The credential exchanges (the release after v0.19.0, authn#226). Each has its own literal, so a reader tells them apart from each other and from authn.delegate.
 	{"request", "grant.exchange", "a credential is exchanged for one bound to an approved grant; the grant is the record's target, and its approver, when the record may name one, is krateo.audit.approver.user.name"},
 	{"request", "token.exchange", "a person's own fresh credential is exchanged for a short token bound to one configured audience, with no delegation and no mapping object; the one audience issued is krateo.audit.token.audience"},
+	// authn's sign-ins and OIDC step-up (v0.15.0); from v0.26.0 a refused one is a record, with a sign-in reason (audit.SignInReasons) on these actions and token.exchange and grant.exchange only.
+	{"request", "authn.login.basic", "a login with a username and a password (v0.26.0: a refusal is a record, with a sign-in reason)"},
+	{"request", "authn.login.ldap", "a login against a directory (v0.26.0: a refusal is a record, with a sign-in reason)"},
+	{"request", "authn.login.oidc", "a login through an OpenID Connect provider (v0.26.0: a refusal is a record, with a sign-in reason)"},
+	{"request", "authn.login.oauth", "a login through an OAuth provider (v0.26.0: a refusal is a record, with a sign-in reason)"},
+	{"request", "authn.login.serviceaccount", "a ServiceAccount's login (v0.26.0: a refusal is a record, with a sign-in reason)"},
+	{"request", "authn.stepup.oidc", "an OpenID Connect step-up of a signed-in session (v0.26.0: a refusal is a record, with a sign-in reason)"},
 	{"request", "debug.shadowParity", "snowplow's `POST /debug/shadow-parity`, which toggles a per-process dark parity measurement; its target is the non-resource path, `url.path` (v0.12.0)"},
 	// The group service's actions (v0.25.0). krateo.audit.record_phase declares them for the action writer, per action.
 	{"action", "group.create", "a group of the identity provider was created (v0.25.0); an intent and a result, or one denied result, sharing krateo.audit.request_id"},

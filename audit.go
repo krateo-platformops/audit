@@ -160,6 +160,20 @@ type Event struct {
 	// -> krateo.audit.group.member_count (v0.25.0), on both group.delete
 	// records. A pointer, since 0 is a count: nil omits the key.
 	GroupMemberCount *int64
+	// PolicyCode is the code of the policy that refused a sign-in ->
+	// krateo.audit.policy_code (v0.26.0), required with the denial reason
+	// policy_refused and forbidden with any other. Written only when it is of
+	// format policy_code (ValidPolicyCode), 1 to 63 of [a-z0-9-]: a code the
+	// policy's owner chose, never free text.
+	PolicyCode string
+	// Repeated, when set, makes the record a summary of repeated attempts
+	// (v0.26.0): krateo.audit.repeated.count, .first_time_unix_nano and
+	// .last_time_unix_nano. A summary is a denied record of the request writer
+	// with no request of its own: Emit adds neither no_trace_context nor a
+	// marker for the keys of one attempt's request, and the Event should set
+	// none of them. A count below 1 and a time that is zero are omitted, so the
+	// record then fails Check as missing a repeated key.
+	Repeated *Repeated
 
 	Action     string // krateo.action (the emit site's literal, e.g. "call", "rest.write")
 	Verb       string // krateo.audit.verb (create, update, ..., or the lowercase method)
@@ -686,6 +700,11 @@ func (e *Emitter) dryRun(ev Event, attrs []attribute.KeyValue) (value, write boo
 // Emitter's WithActor principal, else the Event's fields as given (a record
 // with no user.name, which Emit marks actor).
 func (e *Emitter) actorOf(ev Event) principal {
+	if ev.UserName == "" && slices.Contains(callerUnknownReasons, ev.DenialReason) {
+		// A sign-in refused before any account was identified (v0.26.0) has no
+		// actor: not the Emitter's principal either, and no gap to mark.
+		return principal{}
+	}
 	if ev.UserName == "" && e.actor != nil && e.actor.name != "" {
 		return *e.actor
 	}
@@ -754,6 +773,20 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyImpersonatedUser, ev.ImpersonatedUser)
 	strs(KeyImpersonatedRoles, ev.ImpersonatedRoles)
 	add(KeyAffectedUser, ev.AffectedUser)
+	if ValidPolicyCode(ev.PolicyCode) {
+		add(KeyPolicyCode, ev.PolicyCode)
+	}
+	if r := ev.Repeated; r != nil {
+		if r.Count >= 1 {
+			attrs = append(attrs, attribute.Int64(KeyRepeatedCount, r.Count))
+		}
+		if !r.First.IsZero() {
+			attrs = append(attrs, attribute.Int64(KeyRepeatedFirstTime, r.First.UnixNano()))
+		}
+		if !r.Last.IsZero() {
+			attrs = append(attrs, attribute.Int64(KeyRepeatedLastTime, r.Last.UnixNano()))
+		}
+	}
 	if ValidPrintableText(ev.AffectedUserUID) {
 		add(KeyAffectedUserUID, ev.AffectedUserUID)
 	}
@@ -869,7 +902,9 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 
 	// TraceId/SpanId are LogRecord fields the SDK stamps from ctx, not
 	// attributes. Flag a record emitted with no trace context so it is findable.
-	if sc := trace.SpanContextFromContext(ctx); !sc.IsValid() {
+	// A summary of repeated attempts (v0.26.0) is written from a flush, on no
+	// request, so it has no trace context to lack: it is not flagged.
+	if sc := trace.SpanContextFromContext(ctx); !sc.IsValid() && ev.Repeated == nil {
 		attrs = append(attrs, attribute.Bool(KeyNoTraceContext, true))
 	}
 	return attrs

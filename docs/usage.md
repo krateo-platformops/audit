@@ -1247,6 +1247,32 @@ today: a record without the new key is byte for byte what v0.23.0 wrote.
   entries are claims by whoever forwarded the request. Read the client's
   address from the new key, when it is there.
 
+## Adopting v0.26.0
+
+Additive: every record valid in v0.25.0 stays valid.
+
+- **Refused sign-ins (request writer).** Write one record per refused
+  attempt, with a reason of `audit.SignInReasons()` and an action of
+  `audit.SignInActions()`. `Check` reports a sign-in reason on any other
+  action. The path is the target; no object.
+- **No caller.** With a reason of `audit.CallerUnknownReasons()` nobody was
+  identified: leave out `UserName`, roles, class, `OnBehalfOf` and
+  `Delegation` (they are errors), and expect no marker. With
+  `account_disabled` the caller is known and is written as usual.
+- **The account.** Only with `bad_credentials`, `AffectedUser` is the
+  account's name as stored and `AffectedUserUID` its id when it has one.
+  Never what was typed, and never anything derived from it.
+- **Policy.** `policy_refused` needs `Event.PolicyCode`
+  (`audit.ValidPolicyCode`: 1 to 63 of `a-z`, `0-9`, `-`); no other reason
+  carries it.
+- **Repeated attempts.** Give the first attempt of a group its own record, and
+  write the attempts that follow as one summary with `Event.Repeated`
+  (`Count` at least 1, `First`, `Last`). Leave out the keys of a request (the
+  addresses, the user agent, the method, the URI, the session); a summary
+  names no target and is not marked. The count is per writer process: a reader
+  adds the summaries of every process to the single records, and a crash
+  loses the pending count.
+
 ## Adopting v0.25.0
 
 Additive: every record valid in v0.24.0 stays valid. What changes is what an

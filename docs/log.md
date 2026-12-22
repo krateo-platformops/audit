@@ -9,6 +9,62 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-22**: v0.26.0. Refused sign-ins, class `request`, as agreed with
+  the authentication service. Every record valid in v0.25.0 stays valid (the
+  corpus of `testdata/v0.25.0`, `TestDifferential_V0250`, and the older ones);
+  a record that names none of the new reasons or keys is checked as before.
+  - Seven denial reasons of the request writer: `bad_credentials`,
+    `unknown_account`, `ambiguous_account`, `code_rejected`,
+    `id_token_rejected`, `account_disabled`, `policy_refused`
+    (`audit.SignInReasons`). They are bound to the eight actions that may
+    carry them (`audit.SignInActions`: `authn.login.basic`, `.ldap`, `.oidc`,
+    `.oauth`, `.serviceaccount`, `authn.stepup.oidc`, `token.exchange`,
+    `grant.exchange`): on any other action, or on a record with no action,
+    `Check` reports the reason `unexpected`. No other denial reason is bound
+    to an action; `subject_token_invalid` and `subject_token_expired` exist
+    already and keep both forms.
+  - A refusal with an unknown caller: with `bad_credentials`,
+    `unknown_account`, `ambiguous_account`, `code_rejected` and
+    `id_token_rejected` (`audit.CallerUnknownReasons`) no one was identified,
+    so `user.name`, `user.roles`, `krateo.audit.actor_class`,
+    `krateo.audit.on_behalf_of.user.name` and `krateo.audit.delegation` are
+    forbidden (`unexpected`), and their absence is no gap: `Check` demands no
+    marker and `Emit` writes none (and does not borrow the Emitter's own
+    actor). `account_disabled` knows its caller, as usual.
+  - `krateo.audit.affected_user.name` and `.uid` are open to the request
+    writer, only with `bad_credentials` (the account exists): the account's
+    name as stored, never what was typed and never anything derived from it (a
+    hash, a length); optional, since an account may have no id. Forbidden with
+    every other reason.
+  - `krateo.audit.policy_code` (`Event.PolicyCode`, format `policy_code`: 1 to
+    63 of `[a-z0-9-]`): required with `policy_refused`, forbidden otherwise.
+  - The summary of repeated attempts (`Event.Repeated`, `audit.Repeated`):
+    `krateo.audit.repeated.count` (at least 1),
+    `krateo.audit.repeated.first_time_unix_nano` and
+    `.last_time_unix_nano` (the last not before the first): all three or
+    none, on a denied record of the request writer. At least the first attempt
+    of a group gets a record of its own. The count is per writer process, so a
+    reader adds the summaries of every process to the single records; a crash
+    loses the pending count. On a summary the keys of one attempt's request
+    are forbidden and their absence is no gap: the source addresses, the
+    client address, the user agent, the received time, the method, the URI and
+    the path, the session id and the client provenance. A summary names no
+    target. `Emit` adds neither `no_trace_context` nor any marker for them.
+  - To make this possible `user.name`, `krateo.request.uri`,
+    `krateo.request.source_ips`, `http.request.method` and `session.id` are
+    conditional for the request writer instead of required outright (the
+    conditions `caller_known` and `individual`): on every other record they
+    are required and marked as before. `krateo.audit.actor_class` has the
+    condition `caller_known` for the request writer.
+  - These records carry no object, only the path, as `token.exchange` does;
+    that is how the writers write them, not a rule `Check` enforces.
+  - Examples: `examples/refused-sign-ins/*.json` (a wrong password, an unknown
+    account, a rejected ID token, a disabled account, a policy refusal, a
+    summary) as OTLP export requests naming the scope
+    `github.com/krateo-platformops/authn/audit` (writer class `request`).
+  - The rule that the last time is not before the first is checked by hand in
+    `Check` and has no SQL form (as `less_than`).
+
 - **2026-12-22**: v0.25.0. Group management for the action writer, and the
   two phases of a change. Every record valid in v0.24.0 stays valid (the
   corpus of `testdata/v0.24.0`, `TestDifferential_V0240`); the changes in

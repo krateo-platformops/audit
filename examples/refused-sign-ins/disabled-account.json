@@ -1,0 +1,144 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "authn"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "github.com/krateo-platformops/authn/audit"
+          },
+          "logRecords": [
+            {
+              "eventName": "audit",
+              "attributes": [
+                {
+                  "key": "event.name",
+                  "value": {
+                    "stringValue": "audit"
+                  }
+                },
+                {
+                  "key": "krateo.audit.schema_version",
+                  "value": {
+                    "stringValue": "1"
+                  }
+                },
+                {
+                  "key": "krateo.action",
+                  "value": {
+                    "stringValue": "authn.login.basic"
+                  }
+                },
+                {
+                  "key": "krateo.audit.verb",
+                  "value": {
+                    "stringValue": "post"
+                  }
+                },
+                {
+                  "key": "http.request.method",
+                  "value": {
+                    "stringValue": "POST"
+                  }
+                },
+                {
+                  "key": "krateo.request.uri",
+                  "value": {
+                    "stringValue": "/basic/login"
+                  }
+                },
+                {
+                  "key": "session.id",
+                  "value": {
+                    "stringValue": "example-request-1"
+                  }
+                },
+                {
+                  "key": "krateo.request.source_ips",
+                  "value": {
+                    "arrayValue": {
+                      "values": [
+                        {
+                          "stringValue": "203.0.113.7"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "krateo.request.client_address",
+                  "value": {
+                    "stringValue": "203.0.113.7"
+                  }
+                },
+                {
+                  "key": "user_agent.original",
+                  "value": {
+                    "stringValue": "example-browser/1.0"
+                  }
+                },
+                {
+                  "key": "url.path",
+                  "value": {
+                    "stringValue": "/basic/login"
+                  }
+                },
+                {
+                  "key": "krateo.audit.outcome",
+                  "value": {
+                    "stringValue": "denied"
+                  }
+                },
+                {
+                  "key": "outcome",
+                  "value": {
+                    "stringValue": "denied"
+                  }
+                },
+                {
+                  "key": "krateo.audit.denial_reason",
+                  "value": {
+                    "stringValue": "account_disabled"
+                  }
+                },
+                {
+                  "key": "krateo.audit.dry_run",
+                  "value": {
+                    "boolValue": false
+                  }
+                },
+                {
+                  "key": "user.name",
+                  "value": {
+                    "stringValue": "example-user"
+                  }
+                },
+                {
+                  "key": "enduser.id",
+                  "value": {
+                    "stringValue": "example-user"
+                  }
+                },
+                {
+                  "key": "krateo.audit.actor_class",
+                  "value": {
+                    "stringValue": "human"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

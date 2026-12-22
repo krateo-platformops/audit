@@ -23,10 +23,16 @@ const (
 	// (actor class public, v0.15.0), the fixed name of the identity the writer
 	// serves it as (snowplow's krateo:public), never a person. A writer that names
 	// no actor still emits the record, without this key and marked actor: a record
-	// is never dropped.
+	// is never dropped. The one exception is the request writer's refused sign-in
+	// whose caller was never identified (krateo.audit.denial_reason
+	// bad_credentials, unknown_account, ambiguous_account, code_rejected or
+	// id_token_rejected, v0.26.0): there is no actor, so the key is forbidden on
+	// that record (unexpected), and its absence is no gap and is not marked.
 	KeyUserName = "user.name"
 	// KeyUserRoles is "user.roles". The groups of the principal in user.name
-	// (Kubernetes user.groups).
+	// (Kubernetes user.groups). Forbidden on a request record whose caller was
+	// never identified (v0.26.0, krateo.audit.denial_reason bad_credentials,
+	// unknown_account, ambiguous_account, code_rejected or id_token_rejected).
 	KeyUserRoles = "user.roles"
 	// KeyActorClass is "krateo.audit.actor_class". The class of the principal in
 	// user.name, as its credential proves it: authn's signed `principal` claim
@@ -35,20 +41,25 @@ const (
 	// token, so the class is human; only a /delegate token names the agent. public
 	// (v0.15.0, the request writer's only) is a request that carried no credential
 	// at all, served as the writer's configured public identity: never a
-	// credential's class, and never beside a key that names a person.
+	// credential's class, and never beside a key that names a person. Forbidden,
+	// and never marked when absent, on a request record whose caller was never
+	// identified (v0.26.0, krateo.audit.denial_reason bad_credentials,
+	// unknown_account, ambiguous_account, code_rejected or id_token_rejected).
 	KeyActorClass = "krateo.audit.actor_class"
 	// KeyOnBehalfOf is "krateo.audit.on_behalf_of.user.name". On a delegated
 	// token, the person the actor acts for (the token's sub). Read only from a
 	// signed act chain, never from baggage. Never on a public actor's record
 	// (v0.15.0): it names a person. On the pam writer (v0.19.0) only on a denied
 	// record: the proxy refuses a delegated token (delegation_refused), and a
-	// served record carries none.
+	// served record carries none. Forbidden on a request record whose caller was
+	// never identified (v0.26.0).
 	KeyOnBehalfOf = "krateo.audit.on_behalf_of.user.name"
 	// KeyDelegation is "krateo.audit.delegation". The signed act chain, outermost
 	// actor first and ending with the subject, each entry <class>:<subject>. A
 	// link whose class is unknown is written :<subject>. Never on a public actor's
 	// record (v0.15.0): it names people. On the pam writer (v0.19.0) only on a
-	// denied record, as on_behalf_of.
+	// denied record, as on_behalf_of. Forbidden on a request record whose caller
+	// was never identified (v0.26.0).
 	KeyDelegation = "krateo.audit.delegation"
 	// KeyApproverUserName is "krateo.audit.approver.user.name". The username of
 	// the person who approved the grant a grant.exchange record is about, never a
@@ -73,7 +84,13 @@ const (
 	// was done TO, when that is not the actor: separates "done to alice" from
 	// "done by alice". Never equal to user.name, except on membership.join and
 	// membership.leave (v0.25.0), where a person may be added to or removed from a
-	// group by themselves.
+	// group by themselves. The request writer (v0.26.0) may write it only on a
+	// refused sign-in with krateo.audit.denial_reason bad_credentials, where the
+	// account was named and the secret did not match: the account's name AS STORED
+	// (the name of the account that exists), never what was typed, and never
+	// anything derived from what was typed (a hash, a length, a prefix). With any
+	// other reason it is forbidden (unexpected): an unknown or ambiguous account
+	// has no stored name, and what was typed is not written.
 	KeyAffectedUser = "krateo.audit.affected_user.name"
 	// KeyAffectedUserUID is "krateo.audit.affected_user.uid". The identity
 	// provider's unchanging identifier of the person the membership action was
@@ -88,7 +105,12 @@ const (
 	// membership.join it does not (the controller records the creation of the
 	// object, and the person is looked up later), so the id stays optional and
 	// unmarked there. krateo.audit.affected_user.name stays optional beside it.
-	// Identity data: kept out of spans and ordinary logs.
+	// Only on membership.join and membership.leave for the action and controller
+	// writers. The request writer (v0.26.0) may write it only on a refused sign-in
+	// with krateo.audit.denial_reason bad_credentials, the id of the account that
+	// exists, optional because an account may have none; never derived from what
+	// was typed; forbidden with any other reason. Identity data: kept out of spans
+	// and ordinary logs.
 	KeyAffectedUserUID = "krateo.audit.affected_user.uid"
 	// KeyGroupMemberCount is "krateo.audit.group.member_count". The number of
 	// people in the group when it is deleted, on both group.delete records (the
@@ -136,7 +158,7 @@ const (
 	// omits it and marks it. _OTHER for a method semconv does not name (lowercase
 	// included), with the method as given in http.request.method_original. Never
 	// on a kept_existing_value record (v0.14.0): the writer declined the write and
-	// sent nothing.
+	// sent nothing. Not on a summary of repeated attempts (v0.26.0).
 	KeyHTTPMethod = "http.request.method"
 	// KeyHTTPMethodOriginal is "http.request.method_original". The HTTP method
 	// exactly as the writer was given it, when http.request.method records it as
@@ -167,6 +189,30 @@ const (
 	// audit reader gets the reason. Optional: a denied record without it conforms.
 	// A writer class with no declared value cannot write it.
 	KeyDenialReason = "krateo.audit.denial_reason"
+	// KeyPolicyCode is "krateo.audit.policy_code". The code of the policy that
+	// refused a sign-in, of format policy_code: 1 to 63 of `[a-z0-9-]`, chosen by
+	// the component that applies the policy, a name and never free text. Required
+	// when krateo.audit.denial_reason is policy_refused, and forbidden
+	// (unexpected) with any other reason. It names a policy, never an identity or
+	// a value the caller sent.
+	KeyPolicyCode = "krateo.audit.policy_code"
+	// KeyRepeatedCount is "krateo.audit.repeated.count". How many attempts this
+	// summary record stands for, at least 1: the attempts that followed the first
+	// attempt of the group, which has a record of its own. At least the first
+	// attempt of a group gets its own record. Counted per writer process: a reader
+	// adds the summaries of all processes. A crash loses the pending count. All
+	// three krateo.audit.repeated keys, or none (a missing one is reported missing
+	// when another is present). Only on a denied record of the request writer.
+	KeyRepeatedCount = "krateo.audit.repeated.count"
+	// KeyRepeatedFirstTime is "krateo.audit.repeated.first_time_unix_nano". When
+	// the first of the attempts this summary stands for was made, Unix
+	// nanoseconds. Not after krateo.audit.repeated.last_time_unix_nano.
+	KeyRepeatedFirstTime = "krateo.audit.repeated.first_time_unix_nano"
+	// KeyRepeatedLastTime is "krateo.audit.repeated.last_time_unix_nano". When the
+	// last of the attempts this summary stands for was made, Unix nanoseconds. Not
+	// before krateo.audit.repeated.first_time_unix_nano: a value below it is
+	// out-of-range.
+	KeyRepeatedLastTime = "krateo.audit.repeated.last_time_unix_nano"
 	// KeyCheckResult is "krateo.audit.check_result". What a check the writer ran
 	// for the caller concluded, when the record's action is a check: one of the
 	// closed values its krateo.action declares, never free text. It is the check's
@@ -358,7 +404,9 @@ const (
 	// (per_user_credential_ref) names none. Optional, as for the namespace.
 	KeyEndpointRefName = "krateo.audit.endpoint_ref.name"
 	// KeyRequestURI is "krateo.request.uri". The path and query the writer
-	// received (Kubernetes requestURI). Never a scheme or host.
+	// received (Kubernetes requestURI). Never a scheme or host. Not on a summary
+	// of repeated attempts (v0.26.0), which stands for attempts that each had
+	// their own.
 	KeyRequestURI = "krateo.request.uri"
 	// KeySourceIPs is "krateo.request.source_ips". Kubernetes sourceIPs: forwarded
 	// entries, then the TCP peer. Only the last entry is established by the
@@ -801,6 +849,27 @@ const (
 	// krateo.audit.denial_reason value of action pam.replay, pam.request,
 	// pam.stream (writer request, pam).
 	DenialReasonCredentialGrantMismatch = "credential_grant_mismatch" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
+	// DenialReasonBadCredentials is "bad_credentials", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonBadCredentials = "bad_credentials" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
+	// DenialReasonUnknownAccount is "unknown_account", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonUnknownAccount = "unknown_account"
+	// DenialReasonAmbiguousAccount is "ambiguous_account", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonAmbiguousAccount = "ambiguous_account"
+	// DenialReasonCodeRejected is "code_rejected", a krateo.audit.denial_reason
+	// value of writer request.
+	DenialReasonCodeRejected = "code_rejected"
+	// DenialReasonIdTokenRejected is "id_token_rejected", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonIdTokenRejected = "id_token_rejected" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
+	// DenialReasonAccountDisabled is "account_disabled", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonAccountDisabled = "account_disabled"
+	// DenialReasonPolicyRefused is "policy_refused", a krateo.audit.denial_reason
+	// value of writer request.
+	DenialReasonPolicyRefused = "policy_refused"
 	// DenialReasonGroupProtected is "group_protected", a
 	// krateo.audit.denial_reason value of writer action.
 	DenialReasonGroupProtected = "group_protected"
@@ -993,6 +1062,10 @@ const (
 	// vocabulary: the writer chooses the token, and the schema does not list the
 	// providers. Never free text.
 	FormatProviderToken = "provider_token" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
+	// FormatPolicyCode is the format "policy_code": a policy code: 1 to 63 of
+	// `[a-z0-9-]`. A format, not a vocabulary: the component that applies the
+	// policy chooses the code, and the schema does not list them. Never free text.
+	FormatPolicyCode = "policy_code"
 	// FormatK8sNameSegment is the format "k8s_name_segment": the name of a
 	// Kubernetes object as a URL path segment: 1 to 253 of `[A-Za-z0-9._:@=+,~-]`,
 	// starting with a letter or digit. It admits what RBAC and other names carry
@@ -1051,7 +1124,7 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatPolicyCode, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
@@ -1065,6 +1138,7 @@ var formatPatterns = map[string]*regexp.Regexp{
 	FormatK8sObjectName:  regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9.]{0,251}[a-z0-9])$"),
 	FormatPrintableText:  regexp.MustCompile("^[^\\x00-\\x1f\\x7f-\\x9f\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2060}-\\x{2064}\\x{2066}-\\x{2069}\\x{feff}]{1,1000}$"),
 	FormatProviderToken:  regexp.MustCompile("^[a-z][a-z0-9-]{0,62}$"),
+	FormatPolicyCode:     regexp.MustCompile("^[a-z0-9-]{1,63}$"),
 	FormatK8sNameSegment: regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:@=+,~-]{0,252}$"),
 	FormatDNSLabel:       regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
 	FormatK8sNamespace:   regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
@@ -1158,6 +1232,12 @@ func ValidGroupPath(s string) bool { return ValidFormat(FormatGroupPath, s) }
 // does not list the providers. Never free text.
 func ValidProviderToken(s string) bool { return ValidFormat(FormatProviderToken, s) }
 
+// ValidPolicyCode reports whether s is of format policy_code, as Check enforces it:
+// a policy code: 1 to 63 of `[a-z0-9-]`. A format, not a vocabulary: the
+// component that applies the policy chooses the code, and the schema does not
+// list them. Never free text.
+func ValidPolicyCode(s string) bool { return ValidFormat(FormatPolicyCode, s) }
+
 // ValidK8sNameSegment reports whether s is of format k8s_name_segment, as Check enforces it:
 // the name of a Kubernetes object as a URL path segment: 1 to 253 of
 // `[A-Za-z0-9._:@=+,~-]`, starting with a letter or digit. It admits what RBAC
@@ -1242,6 +1322,7 @@ var formatValidators = map[string]func(string) bool{
 	FormatPrintableText:      ValidPrintableText,
 	FormatGroupPath:          ValidGroupPath,
 	FormatProviderToken:      ValidProviderToken,
+	FormatPolicyCode:         ValidPolicyCode,
 	FormatK8sNameSegment:     ValidK8sNameSegment,
 	FormatIPAddress:          ValidIPAddress,
 	FormatCanonicalIPAddress: ValidCanonicalIPAddress,
@@ -1394,6 +1475,34 @@ const (
 	// result (unknown says that the call was sent and no answer came, which only a
 	// result can say).
 	CondOutcomePhaseConflict Condition = "outcome_phase_conflict"
+	// CondCallerKnown: The record does not say that the caller was unknown: it
+	// carries no krateo.audit.denial_reason, or one that is not bad_credentials,
+	// unknown_account, ambiguous_account, code_rejected or id_token_rejected, the
+	// sign-in refusals made before any account was identified
+	// (audit.CallerUnknownReasons).
+	CondCallerKnown Condition = "caller_known"
+	// CondIndividual: The record is one attempt: none of
+	// krateo.audit.repeated.count, krateo.audit.repeated.first_time_unix_nano and
+	// krateo.audit.repeated.last_time_unix_nano is present.
+	CondIndividual Condition = "individual"
+	// CondRepeated: The record is a summary of repeated attempts: at least one of
+	// krateo.audit.repeated.count, krateo.audit.repeated.first_time_unix_nano and
+	// krateo.audit.repeated.last_time_unix_nano is present.
+	CondRepeated Condition = "repeated"
+	// CondBadCredentials: krateo.audit.denial_reason is bad_credentials: the
+	// sign-in named an account that exists and the secret did not match.
+	CondBadCredentials Condition = "bad_credentials"
+	// CondPolicyRefused: krateo.audit.denial_reason is policy_refused.
+	CondPolicyRefused Condition = "policy_refused"
+	// CondSignInReasonOffAction: krateo.audit.denial_reason is one of the seven
+	// sign-in reasons (audit.SignInReasons: bad_credentials, unknown_account,
+	// ambiguous_account, code_rejected, id_token_rejected, account_disabled,
+	// policy_refused) and krateo.action is not one of the actions that may carry
+	// them (audit.SignInActions: authn.login.basic, authn.login.ldap,
+	// authn.login.oidc, authn.login.oauth, authn.login.serviceaccount,
+	// authn.stepup.oidc, token.exchange, grant.exchange), or the record has no
+	// krateo.action.
+	CondSignInReasonOffAction Condition = "sign_in_reason_off_action"
 	// CondGrantUnread: krateo.audit.denial_reason is grant_claim_invalid,
 	// audience_missing or audience_mismatch: the refusal came before the verified
 	// token named a grant, so the record has no grant to name. delegation_refused
@@ -1549,7 +1658,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondGrantUnread, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondIndividual, CondRepeated, CondBadCredentials, CondPolicyRefused, CondSignInReasonOffAction, CondGrantUnread, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -1702,9 +1811,9 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The principal performing the action (Kubernetes user.username). On a delegated token, the outermost actor. For a controller, system:serviceaccount:<namespace>:<name>. For an unauthenticated visitor (actor class public, v0.15.0), the fixed name of the identity the writer serves it as (snowplow's krateo:public), never a person. A writer that names no actor still emits the record, without this key and marked actor: a record is never dropped.",
+		Description:    "The principal performing the action (Kubernetes user.username). On a delegated token, the outermost actor. For a controller, system:serviceaccount:<namespace>:<name>. For an unauthenticated visitor (actor class public, v0.15.0), the fixed name of the identity the writer serves it as (snowplow's krateo:public), never a person. A writer that names no actor still emits the record, without this key and marked actor: a record is never dropped. The one exception is the request writer's refused sign-in whose caller was never identified (krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected, v0.26.0): there is no actor, so the key is forbidden on that record (unexpected), and its absence is no gap and is not marked.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelRequired, Markable: true},
+			WriterRequest:    {Level: LevelConditional, When: "the record does not say the caller was unknown (v0.26.0: a sign-in refused before any account was identified has no caller, and so no user.name, no gap and no marker)", Check: CondCallerKnown, Markable: true, OnlyWhen: CondCallerKnown},
 			WriterGateway:    {Level: LevelRequired, Markable: true},
 			WriterAction:     {Level: LevelRequired, Markable: true},
 			WriterController: {Level: LevelRequired, Markable: true},
@@ -1728,9 +1837,9 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The groups of the principal in user.name (Kubernetes user.groups).",
+		Description:    "The groups of the principal in user.name (Kubernetes user.groups). Forbidden on a request record whose caller was never identified (v0.26.0, krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the token carries groups"},
+			WriterRequest:    {Level: LevelConditional, When: "the token carries groups", OnlyWhen: CondCallerKnown},
 			WriterGateway:    {Level: LevelConditional, When: "the token carries groups"},
 			WriterAction:     {Level: LevelConditional, When: "the token carries groups"},
 			WriterController: {Level: LevelOptional},
@@ -1754,9 +1863,9 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The class of the principal in user.name, as its credential proves it: authn's signed `principal` claim (UserInfo.ActorPrincipal()). Omitted, never defaulted, when the claim is absent or unknown. Under TOKEN_PASSTHROUGH an agent replays a person's token, so the class is human; only a /delegate token names the agent. public (v0.15.0, the request writer's only) is a request that carried no credential at all, served as the writer's configured public identity: never a credential's class, and never beside a key that names a person.",
+		Description:    "The class of the principal in user.name, as its credential proves it: authn's signed `principal` claim (UserInfo.ActorPrincipal()). Omitted, never defaulted, when the claim is absent or unknown. Under TOKEN_PASSTHROUGH an agent replays a person's token, so the class is human; only a /delegate token names the agent. public (v0.15.0, the request writer's only) is a request that carried no credential at all, served as the writer's configured public identity: never a credential's class, and never beside a key that names a person. Forbidden, and never marked when absent, on a request record whose caller was never identified (v0.26.0, krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the token carries a known principal claim, or the request carried no credential and was served as the public identity", Markable: true, Values: []string{"human", "agent", "controller", "service", "public"}},
+			WriterRequest:    {Level: LevelConditional, When: "the token carries a known principal claim, or the request carried no credential and was served as the public identity", Check: CondCallerKnown, Markable: true, OnlyWhen: CondCallerKnown, Values: []string{"human", "agent", "controller", "service", "public"}},
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
 			WriterAction:     {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
 			WriterController: {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
@@ -1780,9 +1889,9 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "On a delegated token, the person the actor acts for (the token's sub). Read only from a signed act chain, never from baggage. Never on a public actor's record (v0.15.0): it names a person. On the pam writer (v0.19.0) only on a denied record: the proxy refuses a delegated token (delegation_refused), and a served record carries none.",
+		Description:    "On a delegated token, the person the actor acts for (the token's sub). Read only from a signed act chain, never from baggage. Never on a public actor's record (v0.15.0): it names a person. On the pam writer (v0.19.0) only on a denied record: the proxy refuses a delegated token (delegation_refused), and a served record carries none. Forbidden on a request record whose caller was never identified (v0.26.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
+			WriterRequest:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated, OnlyWhen: CondCallerKnown},
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterAction:     {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterController: {Level: LevelOptional},
@@ -1806,9 +1915,9 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The signed act chain, outermost actor first and ending with the subject, each entry <class>:<subject>. A link whose class is unknown is written :<subject>. Never on a public actor's record (v0.15.0): it names people. On the pam writer (v0.19.0) only on a denied record, as on_behalf_of.",
+		Description:    "The signed act chain, outermost actor first and ending with the subject, each entry <class>:<subject>. A link whose class is unknown is written :<subject>. Never on a public actor's record (v0.15.0): it names people. On the pam writer (v0.19.0) only on a denied record, as on_behalf_of. Forbidden on a request record whose caller was never identified (v0.26.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
+			WriterRequest:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated, OnlyWhen: CondCallerKnown},
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterAction:     {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
 			WriterController: {Level: LevelOptional},
@@ -1910,9 +2019,9 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The user the action was done TO, when that is not the actor: separates \"done to alice\" from \"done by alice\". Never equal to user.name, except on membership.join and membership.leave (v0.25.0), where a person may be added to or removed from a group by themselves.",
+		Description:    "The user the action was done TO, when that is not the actor: separates \"done to alice\" from \"done by alice\". Never equal to user.name, except on membership.join and membership.leave (v0.25.0), where a person may be added to or removed from a group by themselves. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, where the account was named and the secret did not match: the account's name AS STORED (the name of the account that exists), never what was typed, and never anything derived from what was typed (a hash, a length, a prefix). With any other reason it is forbidden (unexpected): an unknown or ambiguous account has no stored name, and what was typed is not written.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
+			WriterRequest:    {Level: LevelOptional, OnlyWhen: CondBadCredentials},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelConditional, When: "the object is about a user"},
@@ -1931,17 +2040,17 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondMembershipChange,
+		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The identity provider's unchanging identifier of the person the membership action was done to (membership.join, membership.leave): an opaque string the provider assigned and never reuses, as the writer read it from the provider, never derived from a name or an address. Required for the action writer, except on a refusal made before the person is known (krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required, origin_not_allowed or group_protected), where it is optional and written when known. Optional for the controller writer: on membership.leave the writer marks the gap with affected_user_uid when it does not know the id; on membership.join it does not (the controller records the creation of the object, and the person is looked up later), so the id stays optional and unmarked there. krateo.audit.affected_user.name stays optional beside it. Identity data: kept out of spans and ordinary logs.",
+		Description:    "The identity provider's unchanging identifier of the person the membership action was done to (membership.join, membership.leave): an opaque string the provider assigned and never reuses, as the writer read it from the provider, never derived from a name or an address. Required for the action writer, except on a refusal made before the person is known (krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required, origin_not_allowed or group_protected), where it is optional and written when known. Optional for the controller writer: on membership.leave the writer marks the gap with affected_user_uid when it does not know the id; on membership.join it does not (the controller records the creation of the object, and the person is looked up later), so the id stays optional and unmarked there. krateo.audit.affected_user.name stays optional beside it. Only on membership.join and membership.leave for the action and controller writers. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, the id of the account that exists, optional because an account may have none; never derived from what was typed; forbidden with any other reason. Identity data: kept out of spans and ordinary logs.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
+			WriterRequest:    {Level: LevelOptional, OnlyWhen: CondBadCredentials},
 			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelConditional, When: "the action is membership.join or membership.leave and the person is known", Check: CondPersonKnown},
-			WriterController: {Level: LevelOptional},
+			WriterAction:     {Level: LevelConditional, When: "the action is membership.join or membership.leave and the person is known", Check: CondPersonKnown, OnlyWhen: CondMembershipChange},
+			WriterController: {Level: LevelOptional, OnlyWhen: CondMembershipChange},
 			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
@@ -2066,9 +2175,9 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The HTTP method the writer sent or proxied, derived from the verb of the authority request the writer sent: for a Kubernetes target, create is POST, update PUT, patch PATCH, delete DELETE, get GET. Never the method of the request the writer served (krateo.request.uri records what it received). A writer that knows no verb omits it and marks it. _OTHER for a method semconv does not name (lowercase included), with the method as given in http.request.method_original. Never on a kept_existing_value record (v0.14.0): the writer declined the write and sent nothing.",
+		Description:    "The HTTP method the writer sent or proxied, derived from the verb of the authority request the writer sent: for a Kubernetes target, create is POST, update PUT, patch PATCH, delete DELETE, get GET. Never the method of the request the writer served (krateo.request.uri records what it received). A writer that knows no verb omits it and marks it. _OTHER for a method semconv does not name (lowercase included), with the method as given in http.request.method_original. Never on a kept_existing_value record (v0.14.0): the writer declined the write and sent nothing. Not on a summary of repeated attempts (v0.26.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelRequired, Markable: true},
+			WriterRequest:    {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, Markable: true, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelRequired, Markable: true},
 			WriterAction:     {Level: LevelConditional, When: "the action was an HTTP request"},
 			WriterController: {Level: LevelConditional, When: "the action was an HTTP request"},
@@ -2094,7 +2203,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The HTTP method exactly as the writer was given it, when http.request.method records it as _OTHER. Written only then, so no value a writer passes is lost. Semconv also lets a framework that treats methods as case-insensitive pair a canonical method with its original; this schema does not: a method semconv does not name, lowercase included, is _OTHER.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
+			WriterRequest:    {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
 			WriterAction:     {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
 			WriterController: {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
@@ -2172,11 +2281,115 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "Why the writer itself refused, on a denied record only: one of the closed values its writer class declares, never free text. The caller's answer can stay opaque while the audit reader gets the reason. Optional: a denied record without it conforms. A writer class with no declared value cannot write it.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", "grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch"}},
+			WriterRequest:    {Level: LevelOptional, NotWhen: CondSignInReasonOffAction, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", "grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch", "bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused"}},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional, Values: []string{"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"}},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
 			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, NotWhen: CondPAMReasonContradictsPath, ActionValues: map[string][]string{"pam.replay": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused"}, "pam.request": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}, "pam.stream": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}}},
+		},
+	},
+	{
+		Name:           KeyPolicyCode,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "policy_code",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondPolicyRefused,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The code of the policy that refused a sign-in, of format policy_code: 1 to 63 of `[a-z0-9-]`, chosen by the component that applies the policy, a name and never free text. Required when krateo.audit.denial_reason is policy_refused, and forbidden (unexpected) with any other reason. It names a policy, never an identity or a value the caller sent.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelConditional, When: "krateo.audit.denial_reason is policy_refused", Check: CondPolicyRefused},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyRepeatedCount,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondDenied,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(1),
+		LessThan:       "",
+		Description:    "How many attempts this summary record stands for, at least 1: the attempts that followed the first attempt of the group, which has a record of its own. At least the first attempt of a group gets its own record. Counted per writer process: a reader adds the summaries of all processes. A crash loses the pending count. All three krateo.audit.repeated keys, or none (a missing one is reported missing when another is present). Only on a denied record of the request writer.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelConditional, When: "another krateo.audit.repeated key is present", Check: CondRepeated},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyRepeatedFirstTime,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondDenied,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(1),
+		LessThan:       "",
+		Description:    "When the first of the attempts this summary stands for was made, Unix nanoseconds. Not after krateo.audit.repeated.last_time_unix_nano.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelConditional, When: "another krateo.audit.repeated key is present", Check: CondRepeated},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyRepeatedLastTime,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondDenied,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(1),
+		LessThan:       "",
+		Description:    "When the last of the attempts this summary stands for was made, Unix nanoseconds. Not before krateo.audit.repeated.first_time_unix_nano: a value below it is out-of-range.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelConditional, When: "another krateo.audit.repeated key is present", Check: CondRepeated},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2900,7 +3113,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The path of a route the writer served that names no Kubernetes object and no external endpoint (a non-resource path, as the apiserver calls it), e.g. snowplow's /debug/shadow-parity. The request writer's third target form: never beside object_ref or server.address. No query. The pam writer (v0.19.0) writes it on every record, as the path it served, beside the object that path names: its target is at least one of the two. A pam writer records the path it sends to the Kubernetes API server; a proxy served under a prefix removes its own prefix before recording. The checker's tolerance of a leading prefix is a courtesy for consistency checking, not a control: a prefix that itself contains an api or apis segment defeats it. The checker refuses records that contradict themselves; it cannot know what really happened, and a writer that records a false path is outside what a schema can catch.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
+			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
@@ -2976,9 +3189,9 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The path and query the writer received (Kubernetes requestURI). Never a scheme or host.",
+		Description:    "The path and query the writer received (Kubernetes requestURI). Never a scheme or host. Not on a summary of repeated attempts (v0.26.0), which stands for attempts that each had their own.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelRequired},
+			WriterRequest:    {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelConditional, When: "the gateway proves no credential reaches the URI"},
 			WriterAction:     {Level: LevelConditional, When: "the action was a received request"},
 			WriterController: {Level: LevelNotApplicable},
@@ -3004,7 +3217,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "Kubernetes sourceIPs: forwarded entries, then the TCP peer. Only the last entry is established by the writer, and it is the peer the writer saw, which may be a proxy or a load balancer, not the client. The earlier entries are claims made by whoever forwarded the request. For the address of the client, see krateo.request.client_address.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelRequired},
+			WriterRequest:    {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelRequired},
 			WriterAction:     {Level: LevelConditional, When: "the action was a received request"},
 			WriterController: {Level: LevelNotApplicable},
@@ -3030,7 +3243,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The address of the client that made the request, as established by a trusted edge in front of the writer. A writer sets it only when that edge vouches for it (for example a gateway that knows which proxies it trusts), and leaves it out otherwise: its absence means \"not established\", and is no gap, so there is no marker and no condition. It must never be filled from a header that a client can write. Exactly one bare IPv4 or IPv6 address (format canonical_ip_address): no port, no zone, no brackets; an IPv4-mapped IPv6 address is written as plain IPv4 and an IPv6 address in its canonical short form. It is not identity of a person's account and never a policy key, but an address can be personal data, so it is handled as identity data, kept out of spans and ordinary logs, like krateo.request.source_ips. Optional.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
+			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelOptional},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelNotApplicable},
@@ -3056,7 +3269,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The User-Agent header, cut at 1024 bytes with ...TRUNCATED, as the apiserver does.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the header was sent"},
+			WriterRequest:    {Level: LevelConditional, When: "the header was sent", NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelConditional, When: "the header was sent"},
 			WriterAction:     {Level: LevelConditional, When: "the header was sent"},
 			WriterController: {Level: LevelNotApplicable},
@@ -3082,7 +3295,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "When the request was received (Kubernetes requestReceivedTimestamp), Unix nanoseconds.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
+			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelOptional},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelNotApplicable},
@@ -3108,7 +3321,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The business/session correlation id from W3C baggage. A correlation key a client can set: never identity, never a policy key. The pam writer (v0.19.0) writes it as the gateway writer does, and it is not the stream id (krateo.audit.pam.session_id). Of format session_id (v0.11.0): a writer refuses an inbound value of any other shape, with audit.ValidSessionID, before writing it. Emit never writes an invalid one. The request writer must establish a valid id (keep a valid inbound one or mint one): with none on ctx, Emit omits the key and marks it session. For the gateway and action writers a malformed client value is refused input, not a gap: it is omitted plainly, with no marker.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelRequired, Markable: true},
+			WriterRequest:    {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, Markable: true, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelConditional, When: "inbound baggage carries a session_id-formatted value"},
 			WriterAction:     {Level: LevelConditional, When: "inbound baggage carries a session_id-formatted value"},
 			WriterController: {Level: LevelNotApplicable},
@@ -3342,7 +3555,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The client that sent the provenance header.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record carries client provenance", Check: CondClientProvenance},
+			WriterRequest:    {Level: LevelConditional, When: "the record carries client provenance", Check: CondClientProvenance, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelConditional, When: "the record carries client provenance", Check: CondClientProvenance},
 			WriterController: {Level: LevelNotApplicable},
@@ -3368,7 +3581,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The Agentiko session the write was made in, for an agent-initiated write: at most 128 of [A-Za-z0-9_-]. An agent's prompt is traced through it in Agentiko's own store; no prompt text is carried.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
+			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelNotApplicable},
@@ -3394,7 +3607,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "One press of the portal's confirm gate, a lowercase UUID: every write of one confirmed set carries the same id.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
+			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelNotApplicable},
@@ -3420,7 +3633,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "How many writes the confirmed set holds.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
+			WriterRequest:    {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
 			WriterController: {Level: LevelNotApplicable},
@@ -3446,7 +3659,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "true when any write of the confirmed set is irreversible.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
+			WriterRequest:    {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
 			WriterController: {Level: LevelNotApplicable},
@@ -3472,7 +3685,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The lowercase hex SHA-256 of the canonical confirmed set (snowplow#1333): the blast radius the person confirmed, not its diffs.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
+			WriterRequest:    {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
 			WriterController: {Level: LevelNotApplicable},
@@ -3498,7 +3711,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "krateo.audit.client.confirmed_set.count",
 		Description:    "The index of this write in the confirmed set, from 0.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
+			WriterRequest:    {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
 			WriterController: {Level: LevelNotApplicable},
@@ -3524,7 +3737,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "When the client says the person confirmed, an RFC 3339 timestamp from the browser's clock. Never the event time.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
+			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelNotApplicable},
@@ -3550,7 +3763,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The writer rejected the client's provenance header, and why: the header was too long, not base64url JSON, of another version, or broke the closed schema. The write itself still ran. The record then carries no other client key.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
+			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelNotApplicable},

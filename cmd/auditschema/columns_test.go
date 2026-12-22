@@ -98,8 +98,12 @@ var fixtureValue = map[string]attribute.Value{
 	// the CRM system a CRM action talked to (v0.23.0).
 	audit.KeyCRMProvider: attribute.StringValue("hubspot"),
 	// the person a membership action was done to, and a deleted group's size (v0.25.0).
-	audit.KeyAffectedUserUID:  attribute.StringValue("00000000-0000-4000-8000-0000000000cc"),
-	audit.KeyGroupMemberCount: attribute.Int64Value(3),
+	audit.KeyAffectedUserUID:   attribute.StringValue("00000000-0000-4000-8000-0000000000cc"),
+	audit.KeyGroupMemberCount:  attribute.Int64Value(3),
+	audit.KeyPolicyCode:        attribute.StringValue("password-policy"),
+	audit.KeyRepeatedCount:     attribute.Int64Value(4),
+	audit.KeyRepeatedFirstTime: attribute.Int64Value(1700000000000000000),
+	audit.KeyRepeatedLastTime:  attribute.Int64Value(1700000060000000000),
 	// the client's address, as a trusted edge established it (v0.24.0).
 	audit.KeyClientAddress: attribute.StringValue("203.0.113.7"),
 	// v0.19.0: the pam writer's keys. The phase is per action (richRow sets
@@ -484,6 +488,32 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"token exchange success, no audience", dropKeys(tok, func(k string) bool { return k == audit.KeyTokenAudience })},
 			fixtureRow{"another action's success, no audience", dropKeys(rich, func(k string) bool { return k == audit.KeyTokenAudience })},
 		)
+
+		// v0.26.0: one attempt (none of the three repeated keys) carries the keys
+		// of its request, each required and absent, and absent and marked; the
+		// rich row is a summary of repeated attempts, which carries none.
+		one := dropKeys(rich, func(k string) bool { return strings.HasPrefix(k, "krateo.audit.repeated.") })
+		rows = append(rows, fixtureRow{"one attempt", one})
+		for _, k := range []string{audit.KeyHTTPMethod, audit.KeyRequestURI, audit.KeySourceIPs, audit.KeySessionID} {
+			gone := dropKeys(one, func(x string) bool { return x == k })
+			rows = append(rows, fixtureRow{"one attempt without " + k, gone})
+			if spec, _ := audit.LookupKey(k); spec.Writers[w].Markable && spec.Marker != "" {
+				rows = append(rows, fixtureRow{"one attempt without " + k + ", marked", setKey(gone, s(audit.KeyIncomplete, spec.Marker))})
+			}
+		}
+		rows = append(rows,
+			fixtureRow{"one attempt of an unknown caller", setKey(one, s(audit.KeyDenialReason, audit.DenialReasonUnknownAccount))},
+			fixtureRow{"a refusal that names the account", setKey(one, s(audit.KeyDenialReason, audit.DenialReasonBadCredentials))},
+			fixtureRow{"a policy refusal with its code", setKey(one, s(audit.KeyDenialReason, audit.DenialReasonPolicyRefused))},
+			fixtureRow{"a policy refusal without its code", dropKeys(setKey(one, s(audit.KeyDenialReason, audit.DenialReasonPolicyRefused)), func(k string) bool { return k == audit.KeyPolicyCode })},
+			fixtureRow{"a sign-in reason on a sign-in", setKey(one, s(audit.KeyDenialReason, audit.DenialReasonAccountDisabled), s(audit.KeyAction, audit.ActionAuthnLoginBasic))},
+		)
+		for _, k := range []string{audit.KeyRepeatedCount, audit.KeyRepeatedFirstTime, audit.KeyRepeatedLastTime} {
+			rows = append(rows,
+				fixtureRow{"a summary without " + k, dropKeys(rich, func(x string) bool { return x == k })},
+				fixtureRow{"only " + k, append(slices.Clone(one), attribute.KeyValue{Key: attribute.Key(k), Value: fixtureValue[k]})})
+		}
+		rows = append(rows, fixtureRow{"a summary that is not denied", setKey(rich, s(audit.KeyOutcome, audit.OutcomeSuccess))})
 	}
 	return rows
 }

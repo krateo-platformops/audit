@@ -461,6 +461,27 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 			rows = append(rows, row, append(slices.Clone(row), s(audit.KeyAction, audit.ActionGroupDelete)))
 		}
 	}
+	// v0.26.0: each sign-in reason alone, on each of the eight actions and on
+	// others (caller_known, bad_credentials, policy_refused and
+	// sign_in_reason_off_action decide on the reason and the action), and the
+	// keys of a summary of repeated attempts alone and together (individual
+	// and repeated decide on the presence of any of them).
+	for _, v := range append(audit.SignInReasons(), audit.DenialReasonSubjectTokenInvalid, audit.DenialReasonSubjectTokenExpired, audit.DenialReasonGroupNotAllowed, "") {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyDenialReason, v)})
+		for _, a := range append(audit.SignInActions(), "call", "authn.delegate", "authn.login", "") {
+			rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, a), s(audit.KeyDenialReason, v)})
+		}
+	}
+	for _, a := range audit.SignInActions() {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, a)})
+	}
+	repeated := []attribute.KeyValue{attribute.Int64(audit.KeyRepeatedCount, 3), attribute.Int64(audit.KeyRepeatedFirstTime, 100), attribute.Int64(audit.KeyRepeatedLastTime, 200)}
+	for i, kv := range repeated {
+		rows = append(rows, []attribute.KeyValue{kv}, []attribute.KeyValue{kv, s(audit.KeyDenialReason, audit.DenialReasonBadCredentials)},
+			[]attribute.KeyValue{repeated[i], repeated[(i+1)%3]})
+	}
+	rows = append(rows, repeated, append(slices.Clone(repeated), s(audit.KeyOutcome, audit.OutcomeDenied)),
+		[]attribute.KeyValue{s("krateo.audit.repeated", "x")}) // a key that only shares a part of the prefix is no repeated key
 	for _, v := range append([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave, "call"}, audit.CRMActions()...) {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, v)})
 	}

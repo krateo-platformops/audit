@@ -37,6 +37,12 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondSucceeded:              "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondKeptExistingValue:      "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonKeptExistingValue) + ")",
 	audit.CondPublicActor:            "(" + attr(audit.KeyActorClass) + " = " + lit(string(audit.ClassPublic)) + ")",
+	audit.CondCallerKnown:            "(" + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.CallerUnknownReasons()) + ")",
+	audit.CondIndividual:             "(NOT " + repeatedSQL + ")",
+	audit.CondRepeated:               repeatedSQL,
+	audit.CondBadCredentials:         "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonBadCredentials) + ")",
+	audit.CondPolicyRefused:          "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonPolicyRefused) + ")",
+	audit.CondSignInReasonOffAction:  "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.SignInReasons()) + " AND " + attr(audit.KeyAction) + " NOT IN " + inList(audit.SignInActions()) + ")",
 	audit.CondPAMTimed:               "(" + attr(audit.KeyRecordPhase) + " IN " + inList([]string{audit.RecordPhaseRequest, audit.RecordPhaseClose}) + " AND " + pamNotRefusedBeforeStreamSQL + ")",
 	audit.CondPAMRefusedBeforeStream: "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.RefusalsBeforeAStream()) + ")",
 	audit.CondPAMAnswered:            pamAnsweredSQL,
@@ -126,6 +132,10 @@ func credentialTargetSQL() string {
 	}
 	return "(" + strings.Join(ors, " OR ") + ")"
 }
+
+// repeatedSQL is condition repeated: any of the three keys of a summary of
+// repeated attempts.
+const repeatedSQL = "arrayExists(k -> startsWith(k, 'krateo.audit.repeated.'), mapKeys(LogAttributes))"
 
 func attr(k string) string { return "LogAttributes[" + lit(k) + "]" }
 
@@ -241,7 +251,12 @@ func rulesSQL(w audit.Writer) string {
 			pairs = append(pairs, "("+attr(k)+" != '' AND "+attr(k2)+" != '')")
 		}
 	}
-	add("no_target", strings.Join(none, " AND ")+" AND NOT "+marked(target.Marker))
+	noTarget := strings.Join(none, " AND ") + " AND NOT " + marked(target.Marker)
+	if w == audit.WriterRequest {
+		// A summary of repeated attempts names no target (v0.26.0).
+		noTarget += " AND NOT " + repeatedSQL
+	}
+	add("no_target", noTarget)
 	add("target_marked_incomplete", strings.Join(none, " AND ")+" AND "+marked(target.Marker))
 	if target.Writers[w] == audit.TargetExactlyOne {
 		add("two_targets", strings.Join(pairs, " OR "))

@@ -17,6 +17,10 @@ import (
 // are outside the comparison on both sides (v20_diff_gen_test.go).
 func TestDifferential_V0240(t *testing.T) { differentialAgainst(t, "v0.24.0") }
 
+// v0.25.0 wrote the same digests on this corpus as v0.24.0 (it draws nothing
+// the group release changed), so its golden is the same file.
+func TestDifferential_V0250(t *testing.T) { differentialAgainst(t, "v0.25.0") }
+
 // ---------------------------------------------------------------------------
 // v0.25.0: group management for the action writer, and the two phases of a
 // change (intent, result) for the action and controller writers.

@@ -9,6 +9,12 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Examples
 
+- [refused-sign-ins](../examples/refused-sign-ins): the records of a refused
+  sign-in (v0.26.0) as OTLP JSON, written under the scope
+  `github.com/krateo-platformops/authn/audit` (writer class `request`): a wrong
+  password, an unknown account, a rejected ID token, a disabled account, a
+  policy refusal and a summary of repeated attempts. Each conforms for the
+  request writer (`auditschema check -writer request`).
 - [group-records](../examples/group-records): the records of the group
   service (v0.25.0) as OTLP JSON, written under the scope
   `github.com/krateo-platformops/identity-lifecycle/audit/action` (writer class
