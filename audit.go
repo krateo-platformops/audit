@@ -166,6 +166,14 @@ type Event struct {
 	// format policy_code (ValidPolicyCode), 1 to 63 of [a-z0-9-]: a code the
 	// policy's owner chose, never free text.
 	PolicyCode string
+	// AuthenticationMethods are the ways the person proved who they are ->
+	// krateo.audit.authentication.methods (v0.26.0, authn#255): password, otp,
+	// security_key, external_idp, external_second_factor, each at most once.
+	// Written only when every value is of format authentication_method and none
+	// repeats; empty means not stated (no gap, no marker). Leave it out while the
+	// caller is unknown, on a summary and on an action that is not a login or a
+	// step-up (MethodsActions): Check reports it there.
+	AuthenticationMethods []string
 	// Repeated, when set, makes the record a summary of repeated attempts
 	// (v0.26.0): krateo.audit.repeated.count, .first_time_unix_nano and
 	// .last_time_unix_nano. A summary is a denied record of the request writer
@@ -775,6 +783,9 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyAffectedUser, ev.AffectedUser)
 	if ValidPolicyCode(ev.PolicyCode) {
 		add(KeyPolicyCode, ev.PolicyCode)
+	}
+	if methods := ev.AuthenticationMethods; len(methods) > 0 && validMethods(methods) {
+		attrs = append(attrs, attribute.StringSlice(KeyAuthenticationMethods, slices.Clone(methods)))
 	}
 	if r := ev.Repeated; r != nil {
 		if r.Count >= 1 {

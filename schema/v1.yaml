@@ -333,14 +333,22 @@ conditions:
   - id: sign_in_reason_off_action
     go: CondSignInReasonOffAction
     description: >-
-      krateo.audit.denial_reason is one of the seven sign-in reasons
+      krateo.audit.denial_reason is one of the eight sign-in reasons
       (audit.SignInReasons: bad_credentials, unknown_account,
       ambiguous_account, code_rejected, id_token_rejected, account_disabled,
-      policy_refused) and krateo.action is not one of the actions that may
+      policy_refused, sign_in_method_not_allowed) and krateo.action is not one of the actions that may
       carry them (audit.SignInActions: authn.login.basic, authn.login.ldap,
       authn.login.oidc, authn.login.oauth, authn.login.serviceaccount,
       authn.stepup.oidc, token.exchange, grant.exchange), or the record has
       no krateo.action.
+  - id: methods_allowed
+    go: CondMethodsAllowed
+    description: >-
+      krateo.audit.authentication.methods may be written: krateo.action is
+      authn.login.basic, authn.login.ldap, authn.login.oidc,
+      authn.login.oauth, authn.login.serviceaccount or authn.stepup.oidc
+      (audit.MethodsActions), the caller is known (caller_known) and the
+      record is one attempt (individual).
   - id: grant_unread
     go: CondGrantUnread
     description: >-
@@ -541,6 +549,13 @@ formats:
       a policy code: 1 to 63 of `[a-z0-9-]`. A format, not a vocabulary: the
       component that applies the policy chooses the code, and the schema does
       not list them. Never free text.
+  - id: authentication_method
+    go: AuthenticationMethod
+    pattern: '^(password|otp|security_key|external_idp|external_second_factor)$'
+    description: >-
+      one way a person proved who they are at a sign-in: password, otp,
+      security_key, external_idp or external_second_factor. A closed set kept
+      as a pattern, so that a further value is one edit of the pattern.
   - id: k8s_name_segment
     go: K8sNameSegment
     pattern: '^[A-Za-z0-9][A-Za-z0-9._:@=+,~-]{0,252}$'
@@ -1493,7 +1508,7 @@ keys:
       # Refused sign-ins (v0.26.0, authn#254). A sign-in refused before authn
       # could name an account used to leave no record (it was counted, not
       # written); it is now a record of its own, and krateo.audit.denial_reason
-      # says why. authn owns each meaning. The seven reasons, and only they, are
+      # says why. authn owns each meaning. The eight reasons, and only they, are
       # written on a sign-in or an exchange: krateo.action is one of
       # audit.SignInActions (authn.login.basic, .ldap, .oidc, .oauth,
       # .serviceaccount, authn.stepup.oidc, token.exchange, grant.exchange), or
@@ -1510,6 +1525,11 @@ keys:
       #   the caller is known, and the record has an actor as usual.
       #   policy_refused: a policy refused the sign-in; the record carries the
       #   policy's code in krateo.audit.policy_code.
+      #   sign_in_method_not_allowed (authn#255): the account is known and the
+      #   way it signed in is not one the policy admits; the caller is known,
+      #   and the record carries password in
+      #   krateo.audit.authentication.methods. insufficient_assurance, which
+      #   exists already, may also be written on authn.login.*.
       # CALLER UNKNOWN: with bad_credentials, unknown_account,
       # ambiguous_account, code_rejected and id_token_rejected no one was
       # identified. user.name, user.roles, krateo.audit.actor_class,
@@ -1519,7 +1539,7 @@ keys:
       # caller_known; audit.CallerUnknownReasons lists the five).
       # subject_token_invalid and subject_token_expired, which exist already,
       # stay valid both ways.
-      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy, grant_not_found, grant_expired, grant_revoked, grant_not_active, grant_not_approved, requester_mismatch, credential_grant_mismatch, bad_credentials, unknown_account, ambiguous_account, code_rejected, id_token_rejected, account_disabled, policy_refused], not_when: sign_in_reason_off_action}
+      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy, grant_not_found, grant_expired, grant_revoked, grant_not_active, grant_not_approved, requester_mismatch, credential_grant_mismatch, bad_credentials, unknown_account, ambiguous_account, code_rejected, id_token_rejected, account_disabled, policy_refused, sign_in_method_not_allowed], not_when: sign_in_reason_off_action}
       gateway: not_applicable
       # The group service's refusals (v0.25.0), the action writer's. A refusal
       # is ONE record: record_phase result, outcome denied, no intent.
@@ -1805,6 +1825,40 @@ keys:
       value below it is out-of-range.
     writers:
       request: {level: conditional, when: another krateo.audit.repeated key is present, check: repeated}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+
+  # v0.26.0 (authn#255): how a person proved who they are at a sign-in.
+  - name: krateo.audit.authentication.methods
+    go: AuthenticationMethods
+    type: string[]
+    semconv: none
+    format: authentication_method
+    only_when: methods_allowed
+    description: >-
+      The ways a person proved who they are at this sign-in: a list of
+      password, otp, security_key, external_idp and external_second_factor,
+      each at most once (a repeated value is reported duplicate). Optional:
+      absent means not stated, which is no gap and has no marker. It is never
+      derived from the assurance level. password: the account's password was
+      checked. otp: a one-time code was checked. security_key: a WebAuthn
+      credential was used, whatever it is, a hardware key, one on the device
+      or one synchronised in software; the value says nothing about hardware.
+      external_idp: the person signed in through the customer's own identity
+      system; it says nothing about a factor. external_second_factor: that
+      system also confirmed a second factor and our identity provider vouches
+      for it; which one is not known. external_idp and external_second_factor
+      may stand together, and each together with otp or security_key. A proven
+      second factor is otp, security_key or external_second_factor;
+      external_idp or password alone is not one. Allowed on authn.login.* and
+      authn.stepup.oidc, on a success and on a refusal whose caller is known
+      (including sign_in_method_not_allowed, which carries password); forbidden
+      while the caller is unknown and on a summary of repeated attempts. A
+      service account's login leaves it out: the action says it already.
+    writers:
+      request: optional
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable

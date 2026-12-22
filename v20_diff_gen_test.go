@@ -60,7 +60,7 @@ const diffClientKey = "krateo.request.client_address"
 // reason; their names are written out so this file compiles against v0.24.0.
 var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.group.member_count",
 	// v0.26.0: the refused sign-ins' keys.
-	"krateo.audit.policy_code", "krateo.audit.repeated.count", "krateo.audit.repeated.first_time_unix_nano", "krateo.audit.repeated.last_time_unix_nano"}
+	"krateo.audit.authentication.methods", "krateo.audit.policy_code", "krateo.audit.repeated.count", "krateo.audit.repeated.first_time_unix_nano", "krateo.audit.repeated.last_time_unix_nano"}
 
 // diffUsesNewAction reports whether the record is one of the two exchanges,
 // whose success the release makes stricter (the audience, the approver).

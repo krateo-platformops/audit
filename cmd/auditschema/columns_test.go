@@ -101,6 +101,7 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyAffectedUserUID:   attribute.StringValue("00000000-0000-4000-8000-0000000000cc"),
 	audit.KeyGroupMemberCount:  attribute.Int64Value(3),
 	audit.KeyPolicyCode:        attribute.StringValue("password-policy"),
+	audit.KeyAuthenticationMethods: attribute.StringSliceValue([]string{"password", "otp"}),
 	audit.KeyRepeatedCount:     attribute.Int64Value(4),
 	audit.KeyRepeatedFirstTime: attribute.Int64Value(1700000000000000000),
 	audit.KeyRepeatedLastTime:  attribute.Int64Value(1700000060000000000),

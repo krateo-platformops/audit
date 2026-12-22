@@ -52,7 +52,7 @@ func TestSignIn_HelpersListWhatTheSchemaSays(t *testing.T) {
 	if got, want := CallerUnknownReasons(), []string{"bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected"}; !slices.Equal(got, want) {
 		t.Errorf("CallerUnknownReasons() = %v", got)
 	}
-	if got, want := SignInReasons(), []string{"bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused"}; !slices.Equal(got, want) {
+	if got, want := SignInReasons(), []string{"bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused", "sign_in_method_not_allowed"}; !slices.Equal(got, want) {
 		t.Errorf("SignInReasons() = %v", got)
 	}
 	if got, want := SignInActions(), []string{"authn.login.basic", "authn.login.ldap", "authn.login.oidc", "authn.login.oauth", "authn.login.serviceaccount", "authn.stepup.oidc", "token.exchange", "grant.exchange"}; !slices.Equal(got, want) {
@@ -73,7 +73,7 @@ func TestSignIn_HelpersListWhatTheSchemaSays(t *testing.T) {
 	}
 }
 
-// Every one of the seven reasons, on every one of the eight actions, conforms.
+// Every one of the eight reasons, on every one of the eight actions, conforms.
 func TestSignIn_EveryReasonOnEveryActionConforms(t *testing.T) {
 	for _, a := range SignInActions() {
 		for _, r := range SignInReasons() {
@@ -411,4 +411,79 @@ func requestDenialReasons(t *testing.T) []string {
 	}
 	t.Fatal("no denial_reason key")
 	return nil
+}
+
+// authn#255: krateo.audit.authentication.methods, the ways a person proved who
+// they are.
+func TestSignIn_Methods(t *testing.T) {
+	m := func(v ...string) attribute.KeyValue { return attribute.StringSlice(KeyAuthenticationMethods, v) }
+	success := func(action string, methods ...string) []attribute.KeyValue {
+		r := with(without(signInRec(action, DenialReasonAccountDisabled), KeyDenialReason, KeyHTTPStatusCode),
+			attribute.String(KeyOutcome, OutcomeSuccess), attribute.String(KeyLegacyOutcome, OutcomeSuccess))
+		if len(methods) > 0 {
+			r = with(r, m(methods...))
+		}
+		return r
+	}
+	if got := MethodsActions(); !slices.Equal(got, []string{"authn.login.basic", "authn.login.ldap", "authn.login.oidc", "authn.login.oauth", "authn.login.serviceaccount", "authn.stepup.oidc"}) {
+		t.Errorf("MethodsActions() = %v", got)
+	}
+	// good: on a success of each action, any of the five values, together as the schema allows
+	for _, a := range MethodsActions() {
+		for _, ms := range [][]string{{"password"}, {"password", "otp"}, {"security_key"}, {"external_idp"}, {"external_idp", "external_second_factor"},
+			{"external_second_factor", "otp"}, {"external_idp", "security_key"}, {"password", "security_key"}} {
+			if got := Check(WriterRequest, success(a, ms...)); len(got) != 0 {
+				t.Errorf("%s with %v: %v", a, ms, got)
+			}
+		}
+		// absent is not stated: no gap
+		if got := Check(WriterRequest, success(a)); len(got) != 0 {
+			t.Errorf("%s with no methods: %v", a, got)
+		}
+	}
+	// bad: a value outside the five, a repeated value, an empty list
+	for _, bad := range [][]string{{"passkey"}, {"password", "Password"}, {""}, {"password,otp"}} {
+		if got := Check(WriterRequest, success(ActionAuthnLoginBasic, bad...)); !has(got, vio(KeyAuthenticationMethods, ReasonBadFormat)) && !has(got, vio(KeyAuthenticationMethods, ReasonEmpty)) {
+			t.Errorf("methods %q conform: %v", bad, got)
+		}
+	}
+	if got := Check(WriterRequest, success(ActionAuthnLoginBasic, "password", "otp", "password")); !has(got, vio(KeyAuthenticationMethods, ReasonDuplicate)) {
+		t.Errorf("a repeated value: %v", got)
+	}
+	if got := Check(WriterRequest, with(success(ActionAuthnLoginBasic), attribute.StringSlice(KeyAuthenticationMethods, nil))); len(got) == 0 {
+		t.Error("an empty list conforms")
+	}
+	// the refusal of a known caller, password included
+	deniedKnown := with(signInRec(ActionAuthnLoginBasic, DenialReasonSignInMethodNotAllowed), m("password"))
+	if got := Check(WriterRequest, deniedKnown); len(got) != 0 {
+		t.Errorf("sign_in_method_not_allowed with password: %v", got)
+	}
+	// the mutation: forbidden while the caller is unknown, and on a summary
+	for _, r := range CallerUnknownReasons() {
+		if got := Check(WriterRequest, with(signInRec(ActionAuthnLoginBasic, r), m("password"))); !has(got, vio(KeyAuthenticationMethods, ReasonUnexpected)) {
+			t.Errorf("%s with methods: %v", r, got)
+		}
+	}
+	if got := Check(WriterRequest, with(summaryRec(ActionAuthnLoginBasic, DenialReasonAccountDisabled), m("password"))); !has(got, vio(KeyAuthenticationMethods, ReasonUnexpected)) {
+		t.Errorf("a summary with methods: %v", got)
+	}
+	// and on any other action, and on a service account's login the field is allowed but left out by the writer
+	for _, a := range []string{"call", "token.exchange", "grant.exchange", "authn.delegate"} {
+		if got := Check(WriterRequest, with(signInRec(a, DenialReasonAccountDisabled), m("password"))); !has(got, vio(KeyAuthenticationMethods, ReasonUnexpected)) {
+			t.Errorf("%s with methods: %v", a, got)
+		}
+	}
+	if got := Check(WriterGateway, with(baseRecord(WriterGateway), m("password"))); !has(got, vio(KeyAuthenticationMethods, ReasonNotForWriter)) {
+		t.Errorf("the gateway writer's methods: %v", got)
+	}
+	// a further value is one edit of the pattern: every value the validator knows is the schema's
+	for _, v := range []string{"password", "otp", "security_key", "external_idp", "external_second_factor"} {
+		if !ValidAuthenticationMethod(v) {
+			t.Errorf("%s is not a method", v)
+		}
+	}
+	// insufficient_assurance, which exists already, is allowed on a login and needs no action binding
+	if got := Check(WriterRequest, with(signInRec(ActionAuthnLoginBasic, DenialReasonInsufficientAssurance), m("password"))); len(got) != 0 {
+		t.Errorf("insufficient_assurance on a login: %v", got)
+	}
 }

@@ -33,14 +33,26 @@ const (
 var callerUnknownReasons = []string{DenialReasonBadCredentials, DenialReasonUnknownAccount, DenialReasonAmbiguousAccount,
 	DenialReasonCodeRejected, DenialReasonIdTokenRejected}
 
-// signInReasons are the seven denial reasons v0.26.0 adds for a refused
+// signInReasons are the eight denial reasons v0.26.0 adds for a refused
 // sign-in: the five with an unknown caller, then account_disabled (the caller
-// is known) and policy_refused (it carries krateo.audit.policy_code).
-var signInReasons = append(slices.Clone(callerUnknownReasons), DenialReasonAccountDisabled, DenialReasonPolicyRefused)
+// is known), policy_refused (it carries krateo.audit.policy_code) and
+// sign_in_method_not_allowed (the caller is known).
+var signInReasons = append(slices.Clone(callerUnknownReasons), DenialReasonAccountDisabled, DenialReasonPolicyRefused, DenialReasonSignInMethodNotAllowed)
 
 // signInActions are the krateo.action values that may carry a sign-in reason.
 var signInActions = []string{ActionAuthnLoginBasic, ActionAuthnLoginLDAP, ActionAuthnLoginOIDC, ActionAuthnLoginOAuth,
 	ActionAuthnLoginServiceAccount, ActionAuthnStepupOIDC, ActionTokenExchange, ActionGrantExchange}
+
+// methodsActions are the krateo.action values that may carry
+// krateo.audit.authentication.methods: authn's logins and OIDC step-up.
+var methodsActions = []string{ActionAuthnLoginBasic, ActionAuthnLoginLDAP, ActionAuthnLoginOIDC, ActionAuthnLoginOAuth,
+	ActionAuthnLoginServiceAccount, ActionAuthnStepupOIDC}
+
+// MethodsActions returns the krateo.action values that may carry
+// krateo.audit.authentication.methods (v0.26.0, authn#255): the five logins and
+// the OIDC step-up. The key is also forbidden while the caller is unknown and on
+// a summary of repeated attempts (the condition methods_allowed).
+func MethodsActions() []string { return slices.Clone(methodsActions) }
 
 // CallerUnknownReasons returns the denial reasons of a refused sign-in whose
 // caller was never identified (v0.26.0): bad_credentials, unknown_account,
@@ -51,8 +63,9 @@ var signInActions = []string{ActionAuthnLoginBasic, ActionAuthnLoginLDAP, Action
 // them: its caller is known. The condition is caller_known.
 func CallerUnknownReasons() []string { return slices.Clone(callerUnknownReasons) }
 
-// SignInReasons returns the seven denial reasons v0.26.0 adds for a refused
-// sign-in: CallerUnknownReasons, then account_disabled and policy_refused.
+// SignInReasons returns the eight denial reasons v0.26.0 adds for a refused
+// sign-in: CallerUnknownReasons, then account_disabled, policy_refused and
+// sign_in_method_not_allowed (the caller is known).
 // They are written on a record whose krateo.action is one of SignInActions;
 // on any other action Check reports the reason unexpected.
 func SignInReasons() []string { return slices.Clone(signInReasons) }
@@ -61,6 +74,17 @@ func SignInReasons() []string { return slices.Clone(signInReasons) }
 // reason: the six of authn's logins and step-up, token.exchange and
 // grant.exchange (v0.26.0).
 func SignInActions() []string { return slices.Clone(signInActions) }
+
+// validMethods reports whether every element is of format authentication_method
+// and none repeats.
+func validMethods(methods []string) bool {
+	for i, m := range methods {
+		if !ValidAuthenticationMethod(m) || slices.Contains(methods[:i], m) {
+			return false
+		}
+	}
+	return true
+}
 
 // repeatedPrefix is the prefix of the three keys of a summary of repeated
 // attempts.

@@ -1262,6 +1262,12 @@ Additive: every record valid in v0.25.0 stays valid.
 - **The account.** Only with `bad_credentials`, `AffectedUser` is the
   account's name as stored and `AffectedUserUID` its id when it has one.
   Never what was typed, and never anything derived from it.
+- **Methods.** `Event.AuthenticationMethods` is
+  `krateo.audit.authentication.methods` (a list, each value once, of
+  `password`, `otp`, `security_key`, `external_idp`, `external_second_factor`)
+  on a login or step-up of a known caller, or leave it out (not stated, no
+  gap). `external_idp` says nothing about a factor; a proven second factor is
+  `otp`, `security_key` or `external_second_factor`.
 - **Policy.** `policy_refused` needs `Event.PolicyCode`
   (`audit.ValidPolicyCode`: 1 to 63 of `a-z`, `0-9`, `-`); no other reason
   carries it.

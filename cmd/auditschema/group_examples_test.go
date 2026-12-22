@@ -80,7 +80,7 @@ const signInScope = "github.com/krateo-platformops/authn/audit"
 // as OTLP JSON: each file conforms for the request writer under authn's scope.
 func TestRefusedSignInExamplesConform(t *testing.T) {
 	files, err := filepath.Glob("../../examples/refused-sign-ins/*.json")
-	if err != nil || len(files) != 6 {
+	if err != nil || len(files) != 8 {
 		t.Fatalf("%d example files, %v", len(files), err)
 	}
 	for _, f := range files {

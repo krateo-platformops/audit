@@ -144,6 +144,12 @@ var formatCases = map[string][]struct {
 		{"", false}, {strings.Repeat("a", 64), false}, {"Password-Policy", false}, {"password_policy", false}, {"password policy", false},
 		{"password.policy", false}, {"a/b", false}, {"p\u00e9", false}, {"a\n", false}, {"a\x00", false}, {" a", false}, {"a ", false},
 	},
+	// v0.26.0 (authn#255): one sign-in method.
+	FormatAuthenticationMethod: {
+		{"password", true}, {"otp", true}, {"security_key", true}, {"external_idp", true}, {"external_second_factor", true},
+		{"", false}, {"Password", false}, {"passkey", false}, {"external", false}, {"password ", false}, {" otp", false}, {"otp\n", false},
+		{"password,otp", false}, {"security-key", false}, {"external_idp_x", false},
+	},
 	// v0.19.0: an IP address.
 	FormatIPAddress: {
 		{"10.0.0.1", true}, {"203.0.113.7", true}, {"2001:db8::1", true}, {"::1", true}, {"::ffff:10.0.0.1", true},

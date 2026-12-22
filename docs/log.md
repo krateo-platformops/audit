@@ -13,10 +13,12 @@ timestamp: 2026-12-22T00:00:00Z
   the authentication service. Every record valid in v0.25.0 stays valid (the
   corpus of `testdata/v0.25.0`, `TestDifferential_V0250`, and the older ones);
   a record that names none of the new reasons or keys is checked as before.
-  - Seven denial reasons of the request writer: `bad_credentials`,
+  - Eight denial reasons of the request writer: `bad_credentials`,
     `unknown_account`, `ambiguous_account`, `code_rejected`,
-    `id_token_rejected`, `account_disabled`, `policy_refused`
-    (`audit.SignInReasons`). They are bound to the eight actions that may
+    `id_token_rejected`, `account_disabled`, `policy_refused`,
+    `sign_in_method_not_allowed` (`audit.SignInReasons`; the caller is known
+    with the last three). `insufficient_assurance`, which exists already, may
+    also be written on `authn.login.*`. They are bound to the eight actions that may
     carry them (`audit.SignInActions`: `authn.login.basic`, `.ldap`, `.oidc`,
     `.oauth`, `.serviceaccount`, `authn.stepup.oidc`, `token.exchange`,
     `grant.exchange`): on any other action, or on a record with no action,
@@ -56,11 +58,28 @@ timestamp: 2026-12-22T00:00:00Z
     conditions `caller_known` and `individual`): on every other record they
     are required and marked as before. `krateo.audit.actor_class` has the
     condition `caller_known` for the request writer.
+  - `krateo.audit.authentication.methods` (authn#255): a list, each value at
+    most once (a repeat is `duplicate`), of `password`, `otp`, `security_key`
+    (every WebAuthn credential, not only hardware), `external_idp` (signed in
+    through the customer's own identity system: says nothing about a factor)
+    and `external_second_factor` (that system also confirmed a second factor
+    and ours vouches for it; which one is not known). `external_idp` and
+    `external_second_factor` may stand together, and each with `otp` or
+    `security_key`. A proven second factor is `otp`, `security_key` or
+    `external_second_factor`; `external_idp` or `password` alone is not one.
+    Optional (absent means not stated: no gap, no marker; never derived from
+    the assurance level); allowed on `authn.login.*` and `authn.stepup.oidc`
+    (`audit.MethodsActions`), on a success and on a refusal with a known
+    caller (`sign_in_method_not_allowed` carries `password`), forbidden while
+    the caller is unknown and on a summary. A service account's login leaves
+    it out. The values are the pattern of the format `authentication_method`:
+    a further value is one edit there.
   - These records carry no object, only the path, as `token.exchange` does;
     that is how the writers write them, not a rule `Check` enforces.
   - Examples: `examples/refused-sign-ins/*.json` (a wrong password, an unknown
     account, a rejected ID token, a disabled account, a policy refusal, a
-    summary) as OTLP export requests naming the scope
+    summary, an administrator with password and otp, a sign-in through the
+    customer's identity system with its second factor) as OTLP export requests naming the scope
     `github.com/krateo-platformops/authn/audit` (writer class `request`).
   - The rule that the last time is not before the first is checked by hand in
     `Check` and has no SQL form (as `less_than`).

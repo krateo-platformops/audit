@@ -26,6 +26,8 @@ go run ./cmd/auditschema check -writer request < examples/refused-sign-ins/wrong
 | `id-token-rejected.json` | `id_token_rejected`: an identity provider's ID token did not verify; the caller is unknown |
 | `disabled-account.json` | `account_disabled`: the account was identified, so the record has its actor as usual |
 | `policy-refusal.json` | `policy_refused`: a policy refused the sign-in; `krateo.audit.policy_code` names the policy (1 to 63 of `[a-z0-9-]`) |
+| `admin-password-otp.json` | an administrator's sign-in that succeeded, with `authentication.methods` `password` and `otp`: a proven second factor |
+| `external-idp-second-factor.json` | a sign-in through the customer's identity system with `external_idp` and `external_second_factor`: the system also confirmed a second factor |
 | `summary.json` | the summary of repeated attempts: `krateo.audit.repeated.count`, `.first_time_unix_nano` and `.last_time_unix_nano`; no address, no user agent, no URI, no session and no target, and none of them a gap |
 
 The first attempt of a group of repeated refusals has a record of its own (one

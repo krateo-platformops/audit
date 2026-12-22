@@ -222,6 +222,27 @@ const (
 	// before krateo.audit.repeated.first_time_unix_nano: a value below it is
 	// out-of-range.
 	KeyRepeatedLastTime = "krateo.audit.repeated.last_time_unix_nano"
+	// KeyAuthenticationMethods is "krateo.audit.authentication.methods". The ways a
+	// person proved who they are at this sign-in: a list of password, otp,
+	// security_key, external_idp and external_second_factor, each at most once (a
+	// repeated value is reported duplicate). Optional: absent means not stated,
+	// which is no gap and has no marker. It is never derived from the assurance
+	// level. password: the account's password was checked. otp: a one-time code
+	// was checked. security_key: a WebAuthn credential was used, whatever it is, a
+	// hardware key, one on the device or one synchronised in software; the value
+	// says nothing about hardware. external_idp: the person signed in through the
+	// customer's own identity system; it says nothing about a factor.
+	// external_second_factor: that system also confirmed a second factor and our
+	// identity provider vouches for it; which one is not known. external_idp and
+	// external_second_factor may stand together, and each together with otp or
+	// security_key. A proven second factor is otp, security_key or
+	// external_second_factor; external_idp or password alone is not one. Allowed on
+	// authn.login.* and authn.stepup.oidc, on a success and on a refusal whose
+	// caller is known (including sign_in_method_not_allowed, which carries
+	// password); forbidden while the caller is unknown and on a summary of repeated
+	// attempts. A service account's login leaves it out: the action says it
+	// already.
+	KeyAuthenticationMethods = "krateo.audit.authentication.methods"
 	// KeyAuthorizationKey is "krateo.audit.authorization_key". The
 	// authorization-bearing annotation or label a controller declined to overwrite
 	// (krateo.audit.denial_reason kept_existing_value), as <kind>:<key>, e.g.
@@ -870,6 +891,9 @@ const (
 	// DenialReasonPolicyRefused is "policy_refused", a krateo.audit.denial_reason
 	// value of writer request.
 	DenialReasonPolicyRefused = "policy_refused"
+	// DenialReasonSignInMethodNotAllowed is "sign_in_method_not_allowed", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonSignInMethodNotAllowed = "sign_in_method_not_allowed"
 	// DenialReasonGroupProtected is "group_protected", a
 	// krateo.audit.denial_reason value of writer action.
 	DenialReasonGroupProtected = "group_protected"
@@ -1066,6 +1090,11 @@ const (
 	// `[a-z0-9-]`. A format, not a vocabulary: the component that applies the
 	// policy chooses the code, and the schema does not list them. Never free text.
 	FormatPolicyCode = "policy_code"
+	// FormatAuthenticationMethod is the format "authentication_method": one way a
+	// person proved who they are at a sign-in: password, otp, security_key,
+	// external_idp or external_second_factor. A closed set kept as a pattern, so
+	// that a further value is one edit of the pattern.
+	FormatAuthenticationMethod = "authentication_method"
 	// FormatK8sNameSegment is the format "k8s_name_segment": the name of a
 	// Kubernetes object as a URL path segment: 1 to 253 of `[A-Za-z0-9._:@=+,~-]`,
 	// starting with a letter or digit. It admits what RBAC and other names carry
@@ -1124,7 +1153,7 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatPolicyCode, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatPolicyCode, FormatAuthenticationMethod, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
@@ -1139,6 +1168,7 @@ var formatPatterns = map[string]*regexp.Regexp{
 	FormatPrintableText:  regexp.MustCompile("^[^\\x00-\\x1f\\x7f-\\x9f\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2060}-\\x{2064}\\x{2066}-\\x{2069}\\x{feff}]{1,1000}$"),
 	FormatProviderToken:  regexp.MustCompile("^[a-z][a-z0-9-]{0,62}$"),
 	FormatPolicyCode:     regexp.MustCompile("^[a-z0-9-]{1,63}$"),
+	FormatAuthenticationMethod: regexp.MustCompile("^(password|otp|security_key|external_idp|external_second_factor)$"),
 	FormatK8sNameSegment: regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:@=+,~-]{0,252}$"),
 	FormatDNSLabel:       regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
 	FormatK8sNamespace:   regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
@@ -1238,6 +1268,12 @@ func ValidProviderToken(s string) bool { return ValidFormat(FormatProviderToken,
 // list them. Never free text.
 func ValidPolicyCode(s string) bool { return ValidFormat(FormatPolicyCode, s) }
 
+// ValidAuthenticationMethod reports whether s is of format authentication_method, as Check enforces it:
+// one way a person proved who they are at a sign-in: password, otp,
+// security_key, external_idp or external_second_factor. A closed set kept as a
+// pattern, so that a further value is one edit of the pattern.
+func ValidAuthenticationMethod(s string) bool { return ValidFormat(FormatAuthenticationMethod, s) }
+
 // ValidK8sNameSegment reports whether s is of format k8s_name_segment, as Check enforces it:
 // the name of a Kubernetes object as a URL path segment: 1 to 253 of
 // `[A-Za-z0-9._:@=+,~-]`, starting with a letter or digit. It admits what RBAC
@@ -1323,6 +1359,7 @@ var formatValidators = map[string]func(string) bool{
 	FormatGroupPath:          ValidGroupPath,
 	FormatProviderToken:      ValidProviderToken,
 	FormatPolicyCode:         ValidPolicyCode,
+	FormatAuthenticationMethod: ValidAuthenticationMethod,
 	FormatK8sNameSegment:     ValidK8sNameSegment,
 	FormatIPAddress:          ValidIPAddress,
 	FormatCanonicalIPAddress: ValidCanonicalIPAddress,
@@ -1494,15 +1531,21 @@ const (
 	CondAccountNamed Condition = "account_named"
 	// CondPolicyRefused: krateo.audit.denial_reason is policy_refused.
 	CondPolicyRefused Condition = "policy_refused"
-	// CondSignInReasonOffAction: krateo.audit.denial_reason is one of the seven
+	// CondSignInReasonOffAction: krateo.audit.denial_reason is one of the eight
 	// sign-in reasons (audit.SignInReasons: bad_credentials, unknown_account,
 	// ambiguous_account, code_rejected, id_token_rejected, account_disabled,
-	// policy_refused) and krateo.action is not one of the actions that may carry
-	// them (audit.SignInActions: authn.login.basic, authn.login.ldap,
-	// authn.login.oidc, authn.login.oauth, authn.login.serviceaccount,
-	// authn.stepup.oidc, token.exchange, grant.exchange), or the record has no
-	// krateo.action.
+	// policy_refused, sign_in_method_not_allowed) and krateo.action is not one of
+	// the actions that may carry them (audit.SignInActions: authn.login.basic,
+	// authn.login.ldap, authn.login.oidc, authn.login.oauth,
+	// authn.login.serviceaccount, authn.stepup.oidc, token.exchange,
+	// grant.exchange), or the record has no krateo.action.
 	CondSignInReasonOffAction Condition = "sign_in_reason_off_action"
+	// CondMethodsAllowed: krateo.audit.authentication.methods may be written:
+	// krateo.action is authn.login.basic, authn.login.ldap, authn.login.oidc,
+	// authn.login.oauth, authn.login.serviceaccount or authn.stepup.oidc
+	// (audit.MethodsActions), the caller is known (caller_known) and the record is
+	// one attempt (individual).
+	CondMethodsAllowed Condition = "methods_allowed"
 	// CondGrantUnread: krateo.audit.denial_reason is grant_claim_invalid,
 	// audience_missing or audience_mismatch: the refusal came before the verified
 	// token named a grant, so the record has no grant to name. delegation_refused
@@ -1658,7 +1701,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondGrantUnread, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondGrantUnread, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -2281,7 +2324,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "Why the writer itself refused, on a denied record only: one of the closed values its writer class declares, never free text. The caller's answer can stay opaque while the audit reader gets the reason. Optional: a denied record without it conforms. A writer class with no declared value cannot write it.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, NotWhen: CondSignInReasonOffAction, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", "grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch", "bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused"}},
+			WriterRequest:    {Level: LevelOptional, NotWhen: CondSignInReasonOffAction, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", "grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch", "bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused", "sign_in_method_not_allowed"}},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional, Values: []string{"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"}},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
@@ -2412,6 +2455,32 @@ var schemaKeys = []KeySpec{
 		Description:    "When the last of the attempts this summary stands for was made, Unix nanoseconds. Not before krateo.audit.repeated.first_time_unix_nano: a value below it is out-of-range.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "another krateo.audit.repeated key is present", Check: CondRepeated},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyAuthenticationMethods,
+		Type:           TypeStringSlice,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "authentication_method",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondMethodsAllowed,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The ways a person proved who they are at this sign-in: a list of password, otp, security_key, external_idp and external_second_factor, each at most once (a repeated value is reported duplicate). Optional: absent means not stated, which is no gap and has no marker. It is never derived from the assurance level. password: the account's password was checked. otp: a one-time code was checked. security_key: a WebAuthn credential was used, whatever it is, a hardware key, one on the device or one synchronised in software; the value says nothing about hardware. external_idp: the person signed in through the customer's own identity system; it says nothing about a factor. external_second_factor: that system also confirmed a second factor and our identity provider vouches for it; which one is not known. external_idp and external_second_factor may stand together, and each together with otp or security_key. A proven second factor is otp, security_key or external_second_factor; external_idp or password alone is not one. Allowed on authn.login.* and authn.stepup.oidc, on a success and on a refusal whose caller is known (including sign_in_method_not_allowed, which carries password); forbidden while the caller is unknown and on a summary of repeated attempts. A service account's login leaves it out: the action says it already.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelOptional},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},

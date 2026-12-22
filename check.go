@@ -249,6 +249,13 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 			out = append(out, Violation{Key: spec.Name, Reason: ReasonOutOfRange})
 		}
 	}
+	// The sign-in methods are a list without repetition (v0.26.0): a value
+	// twice is reported duplicate.
+	if m, ok := present[KeyAuthenticationMethods]; ok && hasType(TypeStringSlice, m) {
+		if l := stringList(m); len(slices.Compact(slices.Sorted(slices.Values(l)))) != len(l) {
+			out = append(out, Violation{Key: KeyAuthenticationMethods, Reason: ReasonDuplicate})
+		}
+	}
 	// A summary of repeated attempts ends no earlier than it begins (v0.26.0):
 	// the last attempt is not before the first. Not below, so equal is valid (a
 	// summary of one attempt); less_than is strict, so this is its own rule.
@@ -467,6 +474,8 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return strOf(present, KeyDenialReason) == DenialReasonPolicyRefused, true
 	case CondSignInReasonOffAction:
 		return signInOffAction(present), true
+	case CondMethodsAllowed:
+		return actionIs(present, methodsActions...) && !callerUnknown(present) && !present.HasPrefix(repeatedPrefix), true
 	case CondPublicActor:
 		c, ok := present.Get(KeyActorClass)
 		return ok && c.Type() == attribute.STRING && c.AsString() == string(ClassPublic), true

@@ -480,6 +480,11 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 		rows = append(rows, []attribute.KeyValue{kv}, []attribute.KeyValue{kv, s(audit.KeyDenialReason, audit.DenialReasonBadCredentials)},
 			[]attribute.KeyValue{repeated[i], repeated[(i+1)%3]})
 	}
+	// methods_allowed also decides on the repeated keys, beside a login action.
+	for _, a := range audit.MethodsActions() {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, a), repeated[0]},
+			[]attribute.KeyValue{s(audit.KeyAction, a), s(audit.KeyDenialReason, audit.DenialReasonSignInMethodNotAllowed)})
+	}
 	rows = append(rows, repeated, append(slices.Clone(repeated), s(audit.KeyOutcome, audit.OutcomeDenied)),
 		[]attribute.KeyValue{s("krateo.audit.repeated", "x")}) // a key that only shares a part of the prefix is no repeated key
 	for _, v := range append([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave, "call"}, audit.CRMActions()...) {
