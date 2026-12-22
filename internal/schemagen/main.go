@@ -1014,7 +1014,7 @@ const (
 const (
 {{- range .Conditions}}
 	{{doc (printf "%s:" .Go) .Description}}
-	{{.Go}} Condition = {{q .ID}}
+	{{.Go}} Condition = {{q .ID}}{{nosec .Go}}
 {{- end}}
 )
 

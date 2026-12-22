@@ -1855,10 +1855,10 @@ const (
 	CondIDPAccount Condition = "idp_account"
 	// CondIDPCredential: krateo.action is idp.account.credential_set or
 	// idp.account.credential_removed.
-	CondIDPCredential Condition = "idp_credential"
+	CondIDPCredential Condition = "idp_credential" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// CondIDPCredentialSucceeded: krateo.action is idp.account.credential_set or
 	// idp.account.credential_removed and krateo.audit.outcome is success.
-	CondIDPCredentialSucceeded Condition = "idp_credential_succeeded"
+	CondIDPCredentialSucceeded Condition = "idp_credential_succeeded" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// CondIDPAccountSucceeded: krateo.action is one of the account actions of an
 	// identity provider (idp_account) and krateo.audit.outcome is success.
 	CondIDPAccountSucceeded Condition = "idp_account_succeeded"

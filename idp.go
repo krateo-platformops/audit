@@ -20,9 +20,9 @@ const (
 	// ActionIDPSignout: a person signed out.
 	ActionIDPSignout = "idp.signout"
 	// ActionIDPCredentialSet: a credential of an account was set or changed.
-	ActionIDPCredentialSet = "idp.account.credential_set"
+	ActionIDPCredentialSet = "idp.account.credential_set" // #nosec G101 -- a name this schema declares, never a credential
 	// ActionIDPCredentialRemoved: a credential of an account was removed.
-	ActionIDPCredentialRemoved = "idp.account.credential_removed"
+	ActionIDPCredentialRemoved = "idp.account.credential_removed" // #nosec G101 -- a name this schema declares, never a credential
 	// ActionIDPResetRequested: a reset of an account's credential was asked
 	// for. Anybody can ask, so the record has no actor.
 	ActionIDPResetRequested = "idp.account.reset_requested"
@@ -73,12 +73,12 @@ func IdentityProviderAdminActions() []string { return slices.Clone(idpAdminActio
 // krateo.audit.credential.type): a closed set, with CredentialTypeOther for
 // whatever a reader does not know.
 const (
-	CredentialTypePassword             = "password"
-	CredentialTypeOTP                  = "otp"
-	CredentialTypeWebAuthn             = "webauthn"
-	CredentialTypeWebAuthnPasswordless = "webauthn-passwordless"
-	CredentialTypeRecoveryAuthnCodes   = "recovery-authn-codes"
-	CredentialTypeOther                = "other"
+	CredentialTypePassword             = "password"              // #nosec G101 -- a name this schema declares, never a credential
+	CredentialTypeOTP                  = "otp"                   // #nosec G101 -- a name this schema declares, never a credential
+	CredentialTypeWebAuthn             = "webauthn"              // #nosec G101 -- a name this schema declares, never a credential
+	CredentialTypeWebAuthnPasswordless = "webauthn-passwordless" // #nosec G101 -- a name this schema declares, never a credential
+	CredentialTypeRecoveryAuthnCodes   = "recovery-authn-codes"  // #nosec G101 -- a name this schema declares, never a credential
+	CredentialTypeOther                = "other"                 // #nosec G101 -- a name this schema declares, never a credential
 )
 
 // MaxTimeSkew is how far in the future an Event.Time may be (v0.27.0): a

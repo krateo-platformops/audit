@@ -614,7 +614,8 @@ func TestV27A_ATimeOnAnyOtherWriterIsRefused(t *testing.T) {
 		if err := e2.EmitChecked(context.Background(), ev); errors.Is(err, ErrTimeNotForWriter) {
 			t.Errorf("%q: no time, error %v", w, err)
 		}
-		if !only(t, r2).Timestamp().Equal(idpNow) {
+		rec2 := only(t, r2)
+		if !rec2.Timestamp().Equal(idpNow) {
 			t.Errorf("%q: the time of the call", w)
 		}
 	}
