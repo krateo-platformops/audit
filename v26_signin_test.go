@@ -487,3 +487,34 @@ func TestSignIn_Methods(t *testing.T) {
 		t.Errorf("insufficient_assurance on a login: %v", got)
 	}
 }
+
+// A summary of wrong passwords may name the account, as stored: the group is
+// of one account (everything the summary states is true for all attempts).
+func TestSignIn_SummaryNamesTheAccountWithBadCredentials(t *testing.T) {
+	named := with(summaryRec(ActionAuthnLoginBasic, DenialReasonBadCredentials),
+		attribute.String(KeyAffectedUser, "example-user"),
+		attribute.String(KeyAffectedUserUID, "00000000-0000-4000-8000-0000000000aa"))
+	if got := Check(WriterRequest, named); len(got) != 0 {
+		t.Errorf("a bad_credentials summary naming the account: %v", got)
+	}
+	other := with(summaryRec(ActionAuthnLoginBasic, DenialReasonUnknownAccount), attribute.String(KeyAffectedUser, "example-user"))
+	if got := Check(WriterRequest, other); !has(got, vio(KeyAffectedUser, ReasonUnexpected)) {
+		t.Errorf("an unknown_account summary naming an account: %v", got)
+	}
+}
+
+// authn#258: reserved_group is a request reason of a known caller, treated like
+// system_group and platform_group.
+func TestSignIn_ReservedGroup(t *testing.T) {
+	for _, l := range [][]string{SignInReasons(), CallerUnknownReasons()} {
+		if slices.Contains(l, DenialReasonReservedGroup) {
+			t.Errorf("reserved_group is in %v", l)
+		}
+	}
+	for _, a := range []string{ActionAuthnLoginBasic, ActionAuthnLoginOIDC, ActionAuthnStepupOIDC, "authn.delegate", "call"} {
+		r := with(signInRec(a, DenialReasonAccountDisabled), attribute.String(KeyDenialReason, DenialReasonReservedGroup))
+		if got := Check(WriterRequest, r); len(got) != 0 {
+			t.Errorf("reserved_group on %s: %v", a, got)
+		}
+	}
+}

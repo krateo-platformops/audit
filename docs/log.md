@@ -58,6 +58,16 @@ timestamp: 2026-12-22T00:00:00Z
     conditions `caller_known` and `individual`): on every other record they
     are required and marked as before. `krateo.audit.actor_class` has the
     condition `caller_known` for the request writer.
+  - `reserved_group` (authn#258), a denial reason of the request writer for a
+    known caller who carries a group whose name the installation has reserved,
+    or that is not a full path although the installation requires one. Like
+    `system_group` and `platform_group`: not bound to actions, not in
+    `audit.SignInReasons`, not in `audit.CallerUnknownReasons`; written on
+    `authn.login.*`, `authn.stepup.oidc` and `authn.delegate`.
+  - A summary is grouped so that everything it states is true for all its
+    attempts: the same action, reason and, if it names the account, the same
+    account (`bad_credentials` only); an attempt for another account belongs
+    to another summary.
   - `krateo.audit.authentication.methods` (authn#255): a list, each value at
     most once (a repeat is `duplicate`), of `password`, `otp`, `security_key`
     (every WebAuthn credential, not only hardware), `external_idp` (signed in

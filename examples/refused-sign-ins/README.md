@@ -28,9 +28,9 @@ go run ./cmd/auditschema check -writer request < examples/refused-sign-ins/wrong
 | `policy-refusal.json` | `policy_refused`: a policy refused the sign-in; `krateo.audit.policy_code` names the policy (1 to 63 of `[a-z0-9-]`) |
 | `admin-password-otp.json` | an administrator's sign-in that succeeded, with `authentication.methods` `password` and `otp`: a proven second factor |
 | `external-idp-second-factor.json` | a sign-in through the customer's identity system with `external_idp` and `external_second_factor`: the system also confirmed a second factor |
-| `summary.json` | the summary of repeated attempts: `krateo.audit.repeated.count`, `.first_time_unix_nano` and `.last_time_unix_nano`; no address, no user agent, no URI, no session and no target, and none of them a gap |
+| `summary.json` | the summary of repeated attempts: 41 wrong passwords for one account (`affected_user.name`, as stored): attempts are grouped so that all the summary states is true for every one of them, so an attempt for another account belongs to another summary. `krateo.audit.repeated.count`, `.first_time_unix_nano` and `.last_time_unix_nano`; no address, no user agent, no URI, no session and no target, and none of them a gap |
 
 The first attempt of a group of repeated refusals has a record of its own (one
 of the first five files); the attempts that follow are counted. The count is
 per writer process, so a reader adds the summaries of every process to the
-single records; a crash loses the count not yet written.
+single records; a crash loses the count not yet written. The addresses are in the first attempt's own record: the summary does not say whether the later attempts came from the same address.

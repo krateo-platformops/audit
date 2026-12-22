@@ -69,6 +69,18 @@
                   }
                 },
                 {
+                  "key": "krateo.audit.affected_user.name",
+                  "value": {
+                    "stringValue": "example-user"
+                  }
+                },
+                {
+                  "key": "krateo.audit.affected_user.uid",
+                  "value": {
+                    "stringValue": "00000000-0000-4000-8000-0000000000aa"
+                  }
+                },
+                {
                   "key": "krateo.audit.repeated.count",
                   "value": {
                     "intValue": "41"
