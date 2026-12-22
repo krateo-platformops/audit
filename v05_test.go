@@ -154,7 +154,11 @@ func TestSchema_CauseRefAndDenialReason(t *testing.T) {
 			"subject_not_a_person",                                                 // v0.16.0 (authn#165): /delegate refused a service account's subject token
 			"audience_mismatch",                                                    // v0.17.0 (snowplow#1596): a verified token meant for other recipients
 			"namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", // v0.18.0 (authn#207): namespace-scoped delegation
-			"grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch"}, // the grant exchange (authn#226)
+			"grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch", // the grant exchange (authn#226)
+			// v0.26.0 (authn#254): refused sign-ins.
+			"bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused",
+			"sign_in_method_not_allowed", // v0.26.0 (authn#255)
+			"reserved_group"},            // v0.26.0 (authn#258): a sibling of system_group and platform_group, not a sign-in reason
 		WriterController: {"kept_resource_policy", "kept_existing_value"},
 		// v0.25.0: the group service's refusals.
 		WriterAction: {"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"},                                                                                                                                                  // v0.14.0: kept_existing_value

@@ -58,7 +58,9 @@ const diffClientKey = "krateo.request.client_address"
 
 // diffGroupKeys are the keys of v0.25.0, left out of the draws for the same
 // reason; their names are written out so this file compiles against v0.24.0.
-var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.group.member_count"}
+var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.group.member_count",
+	// v0.26.0: the refused sign-ins' keys.
+	"krateo.audit.authentication.methods", "krateo.audit.policy_code", "krateo.audit.repeated.count", "krateo.audit.repeated.first_time_unix_nano", "krateo.audit.repeated.last_time_unix_nano"}
 
 // diffUsesNewAction reports whether the record is one of the two exchanges,
 // whose success the release makes stricter (the audience, the approver).
@@ -323,6 +325,10 @@ func diffUsesV25(w Writer, attrs []attribute.KeyValue) bool {
 		case "krateo.audit.denial_reason":
 			if w == WriterAction {
 				return true
+			}
+		case "krateo.audit.affected_user.name":
+			if w == WriterRequest {
+				return true // v0.26.0 opens it to the request writer: not-for-writer before, unexpected now
 			}
 		case "krateo.audit.outcome", "outcome":
 			if kv.Value.Emit() == "unknown" {

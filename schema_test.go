@@ -14,9 +14,15 @@ import (
 // generated table, and this list does not.
 func TestSchema_RequiredKeysPerWriter(t *testing.T) {
 	want := map[Writer][]string{
-		WriterRequest: {"event.name", "krateo.audit.schema_version", "user.name", "krateo.action",
-			"krateo.audit.verb", "http.request.method", "krateo.audit.outcome",
-			"krateo.request.uri", "krateo.request.source_ips", "session.id"},
+		// From v0.26.0 the keys that name a caller (user.name) or one attempt's
+		// request (the method, the URI, the source addresses, the session) are
+		// conditional for the request writer, not required outright: a refusal
+		// before any account was identified has no caller, and a summary of
+		// repeated attempts has no request of its own. Check still demands
+		// each of them on a record that is one attempt of a known caller
+		// (TestSignIn_*).
+		WriterRequest: {"event.name", "krateo.audit.schema_version", "krateo.action",
+			"krateo.audit.verb", "krateo.audit.outcome"},
 		WriterGateway: {"event.name", "krateo.audit.schema_version", "user.name", "krateo.action",
 			"krateo.audit.verb", "http.request.method", "krateo.audit.outcome",
 			"server.address", "krateo.request.source_ips", "krateo.audit.gateway.route"},
@@ -73,8 +79,13 @@ func TestSchema_Rulings(t *testing.T) {
 		}
 	}
 	for _, w := range []Writer{WriterRequest, WriterGateway} {
-		if r := ac.Writers[w]; r.Level != LevelConditional || !r.Markable || r.Check != "" {
-			t.Errorf("actor_class for %s = %+v, want conditional on the claim, markable", w, r)
+		// From v0.26.0 the request writer's is checked when the caller is
+		// required: known, and not optional (a refusal before any account was
+		// identified has no class, nor an exchange refused for its subject token
+		// that did not name its caller).
+		wantCheck := map[Writer]Condition{WriterRequest: CondCallerRequired}[w]
+		if r := ac.Writers[w]; r.Level != LevelConditional || !r.Markable || r.Check != wantCheck {
+			t.Errorf("actor_class for %s = %+v, want conditional on the claim, markable, checked %q", w, r, wantCheck)
 		}
 	}
 	// The renames, side by side.
@@ -100,8 +111,17 @@ func TestSchema_Rulings(t *testing.T) {
 	}
 	// Gap a, as ruled: a record is never dropped. user.name is required of
 	// every writer, and markable: a record with no actor is emitted marked.
+	// From v0.26.0 the request writer's is required whenever the caller is known
+	// (a sign-in refused before any account was identified has none).
 	for _, w := range Writers() {
-		if r := get(KeyUserName).Writers[w]; r.Level != LevelRequired || !r.Markable || get(KeyUserName).Marker != "actor" {
+		r := get(KeyUserName).Writers[w]
+		if w == WriterRequest {
+			if r.Level != LevelConditional || r.Check != CondCallerRequired || !r.Markable || get(KeyUserName).Marker != "actor" {
+				t.Errorf("user.name for %s = %+v, want required when the caller is required (known, not optional), and markable as actor", w, r)
+			}
+			continue
+		}
+		if r.Level != LevelRequired || !r.Markable || get(KeyUserName).Marker != "actor" {
 			t.Errorf("user.name for %s = %+v, want required and markable as actor", w, r)
 		}
 	}

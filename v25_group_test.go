@@ -17,6 +17,10 @@ import (
 // are outside the comparison on both sides (v20_diff_gen_test.go).
 func TestDifferential_V0240(t *testing.T) { differentialAgainst(t, "v0.24.0") }
 
+// v0.25.0 wrote the same digests on this corpus as v0.24.0 (it draws nothing
+// the group release changed), so its golden is the same file.
+func TestDifferential_V0250(t *testing.T) { differentialAgainst(t, "v0.25.0") }
+
 // ---------------------------------------------------------------------------
 // v0.25.0: group management for the action writer, and the two phases of a
 // change (intent, result) for the action and controller writers.
@@ -271,11 +275,15 @@ func TestGroup_PersonsID(t *testing.T) {
 	if got := Check(WriterAction, with(groupRec(ActionGroupCreate, RecordPhaseIntent, ""), attribute.String(KeyAffectedUserUID, exampleUID))); !has(got, vio(KeyAffectedUserUID, ReasonUnexpected)) {
 		t.Errorf("uid on group.create: %v", got)
 	}
-	// not for the request, gateway and pam writers
-	for _, w := range []Writer{WriterRequest, WriterGateway, WriterPAM} {
+	// not for the gateway and pam writers; the request writer's (v0.26.0) only on
+	// a bad_credentials refusal, so on any other record it is unexpected
+	for _, w := range []Writer{WriterGateway, WriterPAM} {
 		if got := Check(w, with(baseRecord(w), attribute.String(KeyAffectedUserUID, exampleUID))); !has(got, vio(KeyAffectedUserUID, ReasonNotForWriter)) {
 			t.Errorf("%s: %v", w, got)
 		}
+	}
+	if got := Check(WriterRequest, with(baseRecord(WriterRequest), attribute.String(KeyAffectedUserUID, exampleUID))); !has(got, vio(KeyAffectedUserUID, ReasonUnexpected)) {
+		t.Errorf("request: %v", got)
 	}
 	if k, _ := LookupKey(KeyAffectedUserUID); !k.Identity || k.Asserted {
 		t.Errorf("the person's id is identity data: %+v", k)

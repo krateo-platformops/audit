@@ -17,10 +17,34 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      # schema/v1.yaml is the source of schema_gen.go and docs/schema.md. When they
+      # are stale this prints the whole diff of the generated files and uploads it
+      # as generated.patch, so a contributor applies it with `git apply` instead of
+      # running the generator by hand. The steps below still run on the regenerated
+      # files, so one round shows every other failure too.
+      - name: Generated files are current
+        id: generated
+        run: |
+          go generate ./...
+          git diff --exit-code -- schema_gen.go docs/schema.md > /dev/null && exit 0
+          git diff -- schema_gen.go docs/schema.md > generated.patch
+          cat generated.patch
+          echo "::error::schema_gen.go or docs/schema.md is stale: apply generated.patch (artifact of this run) with git apply"
+          exit 1
+        continue-on-error: true
+      - name: Upload generated.patch
+        if: steps.generated.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated.patch
+          path: generated.patch
       - name: Vet
         run: go vet ./...
       - name: Test (race, coverage)
         run: go test -race -covermode=atomic -coverprofile=coverage.txt ./...
+      - name: Fail when the generated files were stale
+        if: always() && steps.generated.outcome == 'failure'
+        run: exit 1
 
   # The module requires the lowest otel/log it supports. Consumers raise it through
   # MVS, so the package must keep building and passing on the versions they run.
