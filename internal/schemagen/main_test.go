@@ -80,7 +80,7 @@ func TestParse_RefusesABrokenSchema(t *testing.T) {
 		"unknown condition":    {"check: k8s_target}", "check: k8s_targ}", "needs a conditional level and a declared condition"},
 		"when without cond":    {"controller: optional\n      pam: {level: conditional, when: the token carries groups, format: printable_text}\n\n  - name: krateo.audit.actor_class", "controller: {level: optional, when: never}\n      pam: {level: conditional, when: the token carries groups, format: printable_text}\n\n  - name: krateo.audit.actor_class", "`when` goes with, and only with, conditional"},
 		"markable, no marker":  {"action: {level: conditional, when: the token carries groups}", "action: {level: conditional, when: the token carries groups, markable: true}", "markable needs a marker"},
-		"missing writer":       {"    writers: {request: optional, gateway: optional, action: optional, controller: not_applicable, pam: {level: required, markable: true, minimum: 1}}", "    writers: {request: optional, gateway: optional, action: optional, pam: {level: required, markable: true, minimum: 1}}", `no requirement for writer "controller"`},
+		"missing writer":       {"    writers: {request: {level: optional, not_when: repeated}, gateway: optional, action: optional, controller: not_applicable, pam: {level: required, markable: true, minimum: 1}}", "    writers: {request: {level: optional, not_when: repeated}, gateway: optional, action: optional, pam: {level: required, markable: true, minimum: 1}}", `no requirement for writer "controller"`},
 		"asserted outside":     {"    asserted: true\n", "    asserted: false\n", "asserted keys, and only they"},
 		"identity asserted":    {"    asserted: true\n", "    asserted: true\n    identity: true\n", "an asserted key is never identity"},
 		"dangling replacement": {"replaced_by: krateo.audit.outcome", "replaced_by: krateo.audit.result", "is not a current key"},
@@ -141,7 +141,7 @@ func TestParse_RefusesABrokenSchema(t *testing.T) {
 		"less_than itself":                         {"less_than: krateo.audit.client.confirmed_set.count", "less_than: krateo.audit.client.confirmed_set.op", "is not another int key"},
 		"client key not asserted":                  {"    asserted: true\n    values: [portal]\n", "    values: [portal]\n", "asserted keys, and only they, live under the prefixes"},
 		"asserted key outside the prefixes":        {"  - name: krateo.audit.client.requested_at\n", "  - name: krateo.audit.requested_at\n", "asserted keys, and only they, live under the prefixes"},
-		"an asserted key required":                 {"      request: {level: conditional, when: the record carries client provenance, check: client_provenance}\n", "      request: required\n", "an asserted key is never required"},
+		"an asserted key required":                 {"      request: {level: conditional, when: the record carries client provenance, check: client_provenance, not_when: repeated}\n", "      request: required\n", "an asserted key is never required"},
 		"an asserted key marked":                   {"    values: [portal]\n", "    values: [portal]\n    marker: source\n", "an asserted key is never marked and never a target"},
 		// v0.12.0: writer_keys, a writer's own target keys.
 		"writer_keys repeats a shared target key":   {"  writer_keys:\n    request: [url.path]\n", "  writer_keys:\n    request: [server.address]\n", `target: writer "request"'s key "server.address" is unknown or already a target key of every writer`},

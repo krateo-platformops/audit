@@ -9,6 +9,120 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-22**: v0.26.0. Refused sign-ins, class `request`, as agreed with
+  the authentication service. Every record valid in v0.25.0 stays valid (the
+  corpus of `testdata/v0.25.0`, `TestDifferential_V0250`, and the older ones);
+  a record that names none of the new reasons or keys is checked as before.
+  - Eight denial reasons of the request writer: `bad_credentials`,
+    `unknown_account`, `ambiguous_account`, `code_rejected`,
+    `id_token_rejected`, `account_disabled`, `policy_refused`,
+    `sign_in_method_not_allowed` (`audit.SignInReasons`; the caller is known
+    with the last three). `insufficient_assurance`, which exists already, may
+    also be written on `authn.login.*`. They are bound to the eight actions that may
+    carry them (`audit.SignInActions`: `authn.login.basic`, `.ldap`, `.oidc`,
+    `.oauth`, `.serviceaccount`, `authn.stepup.oidc`, `token.exchange`,
+    `grant.exchange`): on any other action, or on a record with no action,
+    `Check` reports the reason `unexpected`. No other denial reason is bound
+    to an action; `subject_token_invalid` and `subject_token_expired` exist
+    already and keep both forms.
+  - A refusal with an unknown caller: with `bad_credentials`,
+    `unknown_account`, `ambiguous_account`, `code_rejected` and
+    `id_token_rejected` (`audit.CallerUnknownReasons`) no one was identified,
+    so `user.name`, `user.roles`, `krateo.audit.actor_class`,
+    `krateo.audit.on_behalf_of.user.name` and `krateo.audit.delegation` are
+    forbidden (`unexpected`), and their absence is no gap: `Check` demands no
+    marker and `Emit` writes none (and does not borrow the Emitter's own
+    actor). `account_disabled` knows its caller, as usual.
+  - `krateo.audit.affected_user.name` and `.uid` are open to the request
+    writer, only with `bad_credentials` (the account exists): the account's
+    name as stored, never what was typed and never anything derived from it (a
+    hash, a length); optional, since an account may have no id. Forbidden with
+    every other reason.
+  - `krateo.audit.policy_code` (`Event.PolicyCode`, format `policy_code`: 1 to
+    63 of `[a-z0-9-]`): required with `policy_refused`, forbidden otherwise.
+  - The summary of repeated attempts (`Event.Repeated`, `audit.Repeated`):
+    `krateo.audit.repeated.count` (at least 1),
+    `krateo.audit.repeated.first_time_unix_nano` and
+    `.last_time_unix_nano` (the last not before the first): all three or
+    none, on a denied record of the request writer. At least the first attempt
+    of a group gets a record of its own. The count is per writer process, so a
+    reader adds the summaries of every process to the single records; a crash
+    loses the pending count. On a summary the keys of one attempt's request
+    are forbidden and their absence is no gap: the source addresses, the
+    client address, the user agent, the received time, the method, the URI and
+    the path, the session id and the client provenance. A summary names no
+    target. `Emit` adds neither `no_trace_context` nor any marker for them.
+  - To make this possible `user.name`, `krateo.request.uri`,
+    `krateo.request.source_ips`, `http.request.method` and `session.id` are
+    conditional for the request writer instead of required outright (the
+    conditions `caller_known` and `individual`): on every other record they
+    are required and marked as before. `krateo.audit.actor_class` has the
+    condition `caller_known` for the request writer.
+  - `reserved_group` (authn#258), a denial reason of the request writer for a
+    known caller who carries a group whose name the installation has reserved,
+    or that is not a full path although the installation requires one. Like
+    `system_group` and `platform_group`: not bound to actions, not in
+    `audit.SignInReasons`, not in `audit.CallerUnknownReasons`; written on
+    `authn.login.*`, `authn.stepup.oidc` and `authn.delegate`.
+  - A summary is grouped so that everything it states is true for all its
+    attempts: the same action, reason and, if it names the account, the same
+    account (`bad_credentials` only); an attempt for another account belongs
+    to another summary.
+  - `krateo.audit.authentication.methods` (authn#255): a list, each value at
+    most once (a repeat is `duplicate`), of `password`, `otp`, `security_key`
+    (every WebAuthn credential, not only hardware), `external_idp` (signed in
+    through the customer's own identity system: says nothing about a factor)
+    and `external_second_factor` (that system also confirmed a second factor
+    and ours vouches for it; which one is not known). `external_idp` and
+    `external_second_factor` may stand together, and each with `otp` or
+    `security_key`. A proven second factor is `otp`, `security_key` or
+    `external_second_factor`; `external_idp` or `password` alone is not one.
+    Optional (absent means not stated: no gap, no marker; never derived from
+    the assurance level); allowed on `authn.login.*` and `authn.stepup.oidc`
+    (`audit.MethodsActions`), on a success and on a refusal with a known
+    caller (`sign_in_method_not_allowed` carries `password`), forbidden while
+    the caller is unknown and on a summary. A service account's login leaves
+    it out. The values are the pattern of the format `authentication_method`:
+    a further value is one edit there.
+  - These records carry no object, only the path, as `token.exchange` does;
+    that is how the writers write them, not a rule `Check` enforces.
+  - Examples: `examples/refused-sign-ins/*.json` (a wrong password, an unknown
+    account, a rejected ID token, a disabled account, a policy refusal, a
+    summary, an administrator with password and otp, a sign-in through the
+    customer's identity system with its second factor) as OTLP export requests naming the scope
+    `github.com/krateo-platformops/authn/audit` (writer class `request`).
+  - The rule that the last time is not before the first is checked by hand in
+    `Check` and has no SQL form (as `less_than`).
+  - After authn's trial of the first release candidate:
+    - An exchange refused for its subject token knows nobody. With
+      `subject_token_invalid` or `subject_token_expired` on `token.exchange`
+      or `grant.exchange` (`audit.CallerOptionalReasons`,
+      `audit.CallerOptionalActions`, the condition `caller_optional`),
+      `user.name`, `user.roles` and `krateo.audit.actor_class` may be absent
+      with no marker, and may be present: every record valid in v0.25.0 stays
+      valid. `Emit` writes no marker there and does not borrow the Emitter's
+      own actor when the event names no one. On every other action (`authn.delegate`
+      for one) a missing name is a gap and needs the marker, as before. The
+      two reasons are NOT in `audit.CallerUnknownReasons`: a present name would
+      then be `unexpected`. To say "required unless optional" the request
+      writer's `user.name` and `krateo.audit.actor_class` are demanded under
+      the new condition `caller_required` (`caller_known` and not
+      `caller_optional`); `caller_known` stays the condition a name may be
+      written under. Both conditions have an SQL form.
+    - `policy_refused` may also be written on `authn.delegate.credential`
+      (`audit.ActionAuthnDelegateCredential`), with its `policy_code` and a
+      known caller, and none of the other seven sign-in reasons may. A reason
+      has its own set of actions (`audit.ReasonActions`); `audit.SignInActions`
+      is the set of the other seven.
+    - Text only: `http.request.method` and `krateo.audit.verb` say that for a
+      record with no request to another authority (a sign-in, a credential
+      exchange) they are the method of the request the writer served, the verb
+      in lower case.
+    - `audit.AuthenticationMethodPassword`, `...OTP`, `...SecurityKey`,
+      `...ExternalIDP` and `...ExternalSecondFactor`, and
+      `audit.AuthenticationMethods()` returning all five; a test holds that
+      they are exactly the values the pattern of the format accepts.
+
 - **2026-12-22**: v0.25.0. Group management for the action writer, and the
   two phases of a change. Every record valid in v0.24.0 stays valid (the
   corpus of `testdata/v0.24.0`, `TestDifferential_V0240`); the changes in

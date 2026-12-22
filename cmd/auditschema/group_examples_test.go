@@ -71,3 +71,42 @@ func TestGroupExamplesConform(t *testing.T) {
 		})
 	}
 }
+
+// signInScope is the instrumentation scope of authn's request writer, under
+// which the refused sign-ins are written.
+const signInScope = "github.com/krateo-platformops/authn/audit"
+
+// examples/refused-sign-ins holds the records of a refused sign-in (v0.26.0),
+// as OTLP JSON: each file conforms for the request writer under authn's scope.
+func TestRefusedSignInExamplesConform(t *testing.T) {
+	files, err := filepath.Glob("../../examples/refused-sign-ins/*.json")
+	if err != nil || len(files) != 8 {
+		t.Fatalf("%d example files, %v", len(files), err)
+	}
+	for _, f := range files {
+		t.Run(filepath.Base(f), func(t *testing.T) {
+			in, err := os.Open(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			recs, err := decodeRecords(in)
+			if err != nil || len(recs) == 0 {
+				t.Fatalf("decode: %v (%d records)", err, len(recs))
+			}
+			for i, r := range recs {
+				if r.scopeName != signInScope {
+					t.Errorf("record %d: scope %q, want %q", i, r.scopeName, signInScope)
+				}
+				if v := audit.CheckRecord(audit.WriterRequest, r.eventName, r.attrs); len(v) != 0 {
+					t.Errorf("record %d: %v", i, v)
+				}
+				for _, kv := range r.attrs {
+					if kv.Value.Type() == attribute.STRING && strings.Contains(kv.Value.AsString(), "@") {
+						t.Errorf("record %d: %s holds an e-mail-like value", i, kv.Key)
+					}
+				}
+			}
+		})
+	}
+}

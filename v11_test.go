@@ -138,6 +138,18 @@ var formatCases = map[string][]struct {
 		{"web-0", true}, {"system:node", true}, {"a", true}, {"Web.v1", true}, {"user@example.com", true}, {strings.Repeat("a", 253), true}, {strings.Repeat("a", 254), false},
 		{"", false}, {"-a", false}, {"a/b", false}, {"a b", false}, {"a?x=y", false}, {"a%2fb", false}, {"a;b", false}, {"a\n", false}, {"..", false}, {"a\x00", false},
 	},
+	// v0.26.0: a policy code, 1 to 63 of [a-z0-9-].
+	FormatPolicyCode: {
+		{"password-policy", true}, {"a", true}, {"0", true}, {"mfa-required-2", true}, {strings.Repeat("a", 63), true},
+		{"", false}, {strings.Repeat("a", 64), false}, {"Password-Policy", false}, {"password_policy", false}, {"password policy", false},
+		{"password.policy", false}, {"a/b", false}, {"p\u00e9", false}, {"a\n", false}, {"a\x00", false}, {" a", false}, {"a ", false},
+	},
+	// v0.26.0 (authn#255): one sign-in method.
+	FormatAuthenticationMethod: {
+		{"password", true}, {"otp", true}, {"security_key", true}, {"external_idp", true}, {"external_second_factor", true},
+		{"", false}, {"Password", false}, {"passkey", false}, {"external", false}, {"password ", false}, {" otp", false}, {"otp\n", false},
+		{"password,otp", false}, {"security-key", false}, {"external_idp_x", false},
+	},
 	// v0.19.0: an IP address.
 	FormatIPAddress: {
 		{"10.0.0.1", true}, {"203.0.113.7", true}, {"2001:db8::1", true}, {"::1", true}, {"::ffff:10.0.0.1", true},

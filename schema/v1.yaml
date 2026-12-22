@@ -301,6 +301,76 @@ conditions:
       krateo.audit.outcome is unknown and the phase is not result (unknown
       says that the call was sent and no answer came, which only a result
       can say).
+  # v0.26.0: refused sign-ins (authn#254).
+  - id: caller_known
+    go: CondCallerKnown
+    description: >-
+      The record does not say that the caller was unknown: it carries no
+      krateo.audit.denial_reason, or one that is not bad_credentials,
+      unknown_account, ambiguous_account, code_rejected or id_token_rejected,
+      the sign-in refusals made before any account was identified
+      (audit.CallerUnknownReasons).
+  # v0.26.0, after authn's trial: a refused token exchange has no one to name.
+  - id: caller_optional
+    go: CondCallerOptional
+    description: >-
+      The refusal is of a credential exchange whose subject token was not
+      accepted: krateo.audit.denial_reason is subject_token_invalid or
+      subject_token_expired (audit.CallerOptionalReasons) and krateo.action is
+      token.exchange or grant.exchange (audit.CallerOptionalActions). Nobody is
+      known there, and a writer that did identify one may still name them:
+      user.name, user.roles and krateo.audit.actor_class may be absent with no
+      marker, and may be present. It is not caller_known's converse: the two
+      reasons are not in audit.CallerUnknownReasons, because a present name
+      would then be unexpected.
+  - id: caller_required
+    go: CondCallerRequired
+    description: >-
+      The record must name its caller: it says nothing that makes the caller
+      unknown (caller_known) and it is not a refused exchange of a subject token
+      that was not accepted (caller_optional). The condition user.name and
+      krateo.audit.actor_class are demanded under, marked when a writer cannot
+      establish them.
+  - id: individual
+    go: CondIndividual
+    description: >-
+      The record is one attempt: none of krateo.audit.repeated.count,
+      krateo.audit.repeated.first_time_unix_nano and
+      krateo.audit.repeated.last_time_unix_nano is present.
+  - id: repeated
+    go: CondRepeated
+    description: >-
+      The record is a summary of repeated attempts: at least one of
+      krateo.audit.repeated.count, krateo.audit.repeated.first_time_unix_nano
+      and krateo.audit.repeated.last_time_unix_nano is present.
+  - id: account_named
+    go: CondAccountNamed
+    description: >-
+      krateo.audit.denial_reason is bad_credentials: the sign-in named an
+      account that exists and the secret did not match.
+  - id: policy_refused
+    go: CondPolicyRefused
+    description: krateo.audit.denial_reason is policy_refused.
+  - id: sign_in_reason_off_action
+    go: CondSignInReasonOffAction
+    description: >-
+      krateo.audit.denial_reason is one of the eight sign-in reasons
+      (audit.SignInReasons: bad_credentials, unknown_account,
+      ambiguous_account, code_rejected, id_token_rejected, account_disabled,
+      policy_refused, sign_in_method_not_allowed) and krateo.action is not one of the actions that may
+      carry them (audit.SignInActions: authn.login.basic, authn.login.ldap,
+      authn.login.oidc, authn.login.oauth, authn.login.serviceaccount,
+      authn.stepup.oidc, token.exchange, grant.exchange; policy_refused may
+      also be written on authn.delegate.credential and no other reason may,
+      audit.ReasonActions), or the record has no krateo.action.
+  - id: methods_allowed
+    go: CondMethodsAllowed
+    description: >-
+      krateo.audit.authentication.methods may be written: krateo.action is
+      authn.login.basic, authn.login.ldap, authn.login.oidc,
+      authn.login.oauth, authn.login.serviceaccount or authn.stepup.oidc
+      (audit.MethodsActions), the caller is known (caller_known) and the
+      record is one attempt (individual).
   - id: grant_unread
     go: CondGrantUnread
     description: >-
@@ -493,6 +563,21 @@ formats:
       a lowercase provider token: 1 to 63 of `[a-z0-9-]`, starting with a
       letter. A format, not a vocabulary: the writer chooses the token, and
       the schema does not list the providers. Never free text.
+  # v0.26.0.
+  - id: policy_code
+    go: PolicyCode
+    pattern: '^[a-z0-9-]{1,63}$'
+    description: >-
+      a policy code: 1 to 63 of `[a-z0-9-]`. A format, not a vocabulary: the
+      component that applies the policy chooses the code, and the schema does
+      not list them. Never free text.
+  - id: authentication_method
+    go: AuthenticationMethod
+    pattern: '^(password|otp|security_key|external_idp|external_second_factor)$'
+    description: >-
+      one way a person proved who they are at a sign-in: password, otp,
+      security_key, external_idp or external_second_factor. A closed set kept
+      as a pattern, so that a further value is one edit of the pattern.
   - id: k8s_name_segment
     go: K8sNameSegment
     pattern: '^[A-Za-z0-9][A-Za-z0-9._:@=+,~-]{0,252}$'
@@ -799,10 +884,15 @@ keys:
       visitor (actor class public, v0.15.0), the fixed name of the identity
       the writer serves it as (snowplow's krateo:public), never a person. A
       writer that names no actor still emits the record, without this key
-      and marked actor: a record is never dropped.
+      and marked actor: a record is never dropped. The one exception is the
+      request writer's refused sign-in whose caller was never identified
+      (krateo.audit.denial_reason bad_credentials, unknown_account,
+      ambiguous_account, code_rejected or id_token_rejected, v0.26.0): there
+      is no actor, so the key is forbidden on that record (unexpected), and
+      its absence is no gap and is not marked.
     marker: actor
     writers:
-      request: {level: required, markable: true}
+      request: {level: conditional, when: "the record does not say the caller was unknown (v0.26.0: a sign-in refused before any account was identified has no caller, and so no user.name, no gap and no marker; nor has a token exchange refused for its subject token, where the name is optional: caller_optional)", check: caller_required, markable: true, only_when: caller_known}
       gateway: {level: required, markable: true}
       action: {level: required, markable: true}
       controller: {level: required, markable: true}
@@ -813,9 +903,13 @@ keys:
     type: string[]
     semconv: development
     identity: true
-    description: The groups of the principal in user.name (Kubernetes user.groups).
+    description: >-
+      The groups of the principal in user.name (Kubernetes user.groups).
+      Forbidden on a request record whose caller was never identified
+      (v0.26.0, krateo.audit.denial_reason bad_credentials, unknown_account,
+      ambiguous_account, code_rejected or id_token_rejected).
     writers:
-      request: {level: conditional, when: the token carries groups}
+      request: {level: conditional, when: the token carries groups, only_when: caller_known}
       gateway: {level: conditional, when: the token carries groups}
       action: {level: conditional, when: the token carries groups}
       controller: optional
@@ -850,9 +944,12 @@ keys:
       human; only a /delegate token names the agent. public (v0.15.0, the
       request writer's only) is a request that carried no credential at
       all, served as the writer's configured public identity: never a
-      credential's class, and never beside a key that names a person.
+      credential's class, and never beside a key that names a person. Forbidden,
+      and never marked when absent, on a request record whose caller was never
+      identified (v0.26.0, krateo.audit.denial_reason bad_credentials,
+      unknown_account, ambiguous_account, code_rejected or id_token_rejected).
     writers:
-      request: {level: conditional, when: "the token carries a known principal claim, or the request carried no credential and was served as the public identity", markable: true, values: [human, agent, controller, service, public]}
+      request: {level: conditional, when: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", check: caller_required, markable: true, values: [human, agent, controller, service, public], only_when: caller_known}
       gateway: {level: conditional, when: the token carries a known principal claim, markable: true, values: [human, agent, controller, service]}
       action: {level: required, values: [human, agent, controller, service]}
       controller: {level: required, values: [human, agent, controller, service]}
@@ -868,10 +965,11 @@ keys:
       Read only from a signed act chain, never from baggage. Never on a
       public actor's record (v0.15.0): it names a person. On the pam writer (v0.19.0) only on a denied
       record: the proxy refuses a delegated token (delegation_refused), and a
-      served record carries none.
+      served record carries none. Forbidden on a request record whose caller was
+      never identified (v0.26.0).
     not_when: public_actor
     writers:
-      request: {level: conditional, when: the token carries a signed act chain, check: delegated}
+      request: {level: conditional, when: the token carries a signed act chain, check: delegated, only_when: caller_known}
       gateway: {level: conditional, when: the token carries a signed act chain, check: delegated}
       action: {level: conditional, when: the token carries a signed act chain, check: delegated}
       controller: optional
@@ -888,10 +986,11 @@ keys:
       each entry <class>:<subject>. A link whose class is unknown is written
       :<subject>. Never on a public actor's record (v0.15.0): it names
       people. On the pam writer (v0.19.0) only on a denied record, as
-      on_behalf_of.
+      on_behalf_of. Forbidden on a request record whose caller was never
+      identified (v0.26.0).
     not_when: public_actor
     writers:
-      request: {level: conditional, when: the token carries a signed act chain, check: delegated}
+      request: {level: conditional, when: the token carries a signed act chain, check: delegated, only_when: caller_known}
       gateway: {level: conditional, when: the token carries a signed act chain, check: delegated}
       action: {level: conditional, when: the token carries a signed act chain, check: delegated}
       controller: optional
@@ -960,9 +1059,16 @@ keys:
       The user the action was done TO, when that is not the actor: separates
       "done to alice" from "done by alice". Never equal to user.name,
       except on membership.join and membership.leave (v0.25.0), where a
-      person may be added to or removed from a group by themselves.
+      person may be added to or removed from a group by themselves. The
+      request writer (v0.26.0) may write it only on a refused sign-in with
+      krateo.audit.denial_reason bad_credentials, where the account was named
+      and the secret did not match: the account's name AS STORED (the name of
+      the account that exists), never what was typed, and never anything
+      derived from what was typed (a hash, a length, a prefix). With any other
+      reason it is forbidden (unexpected): an unknown or ambiguous account has
+      no stored name, and what was typed is not written.
     writers:
-      request: not_applicable
+      request: {level: optional, only_when: account_named}
       gateway: not_applicable
       action: optional
       controller: {level: conditional, when: the object is about a user}
@@ -979,7 +1085,6 @@ keys:
     format: printable_text
     marker: affected_user_uid
     marker_only: [controller]
-    only_when: membership_change
     description: >-
       The identity provider's unchanging identifier of the person the
       membership action was done to (membership.join, membership.leave): an
@@ -994,12 +1099,17 @@ keys:
       membership.join it does not (the controller records the creation of the
       object, and the person is looked up later), so the id stays optional
       and unmarked there. krateo.audit.affected_user.name stays
-      optional beside it. Identity data: kept out of spans and ordinary logs.
+      optional beside it. Only on membership.join and membership.leave for the
+      action and controller writers. The request writer (v0.26.0) may write it
+      only on a refused sign-in with krateo.audit.denial_reason
+      bad_credentials, the id of the account that exists, optional because an
+      account may have none; never derived from what was typed; forbidden with
+      any other reason. Identity data: kept out of spans and ordinary logs.
     writers:
-      request: not_applicable
+      request: {level: optional, only_when: account_named}
       gateway: not_applicable
-      action: {level: conditional, when: the action is membership.join or membership.leave and the person is known, check: person_known}
-      controller: {level: optional}
+      action: {level: conditional, when: the action is membership.join or membership.leave and the person is known, check: person_known, only_when: membership_change}
+      controller: {level: optional, only_when: membership_change}
       pam: not_applicable
 
   # v0.25.0: how many people a group deletion concerns.
@@ -1101,7 +1211,9 @@ keys:
     description: >-
       The verb as the apiserver derives it (RequestInfoFactory) for a
       Kubernetes target; for anything else the lowercase method (the
-      apiserver's non-resource rule). Omitted and marked when the method is
+      apiserver's non-resource rule). For a record with no request to another
+      authority (a sign-in, a credential exchange) it is the lowercase method
+      of the request the writer served. Omitted and marked when the method is
       not recognised.
     writers:
       request: {level: required, markable: true}
@@ -1121,14 +1233,16 @@ keys:
       authority request the writer sent: for a Kubernetes target, create is
       POST, update PUT, patch PATCH, delete DELETE, get GET. Never the method
       of the request the writer served (krateo.request.uri records what it
-      received). A writer that knows no verb omits it and marks it. _OTHER
+      received), except on a record that has no request to another authority:
+      a sign-in or a credential exchange, whose method is the method of the
+      request the writer served. A writer that knows no verb omits it and marks it. _OTHER
       for a method semconv does not name (lowercase included), with the
       method as given in http.request.method_original. Never on a
       kept_existing_value record (v0.14.0): the writer declined the write and
-      sent nothing.
+      sent nothing. Not on a summary of repeated attempts (v0.26.0).
     not_when: kept_existing_value
     writers:
-      request: {level: required, markable: true}
+      request: {level: conditional, when: "the record is one attempt, not a summary of repeated attempts", check: individual, markable: true, not_when: repeated}
       gateway: {level: required, markable: true}
       action: {level: conditional, when: the action was an HTTP request}
       controller: {level: conditional, when: the action was an HTTP request}
@@ -1147,7 +1261,7 @@ keys:
       lowercase included, is _OTHER.
     only_when: method_other
     writers:
-      request: {level: conditional, when: http.request.method is _OTHER, check: method_other}
+      request: {level: conditional, when: http.request.method is _OTHER, check: method_other, not_when: repeated}
       gateway: {level: conditional, when: http.request.method is _OTHER, check: method_other}
       action: {level: conditional, when: http.request.method is _OTHER, check: method_other}
       controller: {level: conditional, when: http.request.method is _OTHER, check: method_other}
@@ -1254,6 +1368,13 @@ keys:
       # krateo: group, which only the platform grants (403), or /delegate's
       # subject token did. Not system_group, which is a Kubernetes system:
       # group.
+      # reserved_group: the caller is known, and carries a group whose name
+      # the installation has reserved, or that is not a full path although the
+      # installation requires one (authn#258). A sibling of system_group and
+      # platform_group, and treated like them: not bound to actions, not a
+      # sign-in reason (audit.SignInReasons) and not one of the reasons with
+      # no caller (audit.CallerUnknownReasons). Written on authn.login.*,
+      # authn.stepup.oidc and authn.delegate with its credential.
       # name_missing: an identity source verified the identity but returned no
       # username (an OIDC claim absent or empty, an OAuth RESTAction with no
       # username, an LDAP entry with no uid), so authn refuses it (403). With
@@ -1417,7 +1538,45 @@ keys:
       # Not denial reasons: a Secret the apiserver answered NotFound or
       # Forbidden for, a page-budget cut, and a refused 3xx redirect are
       # failures with the authority's code (or none), never denied.
-      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy, grant_not_found, grant_expired, grant_revoked, grant_not_active, grant_not_approved, requester_mismatch, credential_grant_mismatch]}
+      # Refused sign-ins (v0.26.0, authn#254). A sign-in refused before authn
+      # could name an account used to leave no record (it was counted, not
+      # written); it is now a record of its own, and krateo.audit.denial_reason
+      # says why. authn owns each meaning. The eight reasons, and only they, are
+      # written on a sign-in or an exchange: krateo.action is one of
+      # audit.SignInActions (authn.login.basic, .ldap, .oidc, .oauth,
+      # .serviceaccount, authn.stepup.oidc, token.exchange, grant.exchange), or
+      # Check reports the reason unexpected (the condition
+      # sign_in_reason_off_action). The older reasons stay bound to no action.
+      #   bad_credentials: the account was named, it exists, and the secret did
+      #   not match. The one reason that may name the account
+      #   (krateo.audit.affected_user.name and .uid, as stored).
+      #   unknown_account: the sign-in named an account that does not exist.
+      #   ambiguous_account: the sign-in matched more than one account.
+      #   code_rejected: the identity provider refused the authorization code.
+      #   id_token_rejected: the ID token did not verify.
+      #   account_disabled: the account exists, was identified and is disabled:
+      #   the caller is known, and the record has an actor as usual.
+      #   policy_refused: a policy refused the sign-in; the record carries the
+      #   policy's code in krateo.audit.policy_code.
+      #   sign_in_method_not_allowed (authn#255): the account is known and the
+      #   way it signed in is not one the policy admits; the caller is known,
+      #   and the record carries password in
+      #   krateo.audit.authentication.methods. insufficient_assurance, which
+      #   exists already, may also be written on authn.login.*.
+      # CALLER UNKNOWN: with bad_credentials, unknown_account,
+      # ambiguous_account, code_rejected and id_token_rejected no one was
+      # identified. user.name, user.roles, krateo.audit.actor_class,
+      # krateo.audit.on_behalf_of.user.name and krateo.audit.delegation are
+      # forbidden on the record (unexpected), and their absence is no gap:
+      # neither Check demands a marker nor Emit writes one (the condition
+      # caller_known; audit.CallerUnknownReasons lists the five).
+      # subject_token_invalid and subject_token_expired, which exist already,
+      # stay valid both ways: on token.exchange and grant.exchange a record
+      # with these two reasons may carry user.name, user.roles and
+      # krateo.audit.actor_class or not, and a missing one is no gap and needs
+      # no marker (the condition caller_optional); on any other action a
+      # missing name is a gap as before.
+      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy, grant_not_found, grant_expired, grant_revoked, grant_not_active, grant_not_approved, requester_mismatch, credential_grant_mismatch, bad_credentials, unknown_account, ambiguous_account, code_rejected, id_token_rejected, account_disabled, policy_refused, sign_in_method_not_allowed, reserved_group], not_when: sign_in_reason_off_action}
       gateway: not_applicable
       # The group service's refusals (v0.25.0), the action writer's. A refusal
       # is ONE record: record_phase result, outcome denied, no intent.
@@ -1616,6 +1775,130 @@ keys:
       # the claimant's identity (its strategy, issuer or subject), nor whose
       # claim holds the name: only whether it is the claimant's.
       request: {level: optional, actions: {authn.username.check: [available, reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, invalid, name_claimed_by_claimant, name_claimed_by_another]}}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+
+  # v0.26.0 (authn#254): refused sign-ins.
+  - name: krateo.audit.policy_code
+    go: PolicyCode
+    type: string
+    semconv: none
+    format: policy_code
+    only_when: policy_refused
+    description: >-
+      The code of the policy that refused a sign-in, of format policy_code: 1
+      to 63 of `[a-z0-9-]`, chosen by the component that applies the policy, a
+      name and never free text. Required when krateo.audit.denial_reason is
+      policy_refused, and forbidden (unexpected) with any other reason. It
+      names a policy, never an identity or a value the caller sent.
+    writers:
+      request: {level: conditional, when: krateo.audit.denial_reason is policy_refused, check: policy_refused}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+
+  # v0.26.0 (authn#254): the summary of repeated attempts. A writer that
+  # refuses the same failed sign-in many times in a short time (a password
+  # guess run) writes the first attempt of a group as a record of its own, and
+  # the attempts that follow as one summary record per group: how many, and
+  # when the first and the last of them was. All three keys, or none; only on a
+  # denied record of the request writer. On a summary, the keys of one
+  # attempt's request are forbidden and their absence is no gap: the source
+  # addresses, the client address, the user agent, the received time, the
+  # method, the URI and the path, the session id and the client provenance, and
+  # Emit adds neither no_trace_context nor any other marker for them. A summary
+  # needs no target. It is counted per writer process, so a reader adds the
+  # summaries of every process to the single records, and a crash loses the
+  # count of the group it had not written yet.
+  - name: krateo.audit.repeated.count
+    go: RepeatedCount
+    type: int
+    semconv: none
+    minimum: 1
+    only_when: denied
+    description: >-
+      How many attempts this summary record stands for, at least 1: the
+      attempts that followed the first attempt of the group, which has a
+      record of its own. At least the first attempt of a group gets its own
+      record. Attempts are grouped so that everything the summary states is
+      true for all of them: the same action, the same denial reason and, if it
+      names an account (affected_user.name, only with bad_credentials), the
+      same account; an attempt for another account belongs to another
+      summary. Counted per writer process: a reader adds the summaries of all
+      processes. A crash loses the pending count. All three
+      krateo.audit.repeated keys, or none (a missing one is reported missing
+      when another is present). Only on a denied record of the request writer.
+    writers:
+      request: {level: conditional, when: another krateo.audit.repeated key is present, check: repeated}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+
+  - name: krateo.audit.repeated.first_time_unix_nano
+    go: RepeatedFirstTime
+    type: int
+    semconv: none
+    minimum: 1
+    only_when: denied
+    description: >-
+      When the first of the attempts this summary stands for was made, Unix
+      nanoseconds. Not after krateo.audit.repeated.last_time_unix_nano.
+    writers:
+      request: {level: conditional, when: another krateo.audit.repeated key is present, check: repeated}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+
+  - name: krateo.audit.repeated.last_time_unix_nano
+    go: RepeatedLastTime
+    type: int
+    semconv: none
+    minimum: 1
+    only_when: denied
+    description: >-
+      When the last of the attempts this summary stands for was made, Unix
+      nanoseconds. Not before krateo.audit.repeated.first_time_unix_nano: a
+      value below it is out-of-range.
+    writers:
+      request: {level: conditional, when: another krateo.audit.repeated key is present, check: repeated}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+
+  # v0.26.0 (authn#255): how a person proved who they are at a sign-in.
+  - name: krateo.audit.authentication.methods
+    go: AuthenticationMethods
+    type: string[]
+    semconv: none
+    only_when: methods_allowed
+    description: >-
+      The ways a person proved who they are at this sign-in: a list of
+      password, otp, security_key, external_idp and external_second_factor,
+      each at most once (a repeated value is reported duplicate). Optional:
+      absent means not stated, which is no gap and has no marker. It is never
+      derived from the assurance level. password: the account's password was
+      checked. otp: a one-time code was checked. security_key: a WebAuthn
+      credential was used, whatever it is, a hardware key, one on the device
+      or one synchronised in software; the value says nothing about hardware.
+      external_idp: the person signed in through the customer's own identity
+      system; it says nothing about a factor. external_second_factor: that
+      system also confirmed a second factor and our identity provider vouches
+      for it; which one is not known. external_idp and external_second_factor
+      may stand together, and each together with otp or security_key. A proven
+      second factor is otp, security_key or external_second_factor;
+      external_idp or password alone is not one. Allowed on authn.login.* and
+      authn.stepup.oidc, on a success and on a refusal whose caller is known
+      (including sign_in_method_not_allowed, which carries password); forbidden
+      while the caller is unknown and on a summary of repeated attempts. A
+      service account's login leaves it out: the action says it already.
+    writers:
+      request: {level: optional, format: authentication_method}
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
@@ -2085,7 +2368,7 @@ keys:
       api or apis segment defeats it. The checker refuses records that
       contradict themselves; it cannot know what really happened, and a writer
       that records a false path is outside what a schema can catch.
-    writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: required, format: printable_text, not_when: pam_path_contradicts_record}}
+    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: required, format: printable_text, not_when: pam_path_contradicts_record}}
 
   # --- which endpointRef (v0.12.0, snowplow#1283) ----------------------------
   - name: krateo.audit.endpoint_ref.namespace
@@ -2126,9 +2409,10 @@ keys:
     identity: true
     description: >-
       The path and query the writer received (Kubernetes requestURI). Never a
-      scheme or host.
+      scheme or host. Not on a summary of repeated attempts (v0.26.0), which
+      stands for attempts that each had their own.
     writers:
-      request: required
+      request: {level: conditional, when: "the record is one attempt, not a summary of repeated attempts", check: individual, not_when: repeated}
       gateway: {level: conditional, when: the gateway proves no credential reaches the URI}
       action: {level: conditional, when: the action was a received request}
       controller: not_applicable
@@ -2148,7 +2432,7 @@ keys:
       earlier entries are claims made by whoever forwarded the request. For
       the address of the client, see krateo.request.client_address.
     writers:
-      request: required
+      request: {level: conditional, when: "the record is one attempt, not a summary of repeated attempts", check: individual, not_when: repeated}
       gateway: required
       action: {level: conditional, when: the action was a received request}
       controller: not_applicable
@@ -2175,7 +2459,7 @@ keys:
       can be personal data, so it is handled as identity data, kept out of
       spans and ordinary logs, like krateo.request.source_ips. Optional.
     writers:
-      request: optional
+      request: {level: optional, not_when: repeated}
       gateway: optional
       action: optional
       controller: not_applicable
@@ -2187,7 +2471,7 @@ keys:
     semconv: stable
     description: The User-Agent header, cut at 1024 bytes with ...TRUNCATED, as the apiserver does.
     writers:
-      request: {level: conditional, when: the header was sent}
+      request: {level: conditional, when: the header was sent, not_when: repeated}
       gateway: {level: conditional, when: the header was sent}
       action: {level: conditional, when: the header was sent}
       controller: not_applicable
@@ -2200,7 +2484,7 @@ keys:
     marker: received_time
     marker_only: [pam]
     description: When the request was received (Kubernetes requestReceivedTimestamp), Unix nanoseconds.
-    writers: {request: optional, gateway: optional, action: optional, controller: not_applicable, pam: {level: required, markable: true, minimum: 1}}
+    writers: {request: {level: optional, not_when: repeated}, gateway: optional, action: optional, controller: not_applicable, pam: {level: required, markable: true, minimum: 1}}
 
   - name: session.id
     go: SessionID
@@ -2221,7 +2505,7 @@ keys:
       client value is refused input, not a gap: it is omitted plainly, with
       no marker.
     writers:
-      request: {level: required, markable: true}
+      request: {level: conditional, when: "the record is one attempt, not a summary of repeated attempts", check: individual, markable: true, not_when: repeated}
       gateway: {level: conditional, when: inbound baggage carries a session_id-formatted value}
       action: {level: conditional, when: inbound baggage carries a session_id-formatted value}
       controller: not_applicable
@@ -2343,7 +2627,7 @@ keys:
     only_when: write
     not_when: client_rejected
     writers:
-      request: {level: conditional, when: the record carries client provenance, check: client_provenance}
+      request: {level: conditional, when: the record carries client provenance, check: client_provenance, not_when: repeated}
       gateway: not_applicable
       action: {level: conditional, when: the record carries client provenance, check: client_provenance}
       controller: not_applicable
@@ -2361,7 +2645,7 @@ keys:
       it in Agentiko's own store; no prompt text is carried.
     only_when: write
     not_when: client_rejected
-    writers: {request: optional, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
+    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
 
   - name: krateo.audit.client.confirmation_id
     go: ClientConfirmationID
@@ -2374,7 +2658,7 @@ keys:
       of one confirmed set carries the same id.
     only_when: write
     not_when: client_rejected
-    writers: {request: optional, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
+    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
 
   - name: krateo.audit.client.confirmed_set.count
     go: ClientConfirmedSetCount
@@ -2386,7 +2670,7 @@ keys:
     only_when: write
     not_when: client_rejected
     writers:
-      request: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
+      request: {level: conditional, when: the record names a confirmed set, check: confirmed_set, not_when: repeated}
       gateway: not_applicable
       action: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
       controller: not_applicable
@@ -2401,7 +2685,7 @@ keys:
     only_when: write
     not_when: client_rejected
     writers:
-      request: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
+      request: {level: conditional, when: the record names a confirmed set, check: confirmed_set, not_when: repeated}
       gateway: not_applicable
       action: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
       controller: not_applicable
@@ -2419,7 +2703,7 @@ keys:
     only_when: write
     not_when: client_rejected
     writers:
-      request: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
+      request: {level: conditional, when: the record names a confirmed set, check: confirmed_set, not_when: repeated}
       gateway: not_applicable
       action: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
       controller: not_applicable
@@ -2436,7 +2720,7 @@ keys:
     only_when: write
     not_when: client_rejected
     writers:
-      request: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
+      request: {level: conditional, when: the record names a confirmed set, check: confirmed_set, not_when: repeated}
       gateway: not_applicable
       action: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
       controller: not_applicable
@@ -2453,7 +2737,7 @@ keys:
       the browser's clock. Never the event time.
     only_when: write
     not_when: client_rejected
-    writers: {request: optional, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
+    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
 
   - name: krateo.audit.client.rejected
     go: ClientRejected
@@ -2467,7 +2751,7 @@ keys:
       closed schema. The write itself still ran. The record then carries no
       other client key.
     only_when: write
-    writers: {request: optional, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
+    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
 
   # --- pam only (v0.19.0) ----------------------------------------------------
   # What the privileged-access proxy records beyond the keys every request

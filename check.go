@@ -204,6 +204,9 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 	switch n := targets(w, present); {
 	case n == 0 && marked[schemaTarget.Marker]:
 		out = append(out, Violation{Key: RuleTarget, Reason: ReasonIncomplete})
+	case n == 0 && w == WriterRequest && isRepeated(present):
+		// A summary of repeated attempts (v0.26.0) stands for attempts that
+		// each had a target of their own, and names none.
 	case n == 0:
 		out = append(out, Violation{Key: RuleTarget, Reason: ReasonMissing})
 	case n > 1 && schemaTarget.Writers[w] == TargetExactlyOne:
@@ -244,6 +247,21 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 		}
 		if bound, ok := present[spec.LessThan]; ok && bound.Type() == attribute.INT64 && v.AsInt64() >= bound.AsInt64() {
 			out = append(out, Violation{Key: spec.Name, Reason: ReasonOutOfRange})
+		}
+	}
+	// The sign-in methods are a list without repetition (v0.26.0): a value
+	// twice is reported duplicate.
+	if m, ok := present[KeyAuthenticationMethods]; ok && hasType(TypeStringSlice, m) {
+		if l := stringList(m); len(slices.Compact(slices.Sorted(slices.Values(l)))) != len(l) {
+			out = append(out, Violation{Key: KeyAuthenticationMethods, Reason: ReasonDuplicate})
+		}
+	}
+	// A summary of repeated attempts ends no earlier than it begins (v0.26.0):
+	// the last attempt is not before the first. Not below, so equal is valid (a
+	// summary of one attempt); less_than is strict, so this is its own rule.
+	if first, ok := present[KeyRepeatedFirstTime]; ok && first.Type() == attribute.INT64 {
+		if last, ok := present[KeyRepeatedLastTime]; ok && last.Type() == attribute.INT64 && last.AsInt64() < first.AsInt64() {
+			out = append(out, Violation{Key: KeyRepeatedLastTime, Reason: ReasonOutOfRange})
 		}
 	}
 	return out
@@ -444,6 +462,24 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondGrantUnread:
 		r, ok := present.Get(KeyDenialReason)
 		return ok && r.Type() == attribute.STRING && slices.Contains(grantUnreadReasons, r.AsString()), true
+	case CondCallerKnown:
+		return !callerUnknown(present), true
+	case CondCallerOptional:
+		return callerOptional(present), true
+	case CondCallerRequired:
+		return !callerUnknown(present) && !callerOptional(present), true
+	case CondIndividual:
+		return !present.HasPrefix(repeatedPrefix), true
+	case CondRepeated:
+		return present.HasPrefix(repeatedPrefix), true
+	case CondAccountNamed:
+		return strOf(present, KeyDenialReason) == DenialReasonBadCredentials, true
+	case CondPolicyRefused:
+		return strOf(present, KeyDenialReason) == DenialReasonPolicyRefused, true
+	case CondSignInReasonOffAction:
+		return signInOffAction(present), true
+	case CondMethodsAllowed:
+		return actionIs(present, methodsActions...) && !callerUnknown(present) && !present.HasPrefix(repeatedPrefix), true
 	case CondPublicActor:
 		c, ok := present.Get(KeyActorClass)
 		return ok && c.Type() == attribute.STRING && c.AsString() == string(ClassPublic), true
@@ -638,7 +674,8 @@ func missingMarkers(ws []Writer, attrs []attribute.KeyValue) []string {
 		}
 	}
 	// The target is a gap when no writer in ws finds one of its target keys.
-	if !slices.ContainsFunc(ws, func(w Writer) bool { return targets(w, present) > 0 }) {
+	// A summary of repeated attempts names no target and is no gap (v0.26.0).
+	if !slices.ContainsFunc(ws, func(w Writer) bool { return targets(w, present) > 0 }) && !isRepeated(present) {
 		out = append(out, schemaTarget.Marker)
 	}
 	return out
