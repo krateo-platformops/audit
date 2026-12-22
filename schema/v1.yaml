@@ -310,6 +310,27 @@ conditions:
       unknown_account, ambiguous_account, code_rejected or id_token_rejected,
       the sign-in refusals made before any account was identified
       (audit.CallerUnknownReasons).
+  # v0.26.0, after authn's trial: a refused token exchange has no one to name.
+  - id: caller_optional
+    go: CondCallerOptional
+    description: >-
+      The refusal is of a credential exchange whose subject token was not
+      accepted: krateo.audit.denial_reason is subject_token_invalid or
+      subject_token_expired (audit.CallerOptionalReasons) and krateo.action is
+      token.exchange or grant.exchange (audit.CallerOptionalActions). Nobody is
+      known there, and a writer that did identify one may still name them:
+      user.name, user.roles and krateo.audit.actor_class may be absent with no
+      marker, and may be present. It is not caller_known's converse: the two
+      reasons are not in audit.CallerUnknownReasons, because a present name
+      would then be unexpected.
+  - id: caller_required
+    go: CondCallerRequired
+    description: >-
+      The record must name its caller: it says nothing that makes the caller
+      unknown (caller_known) and it is not a refused exchange of a subject token
+      that was not accepted (caller_optional). The condition user.name and
+      krateo.audit.actor_class are demanded under, marked when a writer cannot
+      establish them.
   - id: individual
     go: CondIndividual
     description: >-
@@ -339,8 +360,9 @@ conditions:
       policy_refused, sign_in_method_not_allowed) and krateo.action is not one of the actions that may
       carry them (audit.SignInActions: authn.login.basic, authn.login.ldap,
       authn.login.oidc, authn.login.oauth, authn.login.serviceaccount,
-      authn.stepup.oidc, token.exchange, grant.exchange), or the record has
-      no krateo.action.
+      authn.stepup.oidc, token.exchange, grant.exchange; policy_refused may
+      also be written on authn.delegate.credential and no other reason may,
+      audit.ReasonActions), or the record has no krateo.action.
   - id: methods_allowed
     go: CondMethodsAllowed
     description: >-
@@ -870,7 +892,7 @@ keys:
       its absence is no gap and is not marked.
     marker: actor
     writers:
-      request: {level: conditional, when: "the record does not say the caller was unknown (v0.26.0: a sign-in refused before any account was identified has no caller, and so no user.name, no gap and no marker)", check: caller_known, markable: true, only_when: caller_known}
+      request: {level: conditional, when: "the record does not say the caller was unknown (v0.26.0: a sign-in refused before any account was identified has no caller, and so no user.name, no gap and no marker; nor has a token exchange refused for its subject token, where the name is optional: caller_optional)", check: caller_required, markable: true, only_when: caller_known}
       gateway: {level: required, markable: true}
       action: {level: required, markable: true}
       controller: {level: required, markable: true}
@@ -927,7 +949,7 @@ keys:
       identified (v0.26.0, krateo.audit.denial_reason bad_credentials,
       unknown_account, ambiguous_account, code_rejected or id_token_rejected).
     writers:
-      request: {level: conditional, when: "the token carries a known principal claim, or the request carried no credential and was served as the public identity", check: caller_known, markable: true, values: [human, agent, controller, service, public], only_when: caller_known}
+      request: {level: conditional, when: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", check: caller_required, markable: true, values: [human, agent, controller, service, public], only_when: caller_known}
       gateway: {level: conditional, when: the token carries a known principal claim, markable: true, values: [human, agent, controller, service]}
       action: {level: required, values: [human, agent, controller, service]}
       controller: {level: required, values: [human, agent, controller, service]}
@@ -1189,8 +1211,10 @@ keys:
     description: >-
       The verb as the apiserver derives it (RequestInfoFactory) for a
       Kubernetes target; for anything else the lowercase method (the
-      apiserver's non-resource rule). Omitted and marked when the method is
-      not recognised.
+      apiserver's non-resource rule). For a record with no request to another
+      authority (a sign-in, a credential exchange) it is the lowercase method
+      of the request the writer served, post for a login. Omitted and marked
+      when the method is not recognised.
     writers:
       request: {level: required, markable: true}
       gateway: {level: required, markable: true}
@@ -1209,7 +1233,9 @@ keys:
       authority request the writer sent: for a Kubernetes target, create is
       POST, update PUT, patch PATCH, delete DELETE, get GET. Never the method
       of the request the writer served (krateo.request.uri records what it
-      received). A writer that knows no verb omits it and marks it. _OTHER
+      received), except on a record that has no request to another authority:
+      a sign-in or a credential exchange, whose method is the method of the
+      request the writer served. A writer that knows no verb omits it and marks it. _OTHER
       for a method semconv does not name (lowercase included), with the
       method as given in http.request.method_original. Never on a
       kept_existing_value record (v0.14.0): the writer declined the write and
@@ -1545,7 +1571,11 @@ keys:
       # neither Check demands a marker nor Emit writes one (the condition
       # caller_known; audit.CallerUnknownReasons lists the five).
       # subject_token_invalid and subject_token_expired, which exist already,
-      # stay valid both ways.
+      # stay valid both ways: on token.exchange and grant.exchange a record
+      # with these two reasons may carry user.name, user.roles and
+      # krateo.audit.actor_class or not, and a missing one is no gap and needs
+      # no marker (the condition caller_optional); on any other action a
+      # missing name is a gap as before.
       request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy, grant_not_found, grant_expired, grant_revoked, grant_not_active, grant_not_approved, requester_mismatch, credential_grant_mismatch, bad_credentials, unknown_account, ambiguous_account, code_rejected, id_token_rejected, account_disabled, policy_refused, sign_in_method_not_allowed, reserved_group], not_when: sign_in_reason_off_action}
       gateway: not_applicable
       # The group service's refusals (v0.25.0), the action writer's. A refusal

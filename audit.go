@@ -711,9 +711,13 @@ func (e *Emitter) dryRun(ev Event, attrs []attribute.KeyValue) (value, write boo
 // Emitter's WithActor principal, else the Event's fields as given (a record
 // with no user.name, which Emit marks actor).
 func (e *Emitter) actorOf(ev Event) principal {
-	if ev.UserName == "" && slices.Contains(callerUnknownReasons, ev.DenialReason) {
+	if ev.UserName == "" && (slices.Contains(callerUnknownReasons, ev.DenialReason) ||
+		slices.Contains(callerOptionalReasons, ev.DenialReason) && slices.Contains(callerOptionalActions, ev.Action)) {
 		// A sign-in refused before any account was identified (v0.26.0) has no
-		// actor: not the Emitter's principal either, and no gap to mark.
+		// actor: not the Emitter's principal either, and no gap to mark. Nor has
+		// an exchange refused for its subject token, on exactly the actions of
+		// CallerOptionalActions (nobody is known there); on any other action a
+		// missing name is a gap, as before.
 		return principal{}
 	}
 	if ev.UserName == "" && e.actor != nil && e.actor.name != "" {

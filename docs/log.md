@@ -93,6 +93,35 @@ timestamp: 2026-12-22T00:00:00Z
     `github.com/krateo-platformops/authn/audit` (writer class `request`).
   - The rule that the last time is not before the first is checked by hand in
     `Check` and has no SQL form (as `less_than`).
+  - After authn's trial of the first release candidate:
+    - An exchange refused for its subject token knows nobody. With
+      `subject_token_invalid` or `subject_token_expired` on `token.exchange`
+      or `grant.exchange` (`audit.CallerOptionalReasons`,
+      `audit.CallerOptionalActions`, the condition `caller_optional`),
+      `user.name`, `user.roles` and `krateo.audit.actor_class` may be absent
+      with no marker, and may be present: every record valid in v0.25.0 stays
+      valid. `Emit` writes no marker there and does not borrow the Emitter's
+      own actor when the event names no one. On every other action (`authn.delegate`
+      for one) a missing name is a gap and needs the marker, as before. The
+      two reasons are NOT in `audit.CallerUnknownReasons`: a present name would
+      then be `unexpected`. To say "required unless optional" the request
+      writer's `user.name` and `krateo.audit.actor_class` are demanded under
+      the new condition `caller_required` (`caller_known` and not
+      `caller_optional`); `caller_known` stays the condition a name may be
+      written under. Both conditions have an SQL form.
+    - `policy_refused` may also be written on `authn.delegate.credential`
+      (`audit.ActionAuthnDelegateCredential`), with its `policy_code` and a
+      known caller, and none of the other seven sign-in reasons may. A reason
+      has its own set of actions (`audit.ReasonActions`); `audit.SignInActions`
+      is the set of the other seven.
+    - Text only: `http.request.method` and `krateo.audit.verb` say that for a
+      record with no request to another authority (a sign-in, a credential
+      exchange) they are the method of the request the writer served, the verb
+      in lower case.
+    - `audit.AuthenticationMethodPassword`, `...OTP`, `...SecurityKey`,
+      `...ExternalIDP` and `...ExternalSecondFactor`, and
+      `audit.AuthenticationMethods()` returning all five; a test holds that
+      they are exactly the values the pattern of the format accepts.
 
 - **2026-12-22**: v0.25.0. Group management for the action writer, and the
   two phases of a change. Every record valid in v0.24.0 stays valid (the

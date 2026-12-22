@@ -464,6 +464,10 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return ok && r.Type() == attribute.STRING && slices.Contains(grantUnreadReasons, r.AsString()), true
 	case CondCallerKnown:
 		return !callerUnknown(present), true
+	case CondCallerOptional:
+		return callerOptional(present), true
+	case CondCallerRequired:
+		return !callerUnknown(present) && !callerOptional(present), true
 	case CondIndividual:
 		return !present.HasPrefix(repeatedPrefix), true
 	case CondRepeated:

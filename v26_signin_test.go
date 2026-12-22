@@ -155,18 +155,12 @@ func TestSignIn_CallerUnknown(t *testing.T) {
 			t.Errorf("%s marked actor: %v", r, got)
 		}
 	}
-	// the exchange's reasons that exist already: both ways stay valid
+	// the exchange's reasons that exist already: both ways stay valid (v0.26.0 after
+	// authn's trial: the name is optional there, see TestSignIn_CallerOptional)
 	for _, r := range []string{DenialReasonSubjectTokenInvalid, DenialReasonSubjectTokenExpired} {
 		known := with(signInRec(ActionTokenExchange, r), attribute.String(KeyUserName, "alice"), attribute.String(KeyActorClass, "human"))
 		if got := Check(WriterRequest, known); len(got) != 0 {
 			t.Errorf("%s with a caller: %v", r, got)
-		}
-		// no caller and no marker: a gap; marked: acknowledged (incomplete, not missing), as before v0.26.0
-		if got := Check(WriterRequest, with(without(known, KeyUserName, KeyLegacyEndUserID, KeyActorClass), attribute.String(KeyIncomplete, "actor,actor_class"))); has(got, vio(KeyUserName, ReasonMissing)) || has(got, vio(KeyActorClass, ReasonMissing)) {
-			t.Errorf("%s with no caller, marked: %v", r, got)
-		}
-		if got := Check(WriterRequest, without(known, KeyUserName)); !has(got, vio(KeyUserName, ReasonMissing)) {
-			t.Errorf("%s with no caller and no marker: %v", r, got)
 		}
 	}
 	// a record that is not a refusal has its caller as before
