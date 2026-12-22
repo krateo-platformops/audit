@@ -34,6 +34,7 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyDryRun:                attribute.BoolValue(false),
 	audit.KeyOutcome:               attribute.StringValue("denied"), // denied holds
 	audit.KeyHTTPStatusCode:        attribute.Int64Value(403),
+	audit.KeyErrorType:             attribute.StringValue("transport"), // only with failure or unknown: the rich row has none
 	audit.KeyPreview:               attribute.BoolValue(false),
 	audit.KeyObjectAPIGroup:        attribute.StringValue("apps"),
 	audit.KeyObjectAPIVersion:      attribute.StringValue("v1"),
@@ -210,6 +211,7 @@ func richRow(t *testing.T, w audit.Writer) []attribute.KeyValue {
 	if w == audit.WriterController { // a membership change: its condition holds, so the group is allowed and required
 		cur[audit.KeyAction] = attribute.StringValue(audit.ActionMembershipJoin)
 		delete(cur, audit.KeyCRMProvider) // allowed on a CRM action only
+		delete(cur, audit.KeyErrorType)   // allowed with a failure or an unknown outcome only (v0.28.0)
 	}
 	var out []attribute.KeyValue
 	for _, k := range audit.Keys() { // schema order, v0.3 keys after their replacements' values are known
