@@ -31,7 +31,7 @@ const (
 // ActionAuthnDelegateCredential is the krateo.action of authn's /delegate when
 // it works on a credential (v0.26.0 writes policy_refused on it, and on no other
 // action beyond the sign-in ones).
-const ActionAuthnDelegateCredential = "authn.delegate.credential"
+const ActionAuthnDelegateCredential = "authn.delegate.credential" // #nosec G101 -- an action name, never a credential
 
 // The five ways a person proves who they are at a sign-in (format
 // authentication_method, v0.26.0), the values of

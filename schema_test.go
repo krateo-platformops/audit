@@ -79,9 +79,11 @@ func TestSchema_Rulings(t *testing.T) {
 		}
 	}
 	for _, w := range []Writer{WriterRequest, WriterGateway} {
-		// From v0.26.0 the request writer's is checked when the caller is known
-		// (a refusal before any account was identified has no class).
-		wantCheck := map[Writer]Condition{WriterRequest: CondCallerKnown}[w]
+		// From v0.26.0 the request writer's is checked when the caller is
+		// required: known, and not optional (a refusal before any account was
+		// identified has no class, nor an exchange refused for its subject token
+		// that did not name its caller).
+		wantCheck := map[Writer]Condition{WriterRequest: CondCallerRequired}[w]
 		if r := ac.Writers[w]; r.Level != LevelConditional || !r.Markable || r.Check != wantCheck {
 			t.Errorf("actor_class for %s = %+v, want conditional on the claim, markable, checked %q", w, r, wantCheck)
 		}
@@ -114,8 +116,8 @@ func TestSchema_Rulings(t *testing.T) {
 	for _, w := range Writers() {
 		r := get(KeyUserName).Writers[w]
 		if w == WriterRequest {
-			if r.Level != LevelConditional || r.Check != CondCallerKnown || !r.Markable || get(KeyUserName).Marker != "actor" {
-				t.Errorf("user.name for %s = %+v, want required when the caller is known, and markable as actor", w, r)
+			if r.Level != LevelConditional || r.Check != CondCallerRequired || !r.Markable || get(KeyUserName).Marker != "actor" {
+				t.Errorf("user.name for %s = %+v, want required when the caller is required (known, not optional), and markable as actor", w, r)
 			}
 			continue
 		}
