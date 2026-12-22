@@ -449,7 +449,7 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return present.HasPrefix(confirmedSetPrefix), true
 	case CondEndpointTarget:
 		return has(KeyServerAddress), true
-	case CondPAMRequestFailed:
+	case CondRequestRecordFailed:
 		return strOf(present, KeyOutcome) == OutcomeFailure && strOf(present, KeyRecordPhase) == RecordPhaseRequest, true
 	case CondFailedOrUnknown:
 		o, ok := present.Get(KeyOutcome)

@@ -56,7 +56,7 @@ func TestV28_ErrorTypeListIsTheSchemasList(t *testing.T) {
 	if !slices.Equal(ErrorTypesFor(WriterPAM), []string{"transport", "no_answer"}) {
 		t.Errorf("pam: %v", ErrorTypesFor(WriterPAM))
 	}
-	if spec.Writers[WriterPAM].OnlyWhen != CondPAMRequestFailed {
+	if spec.Writers[WriterPAM].OnlyWhen != CondRequestRecordFailed {
 		t.Errorf("pam only_when %v", spec.Writers[WriterPAM].OnlyWhen)
 	}
 	if spec.Semconv != "stable" {

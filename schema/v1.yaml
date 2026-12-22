@@ -459,8 +459,8 @@ conditions:
     description: >-
       krateo.audit.outcome is present and is not success (denied, failure or unknown).
   # v0.28.0.
-  - id: pam_request_failed
-    go: CondPAMRequestFailed
+  - id: request_record_failed
+    go: CondRequestRecordFailed
     description: >-
       krateo.audit.outcome is failure and krateo.audit.record_phase is
       request: the record of a request, not the open or the close record of a
@@ -2427,7 +2427,7 @@ keys:
       gateway: not_applicable
       action: {level: optional, values: [delegated_refused, delegated_failed, vendor_refused, vendor_failed, rate_limited, transport, no_answer, validation, _OTHER]}
       controller: {level: optional, values: [delegated_refused, delegated_failed, vendor_refused, vendor_failed, rate_limited, transport, no_answer, validation, _OTHER]}
-      pam: {level: optional, values: [transport, no_answer], only_when: pam_request_failed}
+      pam: {level: optional, values: [transport, no_answer], only_when: request_record_failed}
       identity_provider: not_applicable
 
   - name: krateo.audit.preview

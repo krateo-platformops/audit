@@ -20,7 +20,7 @@ timestamp: 2026-12-22T00:00:00Z
     the action writer have the whole list, only with outcome `failure` or
     `unknown` (the new condition `failed_or_unknown`); the pam writer has
     `transport` and `no_answer` only, only with outcome `failure` and only on the
-    record of a request (the new condition `pam_request_failed`), never on the
+    record of a request (the new condition `request_record_failed`), never on the
     open or close record of a stream. On `success` or `denied` Check reports it as
     `unexpected`, on another writer as `not-for-writer`, off the writer's list as
     `bad-enum`. Emit leaves out a value off the list, any value with another
