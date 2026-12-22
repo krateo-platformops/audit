@@ -40,7 +40,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondCallerKnown:            "(" + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.CallerUnknownReasons()) + ")",
 	audit.CondIndividual:             "(NOT " + repeatedSQL + ")",
 	audit.CondRepeated:               repeatedSQL,
-	audit.CondBadCredentials:         "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonBadCredentials) + ")",
+	audit.CondAccountNamed:           "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonBadCredentials) + ")",
 	audit.CondPolicyRefused:          "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonPolicyRefused) + ")",
 	audit.CondSignInReasonOffAction:  "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.SignInReasons()) + " AND " + attr(audit.KeyAction) + " NOT IN " + inList(audit.SignInActions()) + ")",
 	audit.CondPAMTimed:               "(" + attr(audit.KeyRecordPhase) + " IN " + inList([]string{audit.RecordPhaseRequest, audit.RecordPhaseClose}) + " AND " + pamNotRefusedBeforeStreamSQL + ")",

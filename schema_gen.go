@@ -189,6 +189,15 @@ const (
 	// audit reader gets the reason. Optional: a denied record without it conforms.
 	// A writer class with no declared value cannot write it.
 	KeyDenialReason = "krateo.audit.denial_reason"
+	// KeyCheckResult is "krateo.audit.check_result". What a check the writer ran
+	// for the caller concluded, when the record's action is a check: one of the
+	// closed values its krateo.action declares, never free text. It is the check's
+	// answer, not the record's outcome: a check that completed is a success
+	// whatever it concluded. Optional: a record without it conforms. Only on a
+	// success, when the check ran: a denied record (the check never ran) and a
+	// failure (the lookup failed) carry none. An action with no declared set
+	// cannot write it.
+	KeyCheckResult = "krateo.audit.check_result"
 	// KeyPolicyCode is "krateo.audit.policy_code". The code of the policy that
 	// refused a sign-in, of format policy_code: 1 to 63 of `[a-z0-9-]`, chosen by
 	// the component that applies the policy, a name and never free text. Required
@@ -213,15 +222,6 @@ const (
 	// before krateo.audit.repeated.first_time_unix_nano: a value below it is
 	// out-of-range.
 	KeyRepeatedLastTime = "krateo.audit.repeated.last_time_unix_nano"
-	// KeyCheckResult is "krateo.audit.check_result". What a check the writer ran
-	// for the caller concluded, when the record's action is a check: one of the
-	// closed values its krateo.action declares, never free text. It is the check's
-	// answer, not the record's outcome: a check that completed is a success
-	// whatever it concluded. Optional: a record without it conforms. Only on a
-	// success, when the check ran: a denied record (the check never ran) and a
-	// failure (the lookup failed) carry none. An action with no declared set
-	// cannot write it.
-	KeyCheckResult = "krateo.audit.check_result"
 	// KeyAuthorizationKey is "krateo.audit.authorization_key". The
 	// authorization-bearing annotation or label a controller declined to overwrite
 	// (krateo.audit.denial_reason kept_existing_value), as <kind>:<key>, e.g.
@@ -1489,9 +1489,9 @@ const (
 	// krateo.audit.repeated.count, krateo.audit.repeated.first_time_unix_nano and
 	// krateo.audit.repeated.last_time_unix_nano is present.
 	CondRepeated Condition = "repeated"
-	// CondBadCredentials: krateo.audit.denial_reason is bad_credentials: the
-	// sign-in named an account that exists and the secret did not match.
-	CondBadCredentials Condition = "bad_credentials"
+	// CondAccountNamed: krateo.audit.denial_reason is bad_credentials: the sign-in
+	// named an account that exists and the secret did not match.
+	CondAccountNamed Condition = "account_named"
 	// CondPolicyRefused: krateo.audit.denial_reason is policy_refused.
 	CondPolicyRefused Condition = "policy_refused"
 	// CondSignInReasonOffAction: krateo.audit.denial_reason is one of the seven
@@ -1658,7 +1658,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondIndividual, CondRepeated, CondBadCredentials, CondPolicyRefused, CondSignInReasonOffAction, CondGrantUnread, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondGrantUnread, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -2021,7 +2021,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The user the action was done TO, when that is not the actor: separates \"done to alice\" from \"done by alice\". Never equal to user.name, except on membership.join and membership.leave (v0.25.0), where a person may be added to or removed from a group by themselves. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, where the account was named and the secret did not match: the account's name AS STORED (the name of the account that exists), never what was typed, and never anything derived from what was typed (a hash, a length, a prefix). With any other reason it is forbidden (unexpected): an unknown or ambiguous account has no stored name, and what was typed is not written.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, OnlyWhen: CondBadCredentials},
+			WriterRequest:    {Level: LevelOptional, OnlyWhen: CondAccountNamed},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional},
 			WriterController: {Level: LevelConditional, When: "the object is about a user"},
@@ -2047,7 +2047,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The identity provider's unchanging identifier of the person the membership action was done to (membership.join, membership.leave): an opaque string the provider assigned and never reuses, as the writer read it from the provider, never derived from a name or an address. Required for the action writer, except on a refusal made before the person is known (krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required, origin_not_allowed or group_protected), where it is optional and written when known. Optional for the controller writer: on membership.leave the writer marks the gap with affected_user_uid when it does not know the id; on membership.join it does not (the controller records the creation of the object, and the person is looked up later), so the id stays optional and unmarked there. krateo.audit.affected_user.name stays optional beside it. Only on membership.join and membership.leave for the action and controller writers. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, the id of the account that exists, optional because an account may have none; never derived from what was typed; forbidden with any other reason. Identity data: kept out of spans and ordinary logs.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, OnlyWhen: CondBadCredentials},
+			WriterRequest:    {Level: LevelOptional, OnlyWhen: CondAccountNamed},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelConditional, When: "the action is membership.join or membership.leave and the person is known", Check: CondPersonKnown, OnlyWhen: CondMembershipChange},
 			WriterController: {Level: LevelOptional, OnlyWhen: CondMembershipChange},
@@ -2289,6 +2289,32 @@ var schemaKeys = []KeySpec{
 		},
 	},
 	{
+		Name:           KeyCheckResult,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondSucceeded,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "What a check the writer ran for the caller concluded, when the record's action is a check: one of the closed values its krateo.action declares, never free text. It is the check's answer, not the record's outcome: a check that completed is a success whatever it concluded. Optional: a record without it conforms. Only on a success, when the check ran: a denied record (the check never ran) and a failure (the lookup failed) carry none. An action with no declared set cannot write it.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelOptional, ActionValues: map[string][]string{"authn.username.check": {"available", "reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "invalid", "name_claimed_by_claimant", "name_claimed_by_another"}}},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
+		},
+	},
+	{
 		Name:           KeyPolicyCode,
 		Type:           TypeString,
 		Semconv:        "none",
@@ -2386,32 +2412,6 @@ var schemaKeys = []KeySpec{
 		Description:    "When the last of the attempts this summary stands for was made, Unix nanoseconds. Not before krateo.audit.repeated.first_time_unix_nano: a value below it is out-of-range.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "another krateo.audit.repeated key is present", Check: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
-		},
-	},
-	{
-		Name:           KeyCheckResult,
-		Type:           TypeString,
-		Semconv:        "none",
-		Values:         nil,
-		Format:         "",
-		Marker:         "",
-		Identity:       false,
-		Asserted:       false,
-		ReplacedBy:     "",
-		DualWrite:      false,
-		NoDualWrite:    nil,
-		OnlyWhen:       CondSucceeded,
-		NotWhen:        "",
-		CredentialFree: false,
-		Min:            nil,
-		LessThan:       "",
-		Description:    "What a check the writer ran for the caller concluded, when the record's action is a check: one of the closed values its krateo.action declares, never free text. It is the check's answer, not the record's outcome: a check that completed is a success whatever it concluded. Optional: a record without it conforms. Only on a success, when the check ran: a denied record (the check never ran) and a failure (the lookup failed) carry none. An action with no declared set cannot write it.",
-		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, ActionValues: map[string][]string{"authn.username.check": {"available", "reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "invalid", "name_claimed_by_claimant", "name_claimed_by_another"}}},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},

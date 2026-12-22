@@ -514,6 +514,13 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 				fixtureRow{"only " + k, append(slices.Clone(one), attribute.KeyValue{Key: attribute.Key(k), Value: fixtureValue[k]})})
 		}
 		rows = append(rows, fixtureRow{"a summary that is not denied", setKey(rich, s(audit.KeyOutcome, audit.OutcomeSuccess))})
+		// A key a summary may not carry, and that one attempt needs when its
+		// condition holds, absent: the unmet_ column counts it only on one attempt.
+		for _, d := range audit.Keys() {
+			if r := d.Writers[w]; r.Check != "" && r.NotWhen == audit.CondRepeated && slices.ContainsFunc(one, func(kv attribute.KeyValue) bool { return string(kv.Key) == d.Name }) {
+				rows = append(rows, fixtureRow{"one attempt without " + d.Name, dropKeys(one, func(x string) bool { return x == d.Name })})
+			}
+		}
 	}
 	return rows
 }

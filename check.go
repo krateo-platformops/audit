@@ -461,7 +461,7 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return !present.HasPrefix(repeatedPrefix), true
 	case CondRepeated:
 		return present.HasPrefix(repeatedPrefix), true
-	case CondBadCredentials:
+	case CondAccountNamed:
 		return strOf(present, KeyDenialReason) == DenialReasonBadCredentials, true
 	case CondPolicyRefused:
 		return strOf(present, KeyDenialReason) == DenialReasonPolicyRefused, true

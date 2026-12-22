@@ -322,8 +322,8 @@ conditions:
       The record is a summary of repeated attempts: at least one of
       krateo.audit.repeated.count, krateo.audit.repeated.first_time_unix_nano
       and krateo.audit.repeated.last_time_unix_nano is present.
-  - id: bad_credentials
-    go: CondBadCredentials
+  - id: account_named
+    go: CondAccountNamed
     description: >-
       krateo.audit.denial_reason is bad_credentials: the sign-in named an
       account that exists and the secret did not match.
@@ -1031,7 +1031,7 @@ keys:
       reason it is forbidden (unexpected): an unknown or ambiguous account has
       no stored name, and what was typed is not written.
     writers:
-      request: {level: optional, only_when: bad_credentials}
+      request: {level: optional, only_when: account_named}
       gateway: not_applicable
       action: optional
       controller: {level: conditional, when: the object is about a user}
@@ -1069,7 +1069,7 @@ keys:
       account may have none; never derived from what was typed; forbidden with
       any other reason. Identity data: kept out of spans and ordinary logs.
     writers:
-      request: {level: optional, only_when: bad_credentials}
+      request: {level: optional, only_when: account_named}
       gateway: not_applicable
       action: {level: conditional, when: the action is membership.join or membership.leave and the person is known, check: person_known, only_when: membership_change}
       controller: {level: optional, only_when: membership_change}
@@ -1679,6 +1679,50 @@ keys:
       # is reused.
       pam: {level: conditional, when: the record is denied, check: denied, not_when: pam_reason_contradicts_path, actions: {pam.request: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused, path_not_canonical, protocol_not_allowed, subresource_not_allowed, upgrade_not_allowed], pam.stream: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused, path_not_canonical, protocol_not_allowed, subresource_not_allowed, upgrade_not_allowed], pam.replay: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused]}}
 
+  - name: krateo.audit.check_result
+    go: CheckResult
+    type: string
+    semconv: none
+    description: >-
+      What a check the writer ran for the caller concluded, when the record's
+      action is a check: one of the closed values its krateo.action declares,
+      never free text. It is the check's answer, not the record's outcome: a
+      check that completed is a success whatever it concluded. Optional: a
+      record without it conforms. Only on a success, when the check ran: a
+      denied record (the check never ran) and a failure (the lookup failed)
+      carry none. An action with no declared set cannot write it.
+    only_when: succeeded
+    writers:
+      # authn.username.check (audit#23): authn's POST /usernames/check, which
+      # identity-lifecycle's AccessRequest controller calls to learn whether a
+      # username is free. The record is a request row, verb get, targeting
+      # the clientconfig Secret the name guard protects; outcome success when
+      # the check completed, failure when a lookup failed, never denied.
+      # authn owns each value's meaning: available, or the name guard's
+      # answer (reserved, name_claimed, name_held_legacy, name_provisioned,
+      # name_bound), or invalid.
+      # The claimant's results (v0.14.0; authn#146, merged, at 3dd1695b,
+      # go/authn/internal/): a request may carry a claimant, the identity the
+      # caller expects to hold the name (routes/usernames/check.go:53-57,
+      # :64-68; read by readRequest, :267-291, its claim built by
+      # Claimant.claim, :79-87; a claimant that names no identity is
+      # invalid_request). When the name is claimed, config.CheckUsernameFor
+      # (helpers/kube/config/availability.go:94-162, the comparison
+      # :105-114) says whether the claim is the claimant's, and checkResult
+      # (check.go:237-242, claimedResults :227-231) writes:
+      #   name_claimed_by_claimant: the name's claim is the claimant's.
+      #   name_claimed_by_another: the name's claim is someone else's.
+      # The writer's obligation, which Check can't verify (it never sees the
+      # request): these two appear only when the request carried a claimant,
+      # and bare name_claimed only when it didn't. The record never carries
+      # the claimant's identity (its strategy, issuer or subject), nor whose
+      # claim holds the name: only whether it is the claimant's.
+      request: {level: optional, actions: {authn.username.check: [available, reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, invalid, name_claimed_by_claimant, name_claimed_by_another]}}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+
   # v0.26.0 (authn#254): refused sign-ins.
   - name: krateo.audit.policy_code
     go: PolicyCode
@@ -1761,50 +1805,6 @@ keys:
       value below it is out-of-range.
     writers:
       request: {level: conditional, when: another krateo.audit.repeated key is present, check: repeated}
-      gateway: not_applicable
-      action: not_applicable
-      controller: not_applicable
-      pam: not_applicable
-
-  - name: krateo.audit.check_result
-    go: CheckResult
-    type: string
-    semconv: none
-    description: >-
-      What a check the writer ran for the caller concluded, when the record's
-      action is a check: one of the closed values its krateo.action declares,
-      never free text. It is the check's answer, not the record's outcome: a
-      check that completed is a success whatever it concluded. Optional: a
-      record without it conforms. Only on a success, when the check ran: a
-      denied record (the check never ran) and a failure (the lookup failed)
-      carry none. An action with no declared set cannot write it.
-    only_when: succeeded
-    writers:
-      # authn.username.check (audit#23): authn's POST /usernames/check, which
-      # identity-lifecycle's AccessRequest controller calls to learn whether a
-      # username is free. The record is a request row, verb get, targeting
-      # the clientconfig Secret the name guard protects; outcome success when
-      # the check completed, failure when a lookup failed, never denied.
-      # authn owns each value's meaning: available, or the name guard's
-      # answer (reserved, name_claimed, name_held_legacy, name_provisioned,
-      # name_bound), or invalid.
-      # The claimant's results (v0.14.0; authn#146, merged, at 3dd1695b,
-      # go/authn/internal/): a request may carry a claimant, the identity the
-      # caller expects to hold the name (routes/usernames/check.go:53-57,
-      # :64-68; read by readRequest, :267-291, its claim built by
-      # Claimant.claim, :79-87; a claimant that names no identity is
-      # invalid_request). When the name is claimed, config.CheckUsernameFor
-      # (helpers/kube/config/availability.go:94-162, the comparison
-      # :105-114) says whether the claim is the claimant's, and checkResult
-      # (check.go:237-242, claimedResults :227-231) writes:
-      #   name_claimed_by_claimant: the name's claim is the claimant's.
-      #   name_claimed_by_another: the name's claim is someone else's.
-      # The writer's obligation, which Check can't verify (it never sees the
-      # request): these two appear only when the request carried a claimant,
-      # and bare name_claimed only when it didn't. The record never carries
-      # the claimant's identity (its strategy, issuer or subject), nor whose
-      # claim holds the name: only whether it is the claimant's.
-      request: {level: optional, actions: {authn.username.check: [available, reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, invalid, name_claimed_by_claimant, name_claimed_by_another]}}
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
