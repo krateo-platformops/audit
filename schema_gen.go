@@ -208,10 +208,14 @@ const (
 	// KeyRepeatedCount is "krateo.audit.repeated.count". How many attempts this
 	// summary record stands for, at least 1: the attempts that followed the first
 	// attempt of the group, which has a record of its own. At least the first
-	// attempt of a group gets its own record. Counted per writer process: a reader
-	// adds the summaries of all processes. A crash loses the pending count. All
-	// three krateo.audit.repeated keys, or none (a missing one is reported missing
-	// when another is present). Only on a denied record of the request writer.
+	// attempt of a group gets its own record. Attempts are grouped so that
+	// everything the summary states is true for all of them: the same action, the
+	// same denial reason and, if it names an account (affected_user.name, only
+	// with bad_credentials), the same account; an attempt for another account
+	// belongs to another summary. Counted per writer process: a reader adds the
+	// summaries of all processes. A crash loses the pending count. All three
+	// krateo.audit.repeated keys, or none (a missing one is reported missing when
+	// another is present). Only on a denied record of the request writer.
 	KeyRepeatedCount = "krateo.audit.repeated.count"
 	// KeyRepeatedFirstTime is "krateo.audit.repeated.first_time_unix_nano". When
 	// the first of the attempts this summary stands for was made, Unix
@@ -894,6 +898,9 @@ const (
 	// DenialReasonSignInMethodNotAllowed is "sign_in_method_not_allowed", a
 	// krateo.audit.denial_reason value of writer request.
 	DenialReasonSignInMethodNotAllowed = "sign_in_method_not_allowed"
+	// DenialReasonReservedGroup is "reserved_group", a krateo.audit.denial_reason
+	// value of writer request.
+	DenialReasonReservedGroup = "reserved_group"
 	// DenialReasonGroupProtected is "group_protected", a
 	// krateo.audit.denial_reason value of writer action.
 	DenialReasonGroupProtected = "group_protected"
@@ -2324,7 +2331,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "Why the writer itself refused, on a denied record only: one of the closed values its writer class declares, never free text. The caller's answer can stay opaque while the audit reader gets the reason. Optional: a denied record without it conforms. A writer class with no declared value cannot write it.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, NotWhen: CondSignInReasonOffAction, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", "grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch", "bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused", "sign_in_method_not_allowed"}},
+			WriterRequest:    {Level: LevelOptional, NotWhen: CondSignInReasonOffAction, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", "grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch", "bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused", "sign_in_method_not_allowed", "reserved_group"}},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional, Values: []string{"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"}},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
@@ -2400,7 +2407,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            minOf(1),
 		LessThan:       "",
-		Description:    "How many attempts this summary record stands for, at least 1: the attempts that followed the first attempt of the group, which has a record of its own. At least the first attempt of a group gets its own record. Counted per writer process: a reader adds the summaries of all processes. A crash loses the pending count. All three krateo.audit.repeated keys, or none (a missing one is reported missing when another is present). Only on a denied record of the request writer.",
+		Description:    "How many attempts this summary record stands for, at least 1: the attempts that followed the first attempt of the group, which has a record of its own. At least the first attempt of a group gets its own record. Attempts are grouped so that everything the summary states is true for all of them: the same action, the same denial reason and, if it names an account (affected_user.name, only with bad_credentials), the same account; an attempt for another account belongs to another summary. Counted per writer process: a reader adds the summaries of all processes. A crash loses the pending count. All three krateo.audit.repeated keys, or none (a missing one is reported missing when another is present). Only on a denied record of the request writer.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "another krateo.audit.repeated key is present", Check: CondRepeated},
 			WriterGateway:    {Level: LevelNotApplicable},
