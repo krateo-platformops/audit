@@ -43,7 +43,7 @@ func TestCheck_ScopedDelegationReasons(t *testing.T) {
 				{"on a failure", WriterRequest, with(failed, attribute.String(KeyDenialReason, r)), []Violation{v15v(KeyDenialReason, ReasonUnexpected)}},
 				{"on a controller", WriterController, with(deniedRecord(baseRecord(WriterController)), attribute.String(KeyDenialReason, r)), []Violation{v15v(KeyDenialReason, ReasonBadEnum)}},
 				{"on the gateway", WriterGateway, with(deniedRecord(baseRecord(WriterGateway)), attribute.String(KeyDenialReason, r)), []Violation{v15v(KeyDenialReason, ReasonNotForWriter)}},
-				{"on the action writer", WriterAction, with(deniedRecord(baseRecord(WriterAction)), attribute.String(KeyDenialReason, r)), []Violation{v15v(KeyDenialReason, ReasonNotForWriter)}},
+				{"on the action writer", WriterAction, with(deniedRecord(baseRecord(WriterAction)), attribute.String(KeyDenialReason, r)), []Violation{v15v(KeyDenialReason, ReasonBadEnum)}},
 			})
 			if !slices.Contains(d.Writers[WriterRequest].Values, r) {
 				t.Errorf("%s: not in the request writer's closed set", r)

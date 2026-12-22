@@ -47,7 +47,7 @@ func TestCheck_InvalidRequest(t *testing.T) {
 		{"on the gateway", WriterGateway, with(deniedRecord(baseRecord(WriterGateway)), attribute.String(KeyDenialReason, DenialReasonInvalidRequest)),
 			[]Violation{v(KeyDenialReason, ReasonNotForWriter)}},
 		{"on an action record", WriterAction, with(deniedRecord(baseRecord(WriterAction)), attribute.String(KeyDenialReason, DenialReasonInvalidRequest)),
-			[]Violation{v(KeyDenialReason, ReasonNotForWriter)}},
+			[]Violation{v(KeyDenialReason, ReasonBadEnum)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Check(tc.w, tc.attrs); !slices.Equal(got, tc.want) {
@@ -124,7 +124,7 @@ func TestCheck_NameNotIssued(t *testing.T) {
 		{"on the gateway", WriterGateway, with(deniedRecord(baseRecord(WriterGateway)), attribute.String(KeyDenialReason, DenialReasonNameNotIssued)),
 			[]Violation{v(KeyDenialReason, ReasonNotForWriter)}},
 		{"on an action record", WriterAction, with(deniedRecord(baseRecord(WriterAction)), attribute.String(KeyDenialReason, DenialReasonNameNotIssued)),
-			[]Violation{v(KeyDenialReason, ReasonNotForWriter)}},
+			[]Violation{v(KeyDenialReason, ReasonBadEnum)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Check(tc.w, tc.attrs); !slices.Equal(got, tc.want) {

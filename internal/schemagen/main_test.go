@@ -43,7 +43,7 @@ func TestGeneratedFileFollowsTheSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed := bytes.Replace(raw, []byte("values: [success, failure, denied]"), []byte("values: [success, failure]"), 1)
+	changed := bytes.Replace(raw, []byte("values: [success, failure, denied, unknown]"), []byte("values: [success, failure]"), 1)
 	if bytes.Equal(changed, raw) {
 		t.Fatal("precondition: the mutation did not apply")
 	}
@@ -105,7 +105,7 @@ func TestParse_RefusesABrokenSchema(t *testing.T) {
 		"duplicate per-action value":  {"authn.username.check: [available,", "authn.username.check: [available, available,", `value "available" is malformed (lower_snake_case) or duplicate`},
 		// Per-writer values: a closed set for every writer that may write the key, and for no other.
 		"per-writer values, a writer without":             {"controller: {level: optional, values: [kept_resource_policy, kept_existing_value]}", "controller: optional", `key "krateo.audit.denial_reason", writer "controller": every writer that may write`},
-		"per-writer values on a writer that cannot write": {"      gateway: not_applicable\n      action: not_applicable\n      # kept", "      gateway: {level: not_applicable, values: [x]}\n      action: not_applicable\n      # kept", `writer "gateway": every writer that may write`},
+		"per-writer values on a writer that cannot write": {"      gateway: not_applicable\n      # The group service's refusals", "      gateway: {level: not_applicable, values: [x]}\n      # The group service's refusals", `writer "gateway": every writer that may write`},
 		"per-writer and key-level values":                 {"    only_when: denied\n", "    only_when: denied\n    values: [x]\n", "per-writer values and key-level values exclude each other"},
 		// Every other writer not_applicable: only the type rule can refuse it.
 		"per-writer values on a non-string": {"delegation_refused]}}\n\n  - name: krateo.audit.check_result", "delegation_refused]}}\n\n  - name: x.int\n    go: XInt\n    type: int\n    semconv: none\n    description: d\n    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: {level: optional, values: [one]}, pam: not_applicable}\n\n  - name: krateo.audit.check_result", `key "x.int": per-writer values need a string key, not int`},

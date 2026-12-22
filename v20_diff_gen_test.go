@@ -56,6 +56,10 @@ const diffCRMKey = "krateo.audit.crm.provider"
 // reason; its name is written out so this file compiles against v0.23.0.
 const diffClientKey = "krateo.request.client_address"
 
+// diffGroupKeys are the keys of v0.25.0, left out of the draws for the same
+// reason; their names are written out so this file compiles against v0.24.0.
+var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.group.member_count"}
+
 // diffUsesNewAction reports whether the record is one of the two exchanges,
 // whose success the release makes stricter (the audience, the approver).
 func diffUsesNewAction(action string) bool {
@@ -122,7 +126,7 @@ func diffRecord(rnd *rand.Rand, w Writer) []attribute.KeyValue {
 	attrs := baseRecord(w)
 	n := rnd.Intn(8)
 	keys := slices.DeleteFunc(Keys(), func(k KeySpec) bool {
-		return k.Name == diffApproverKey || k.Name == diffMembershipKey || k.Name == diffCRMKey || k.Name == diffClientKey
+		return k.Name == diffApproverKey || k.Name == diffMembershipKey || k.Name == diffCRMKey || k.Name == diffClientKey || slices.Contains(diffGroupKeys, k.Name)
 	})
 	for i := 0; i < n; i++ {
 		switch rnd.Intn(3) {
@@ -146,8 +150,14 @@ func diffRecord(rnd *rand.Rand, w Writer) []attribute.KeyValue {
 			case "string[]":
 				kv = attribute.StringSlice(k.Name, []string{s, s2})
 			default:
-				if len(k.Values) > 0 && rnd.Intn(2) == 0 {
-					s = k.Values[rnd.Intn(len(k.Values))]
+				// v0.25.0 added a fourth outcome at key level; the draws keep the
+				// three values every release before it had.
+				vals := k.Values
+				if k.Name == "krateo.audit.outcome" || k.Name == "outcome" {
+					vals = []string{"success", "failure", "denied"}
+				}
+				if len(vals) > 0 && rnd.Intn(2) == 0 {
+					s = vals[rnd.Intn(len(vals))]
 				}
 				kv = attribute.String(k.Name, s)
 			}
@@ -217,7 +227,7 @@ func diffCorpus(t *testing.T, records, events int, mutate func([]attribute.KeyVa
 		var b strings.Builder
 		for i := 0; i < records; i++ {
 			attrs := diffRecord(rnd, w)
-			if diffUsesNewReason(w, attrs) {
+			if diffUsesNewReason(w, attrs) || diffUsesV25(w, attrs) {
 				b.WriteString("--------")
 				continue
 			}
@@ -242,7 +252,7 @@ func diffCorpus(t *testing.T, records, events int, mutate func([]attribute.KeyVa
 		var b strings.Builder
 		for i := 0; i < events; i++ {
 			ev := diffEvent(er)
-			if diffUsesNewAction(ev.Action) {
+			if diffUsesNewAction(ev.Action) || diffEventUsesV25(w, ev) {
 				b.WriteString("--------")
 				continue
 			}
@@ -296,4 +306,41 @@ func mapKeys(m map[string]string) func(func(string) bool) {
 			}
 		}
 	}
+}
+
+// diffUsesV25 reports whether an attribute record uses what v0.25.0 gave the
+// action and controller writers: a phase, a request id, a denial reason (the
+// action writer's), or the outcome unknown. Such a record is outside the
+// differential for those two writers. Written with names, so this file
+// compiles against v0.24.0.
+func diffUsesV25(w Writer, attrs []attribute.KeyValue) bool {
+	for _, kv := range attrs {
+		switch string(kv.Key) {
+		case "krateo.audit.record_phase", "krateo.audit.request_id":
+			if w == WriterAction || w == WriterController {
+				return true
+			}
+		case "krateo.audit.denial_reason":
+			if w == WriterAction {
+				return true
+			}
+		case "krateo.audit.outcome", "outcome":
+			if kv.Value.Emit() == "unknown" {
+				return true // a value of v0.25.0: bad-enum before, unexpected now
+			}
+		}
+	}
+	return false
+}
+
+// diffEventUsesV25 is the same for an Event, under the Emitter configuration
+// w ("" is a writer-less Emitter, which v0.25.0 does not change).
+func diffEventUsesV25(w Writer, ev Event) bool {
+	if ev.Outcome == "unknown" {
+		return true
+	}
+	if w != WriterAction && w != WriterController {
+		return false
+	}
+	return ev.RequestID != "" || ev.RecordPhase != ""
 }

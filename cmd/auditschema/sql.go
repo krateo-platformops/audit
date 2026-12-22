@@ -42,6 +42,13 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPAMAnswered:            pamAnsweredSQL,
 	audit.CondPAMRecordedStream:      pamRecordedStreamSQL,
 	audit.CondMembershipChange:       "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + ")",
+	audit.CondGroupAction:            "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + ")",
+	audit.CondGroupDelete:            "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupDelete) + ")",
+	audit.CondGroupKnown:             "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingGroup()) + ")",
+	audit.CondPersonKnown:            "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingPerson()) + ")",
+	audit.CondGroupDeleteCounted:     "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupDelete) + " AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeDenied) + ")",
+	audit.CondPhasePresent:           "(" + attr(audit.KeyRecordPhase) + " != '')",
+	audit.CondOutcomePhaseConflict:   "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseIntent) + " OR (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeUnknown) + " AND " + attr(audit.KeyRecordPhase) + " != " + lit(audit.RecordPhaseResult) + "))",
 	audit.CondCRMAction:              "(" + attr(audit.KeyAction) + " IN " + inList(audit.CRMActions()) + ")",
 	audit.CondGrantUnread:            "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.GrantUnreadReasons()) + ")",
 	audit.CondPAMServedReplay:        pamServedReplaySQL,
@@ -320,7 +327,7 @@ func rulesSQL(w audit.Writer) string {
 	}
 	add("w1_legacy_disagrees", strings.Join(disagree, " OR "))
 	add("w1_legacy_without_replacement", strings.Join(orphan, " OR "))
-	add("affected_user_is_actor", attr(audit.KeyAffectedUser)+" != '' AND "+attr(audit.KeyAffectedUser)+" = "+attr(audit.KeyUserName))
+	add("affected_user_is_actor", attr(audit.KeyAffectedUser)+" != '' AND "+attr(audit.KeyAffectedUser)+" = "+attr(audit.KeyUserName)+" AND "+attr(audit.KeyAction)+" NOT IN "+inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}))
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "-- Conditional keys, enums, closed set, target rule and W1 pairs, writer %s.\n", w)

@@ -179,6 +179,9 @@ func TestPAM_ConformantRecords(t *testing.T) {
 	for _, w := range []Writer{WriterRequest, WriterGateway, WriterAction, WriterController} {
 		for _, k := range []string{KeyRequestID, KeyRecordPhase, KeyDurationMS, KeyPAMSessionID, KeyPAMGrantID, KeyObjectContainer,
 			KeyContentObjectKey, KeyContentSHA256, KeyContentBytesStdin, KeyContentBytesStdout, KeyContentBytesStderr, KeyContentBytesForward, KeyContentCapture} {
+			if (k == KeyRequestID || k == KeyRecordPhase) && (w == WriterAction || w == WriterController) {
+				continue // v0.25.0: the two phases of a change are theirs too
+			}
 			if r := Check(w, []attribute.KeyValue{attribute.String(k, "x")}); !slices.Contains(r, Violation{Key: k, Reason: ReasonNotForWriter}) {
 				t.Errorf("%s: %s is not reported not-for-writer: %v", w, k, r)
 			}

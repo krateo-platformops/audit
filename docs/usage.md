@@ -1247,6 +1247,72 @@ today: a record without the new key is byte for byte what v0.23.0 wrote.
   entries are claims by whoever forwarded the request. Read the client's
   address from the new key, when it is there.
 
+## Adopting v0.25.0
+
+Additive: every record valid in v0.24.0 stays valid. What changes is what an
+Emitter writes in three cases, listed last.
+
+**Before the group service is switched on:** Install the portal version that reads the action scope before the group service is switched on; an older one doesn't show its changes on the Audit page.
+
+- **The scope.** The group service's records are written under the
+  instrumentation scope
+  `github.com/krateo-platformops/identity-lifecycle/audit/action`, the action
+  writer's. A reader that selects audit records by scope has to include it;
+  nothing in a record's attributes says which scope it came from.
+
+- **Group actions (action writer).** `audit.GroupActions()`: `group.create`,
+  `group.describe`, `group.delete`, `membership.join`, `membership.leave`.
+  Every one carries `krateo.audit.record_phase`, `krateo.audit.request_id`,
+  `krateo.audit.membership.group` (a full path, with the leading slash) and
+  the identity provider in `server.address`. No Kubernetes object is named.
+- **Two records per change.** Mint one id with `audit.NewRequestID()` and
+  write an `intent` (`audit.RecordPhaseIntent`, **no outcome**) before the
+  change, then a `result` (`audit.RecordPhaseResult`, with the outcome) after
+  it, both with that id. When the call was sent and no answer came, the
+  outcome is `audit.OutcomeUnknown`: only on a result. An intent with an
+  outcome, a result without one, and `unknown` anywhere else are errors
+  (`unexpected` or `missing` on `krateo.audit.outcome`). A refusal is **one**
+  record: phase `result`, outcome `denied`, no intent. Do not take the id
+  from a client. The change is made only once the intent is acknowledged: match
+  the acknowledgement with `audit.RecordKey` (below).
+- **A group's deletion.** The `group.delete` intent with
+  `Event.GroupMemberCount`, one `membership.leave` intent per person (each
+  with that person's `AffectedUserUID`), all with the same id, then one
+  `group.delete` result, with the count again, whose outcome holds for all of
+  them.
+- **The person.** On `membership.join` and `membership.leave`,
+  `Event.AffectedUserUID` is the provider's unchanging id (required for the
+  action writer) and `AffectedUser` the name (optional). A person acting on
+  their own membership may name themselves: the rule that the affected user
+  is never the actor holds for every other action.
+- **Refusing a group.delete as too large** (`group_too_large`) is one `result`,
+  `denied`, naming the group; the count is optional on any refusal (write it
+  when known) and required on the intent and on a result that is not denied.
+- **Refusals before the group or the person is known** (`not_administrator`,
+  `human_required`, `group_names_not_full`, `step_up_required`,
+  `origin_not_allowed`; `audit.ReasonsExcusingGroup()`) need not carry the
+  group, the person's id or the count, and may carry them when they are
+  known. `group_protected` names the group and may come before the person is
+  looked up: there the group is required and the person's id is optional,
+  written when known (`audit.ReasonsExcusingPerson()` is the five and
+  `group_protected`). Every other reason names the group and, on a membership
+  action, the person.
+- **Record key.** `audit.RecordKey(requestID, phase, action, affectedUserUID)`
+  (or `Event.RecordKey()`, or `audit.RecordKeyOf(attrs)` on a record read
+  back) is the key of one record of a change: use it for the exporter's
+  acknowledgement and to recognise a record delivered twice. It carries the
+  person's id, so it is identity data.
+- **Controller writer.** The phase is optional on any action. A controller
+  that writes the two phases (its retention deletes included) writes both,
+  with one id; one that writes none is unchanged.
+- **What an Emitter now does differently.** (1) A controller's
+  `membership.leave` with no `AffectedUserUID` is marked `affected_user_uid`;
+  a `membership.join` without it is not (the person is looked up later); the
+  record is valid either way. (2) For the action and
+  controller writers a `RequestID` or `RecordPhase` on an Event no longer
+  marks the record `writer`; the request and gateway writers' still do. (3)
+  An Event with a phase and no id gets a minted one on those two writers.
+
 ## Testing a writer
 
 Drive each emit site through the real SDK and assert the record conforms for

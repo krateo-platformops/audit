@@ -57,11 +57,16 @@ const EventName = "audit"
 const BaggageSessionKey = "session.id"
 
 // Outcome values (krateo.audit.outcome). Anything other than OutcomeSuccess is
-// emitted at ERROR.
+// emitted at ERROR, and a record with none (an intent) at INFO.
 const (
 	OutcomeSuccess = "success"
 	OutcomeFailure = "failure"
 	OutcomeDenied  = "denied"
+	// OutcomeUnknown (v0.25.0): the call was sent and no answer came, so the
+	// change may or may not have happened. Only on a result record
+	// (RecordPhaseResult); Check reports it on any other record as
+	// unexpected.
+	OutcomeUnknown = "unknown"
 )
 
 // Preview says whether the target is in the preview sandbox
@@ -145,6 +150,16 @@ type Event struct {
 	// actor (a revoked grant's subject, a deactivated account) ->
 	// krateo.audit.affected_user.name.
 	AffectedUser string
+	// AffectedUserUID is the identity provider's unchanging id of the person
+	// a membership action was done to -> krateo.audit.affected_user.uid
+	// (v0.25.0). Identity data. Omitted when empty; a controller's
+	// membership.leave without it is marked affected_user_uid (a
+	// membership.join is not: the person is looked up later).
+	AffectedUserUID string
+	// GroupMemberCount is the number of people in a group when it is deleted
+	// -> krateo.audit.group.member_count (v0.25.0), on both group.delete
+	// records. A pointer, since 0 is a count: nil omits the key.
+	GroupMemberCount *int64
 
 	Action     string // krateo.action (the emit site's literal, e.g. "call", "rest.write")
 	Verb       string // krateo.audit.verb (create, update, ..., or the lowercase method)
@@ -295,11 +310,17 @@ type Event struct {
 
 	// RequestID is the gateway's id of the request -> krateo.audit.request_id.
 	// Stable across the writer's export retries; the open and the close record
-	// of one stream share it.
+	// of one stream share it. For the action and controller writers (v0.25.0)
+	// it is the id of one change: its intent and its result, and every record
+	// of a change with several, share it. When the Event has a RecordPhase and
+	// no RequestID, Emit mints one (NewRequestID); a writer that writes the
+	// second record of a change sets the id of the first. Never take it from
+	// a client.
 	RequestID string
 	// RecordPhase is which record of a request this is ->
 	// krateo.audit.record_phase: RecordPhaseRequest, RecordPhaseOpen or
-	// RecordPhaseClose, as the Action declares.
+	// RecordPhaseClose, as the Action declares, or (v0.25.0, the action and
+	// controller writers) RecordPhaseIntent or RecordPhaseResult.
 	RecordPhase string
 	// Duration is how long the request, or the stream from open to close, took
 	// -> krateo.audit.duration_ms (whole milliseconds). Nil omits the key,
@@ -529,6 +550,10 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	if e == nil || e.logger == nil {
 		return nil
 	}
+	if ev.RecordPhase != "" && ev.RequestID == "" && (e.writer == WriterAction || e.writer == WriterController) {
+		// The id of a change is the library's (v0.25.0), never the client's.
+		ev.RequestID = NewRequestID()
+	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
 	if dry, ok := e.dryRun(ev, attrs); ok {
 		attrs = append(attrs, attribute.Bool(KeyDryRun, dry))
@@ -559,7 +584,16 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// value is simply not written.
 		markers = insertMarker(markers, MarkerApprover)
 	}
-	if e.writer != WriterPAM && ev.hasPAMFields() {
+	if e.writer == WriterController && ev.AffectedUserUID == "" &&
+		ev.Action == ActionMembershipLeave && MarkerAllowed("affected_user_uid", e.writer) {
+		// A membership.leave whose person's id the controller did not read:
+		// the gap is named (v0.25.0). The key is optional, so a record that
+		// carries neither the id nor the mark is valid. A membership.join is
+		// not marked: the controller records the creation of the object and
+		// looks the person up later.
+		markers = insertMarker(markers, "affected_user_uid")
+	}
+	if e.writer != WriterPAM && ev.hasPAMFields(e.writer) {
 		// pam fields, but not the pam writer's rules: nothing withheld the v0.3
 		// keys and no gap of pam's own was marked. Say so.
 		markers = insertMarker(markers, MarkerWriter)
@@ -720,6 +754,12 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyImpersonatedUser, ev.ImpersonatedUser)
 	strs(KeyImpersonatedRoles, ev.ImpersonatedRoles)
 	add(KeyAffectedUser, ev.AffectedUser)
+	if ValidPrintableText(ev.AffectedUserUID) {
+		add(KeyAffectedUserUID, ev.AffectedUserUID)
+	}
+	if ev.GroupMemberCount != nil && *ev.GroupMemberCount >= 0 {
+		attrs = append(attrs, attribute.Int64(KeyGroupMemberCount, *ev.GroupMemberCount))
+	}
 
 	add(KeyAction, ev.Action)
 	add(KeyVerb, ev.Verb)
@@ -1336,8 +1376,13 @@ const MarkerWriter = "writer"
 
 // hasPAMFields reports whether the Event sets a field only the pam writer
 // writes.
-func (ev Event) hasPAMFields() bool {
-	return ev.RequestID != "" || ev.RecordPhase != "" || ev.Duration != nil || ev.Container != "" ||
+func (ev Event) hasPAMFields(w Writer) bool {
+	// The request id and the phase are also the action and controller writers'
+	// (v0.25.0).
+	if w != WriterAction && w != WriterController && (ev.RequestID != "" || ev.RecordPhase != "") {
+		return true
+	}
+	return ev.Duration != nil || ev.Container != "" ||
 		ev.PAM != (PAM{}) || ev.Content != (Content{})
 }
 

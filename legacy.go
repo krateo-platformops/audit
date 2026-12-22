@@ -34,6 +34,9 @@ func withLegacyKeysFor(w Writer, attrs []attribute.KeyValue) []attribute.KeyValu
 		if old == "" || have[old] {
 			continue
 		}
+		if old == "outcome" && kv.Value.Type() == attribute.STRING && kv.Value.AsString() == OutcomeUnknown {
+			continue // a v0.25.0 value: the v0.3 name never carries it
+		}
 		if w != "" && slices.Contains(schemaKeys[schemaIndex[string(old)]].NoDualWrite, w) {
 			continue
 		}

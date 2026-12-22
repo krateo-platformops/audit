@@ -1,0 +1,470 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "identity-lifecycle"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "github.com/krateo-platformops/identity-lifecycle/audit/action"
+          },
+          "logRecords": [
+            {
+              "eventName": "audit",
+              "attributes": [
+                {
+                  "key": "event.name",
+                  "value": {
+                    "stringValue": "audit"
+                  }
+                },
+                {
+                  "key": "krateo.audit.schema_version",
+                  "value": {
+                    "stringValue": "1"
+                  }
+                },
+                {
+                  "key": "user.name",
+                  "value": {
+                    "stringValue": "example-admin"
+                  }
+                },
+                {
+                  "key": "enduser.id",
+                  "value": {
+                    "stringValue": "example-admin"
+                  }
+                },
+                {
+                  "key": "krateo.audit.actor_class",
+                  "value": {
+                    "stringValue": "human"
+                  }
+                },
+                {
+                  "key": "krateo.action",
+                  "value": {
+                    "stringValue": "group.delete"
+                  }
+                },
+                {
+                  "key": "krateo.audit.verb",
+                  "value": {
+                    "stringValue": "delete"
+                  }
+                },
+                {
+                  "key": "server.address",
+                  "value": {
+                    "stringValue": "idp.example.com"
+                  }
+                },
+                {
+                  "key": "krateo.audit.record_phase",
+                  "value": {
+                    "stringValue": "intent"
+                  }
+                },
+                {
+                  "key": "krateo.audit.request_id",
+                  "value": {
+                    "stringValue": "Hk2vN8cR4sYq1dE6uJt0Fa"
+                  }
+                },
+                {
+                  "key": "krateo.audit.membership.group",
+                  "value": {
+                    "stringValue": "/tenants/test"
+                  }
+                },
+                {
+                  "key": "krateo.audit.group.member_count",
+                  "value": {
+                    "intValue": "3"
+                  }
+                },
+                {
+                  "key": "krateo.audit.dry_run",
+                  "value": {
+                    "boolValue": false
+                  }
+                }
+              ]
+            },
+            {
+              "eventName": "audit",
+              "attributes": [
+                {
+                  "key": "event.name",
+                  "value": {
+                    "stringValue": "audit"
+                  }
+                },
+                {
+                  "key": "krateo.audit.schema_version",
+                  "value": {
+                    "stringValue": "1"
+                  }
+                },
+                {
+                  "key": "user.name",
+                  "value": {
+                    "stringValue": "example-admin"
+                  }
+                },
+                {
+                  "key": "enduser.id",
+                  "value": {
+                    "stringValue": "example-admin"
+                  }
+                },
+                {
+                  "key": "krateo.audit.actor_class",
+                  "value": {
+                    "stringValue": "human"
+                  }
+                },
+                {
+                  "key": "krateo.action",
+                  "value": {
+                    "stringValue": "membership.leave"
+                  }
+                },
+                {
+                  "key": "krateo.audit.verb",
+                  "value": {
+                    "stringValue": "delete"
+                  }
+                },
+                {
+                  "key": "server.address",
+                  "value": {
+                    "stringValue": "idp.example.com"
+                  }
+                },
+                {
+                  "key": "krateo.audit.record_phase",
+                  "value": {
+                    "stringValue": "intent"
+                  }
+                },
+                {
+                  "key": "krateo.audit.request_id",
+                  "value": {
+                    "stringValue": "Hk2vN8cR4sYq1dE6uJt0Fa"
+                  }
+                },
+                {
+                  "key": "krateo.audit.membership.group",
+                  "value": {
+                    "stringValue": "/tenants/test"
+                  }
+                },
+                {
+                  "key": "krateo.audit.affected_user.uid",
+                  "value": {
+                    "stringValue": "0b7c1d2e-0000-4000-8000-000000000001"
+                  }
+                },
+                {
+                  "key": "krateo.audit.affected_user.name",
+                  "value": {
+                    "stringValue": "example-user-1"
+                  }
+                },
+                {
+                  "key": "krateo.audit.dry_run",
+                  "value": {
+                    "boolValue": false
+                  }
+                }
+              ]
+            },
+            {
+              "eventName": "audit",
+              "attributes": [
+                {
+                  "key": "event.name",
+                  "value": {
+                    "stringValue": "audit"
+                  }
+                },
+                {
+                  "key": "krateo.audit.schema_version",
+                  "value": {
+                    "stringValue": "1"
+                  }
+                },
+                {
+                  "key": "user.name",
+                  "value": {
+                    "stringValue": "example-admin"
+                  }
+                },
+                {
+                  "key": "enduser.id",
+                  "value": {
+                    "stringValue": "example-admin"
+                  }
+                },
+                {
+                  "key": "krateo.audit.actor_class",
+                  "value": {
+                    "stringValue": "human"
+                  }
+                },
+                {
+                  "key": "krateo.action",
+                  "value": {
+                    "stringValue": "membership.leave"
+                  }
+                },
+                {
+                  "key": "krateo.audit.verb",
+                  "value": {
+                    "stringValue": "delete"
+                  }
+                },
+                {
+                  "key": "server.address",
+                  "value": {
+                    "stringValue": "idp.example.com"
+                  }
+                },
+                {
+                  "key": "krateo.audit.record_phase",
+                  "value": {
+                    "stringValue": "intent"
+                  }
+                },
+                {
+                  "key": "krateo.audit.request_id",
+                  "value": {
+                    "stringValue": "Hk2vN8cR4sYq1dE6uJt0Fa"
+                  }
+                },
+                {
+                  "key": "krateo.audit.membership.group",
+                  "value": {
+                    "stringValue": "/tenants/test"
+                  }
+                },
+                {
+                  "key": "krateo.audit.affected_user.uid",
+                  "value": {
+                    "stringValue": "0b7c1d2e-0000-4000-8000-000000000002"
+                  }
+                },
+                {
+                  "key": "krateo.audit.affected_user.name",
+                  "value": {
+                    "stringValue": "example-user-2"
+                  }
+                },
+                {
+                  "key": "krateo.audit.dry_run",
+                  "value": {
+                    "boolValue": false
+                  }
+                }
+              ]
+            },
+            {
+              "eventName": "audit",
+              "attributes": [
+                {
+                  "key": "event.name",
+                  "value": {
+                    "stringValue": "audit"
+                  }
+                },
+                {
+                  "key": "krateo.audit.schema_version",
+                  "value": {
+                    "stringValue": "1"
+                  }
+                },
+                {
+                  "key": "user.name",
+                  "value": {
+                    "stringValue": "example-admin"
+                  }
+                },
+                {
+                  "key": "enduser.id",
+                  "value": {
+                    "stringValue": "example-admin"
+                  }
+                },
+                {
+                  "key": "krateo.audit.actor_class",
+                  "value": {
+                    "stringValue": "human"
+                  }
+                },
+                {
+                  "key": "krateo.action",
+                  "value": {
+                    "stringValue": "membership.leave"
+                  }
+                },
+                {
+                  "key": "krateo.audit.verb",
+                  "value": {
+                    "stringValue": "delete"
+                  }
+                },
+                {
+                  "key": "server.address",
+                  "value": {
+                    "stringValue": "idp.example.com"
+                  }
+                },
+                {
+                  "key": "krateo.audit.record_phase",
+                  "value": {
+                    "stringValue": "intent"
+                  }
+                },
+                {
+                  "key": "krateo.audit.request_id",
+                  "value": {
+                    "stringValue": "Hk2vN8cR4sYq1dE6uJt0Fa"
+                  }
+                },
+                {
+                  "key": "krateo.audit.membership.group",
+                  "value": {
+                    "stringValue": "/tenants/test"
+                  }
+                },
+                {
+                  "key": "krateo.audit.affected_user.uid",
+                  "value": {
+                    "stringValue": "0b7c1d2e-0000-4000-8000-000000000003"
+                  }
+                },
+                {
+                  "key": "krateo.audit.affected_user.name",
+                  "value": {
+                    "stringValue": "example-user-3"
+                  }
+                },
+                {
+                  "key": "krateo.audit.dry_run",
+                  "value": {
+                    "boolValue": false
+                  }
+                }
+              ]
+            },
+            {
+              "eventName": "audit",
+              "attributes": [
+                {
+                  "key": "event.name",
+                  "value": {
+                    "stringValue": "audit"
+                  }
+                },
+                {
+                  "key": "krateo.audit.schema_version",
+                  "value": {
+                    "stringValue": "1"
+                  }
+                },
+                {
+                  "key": "user.name",
+                  "value": {
+                    "stringValue": "example-admin"
+                  }
+                },
+                {
+                  "key": "enduser.id",
+                  "value": {
+                    "stringValue": "example-admin"
+                  }
+                },
+                {
+                  "key": "krateo.audit.actor_class",
+                  "value": {
+                    "stringValue": "human"
+                  }
+                },
+                {
+                  "key": "krateo.action",
+                  "value": {
+                    "stringValue": "group.delete"
+                  }
+                },
+                {
+                  "key": "krateo.audit.verb",
+                  "value": {
+                    "stringValue": "delete"
+                  }
+                },
+                {
+                  "key": "server.address",
+                  "value": {
+                    "stringValue": "idp.example.com"
+                  }
+                },
+                {
+                  "key": "krateo.audit.record_phase",
+                  "value": {
+                    "stringValue": "result"
+                  }
+                },
+                {
+                  "key": "krateo.audit.request_id",
+                  "value": {
+                    "stringValue": "Hk2vN8cR4sYq1dE6uJt0Fa"
+                  }
+                },
+                {
+                  "key": "krateo.audit.outcome",
+                  "value": {
+                    "stringValue": "success"
+                  }
+                },
+                {
+                  "key": "outcome",
+                  "value": {
+                    "stringValue": "success"
+                  }
+                },
+                {
+                  "key": "krateo.audit.membership.group",
+                  "value": {
+                    "stringValue": "/tenants/test"
+                  }
+                },
+                {
+                  "key": "krateo.audit.group.member_count",
+                  "value": {
+                    "intValue": "3"
+                  }
+                },
+                {
+                  "key": "krateo.audit.dry_run",
+                  "value": {
+                    "boolValue": false
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

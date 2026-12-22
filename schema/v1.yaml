@@ -258,6 +258,49 @@ conditions:
     description: >-
       krateo.action is crm.request_copy, crm.outcome_update or
       accessrequest.crm_cleanup: the record is of a call to a CRM system.
+  # v0.25.0: group management (class action) and the two phases of a change.
+  - id: group_action
+    go: CondGroupAction
+    description: >-
+      krateo.action is group.create, group.describe, group.delete,
+      membership.join or membership.leave: the record is of a group being
+      read, created, deleted, or of a person added to one or removed from one.
+  - id: group_delete
+    go: CondGroupDelete
+    description: krateo.action is group.delete.
+  - id: group_known
+    go: CondGroupKnown
+    description: >-
+      The record is of a group action (group_action) and is not a refusal
+      made before the group could be named: krateo.audit.denial_reason is not
+      not_administrator, human_required, group_names_not_full,
+      step_up_required or origin_not_allowed.
+  - id: person_known
+    go: CondPersonKnown
+    description: >-
+      krateo.action is membership.join or membership.leave and the person's id
+      is expected: krateo.audit.denial_reason is not one of the five refusals
+      made before the group could be named (not_administrator,
+      human_required, group_names_not_full, step_up_required,
+      origin_not_allowed) and not group_protected, which names the group but
+      may come before the person is looked up.
+  - id: group_delete_counted
+    go: CondGroupDeleteCounted
+    description: >-
+      krateo.action is group.delete and krateo.audit.outcome is not denied
+      (an intent has no outcome): the record is not a refusal, so the number
+      of people in the group is known.
+  - id: phase_present
+    go: CondPhasePresent
+    description: krateo.audit.record_phase is present.
+  - id: outcome_phase_conflict
+    go: CondOutcomePhaseConflict
+    description: >-
+      The outcome does not fit the phase: krateo.audit.record_phase is
+      intent (an intent is written before the change and has no outcome), or
+      krateo.audit.outcome is unknown and the phase is not result (unknown
+      says that the call was sent and no answer came, which only a result
+      can say).
   - id: grant_unread
     go: CondGrantUnread
     description: >-
@@ -704,6 +747,12 @@ populations:
   - scope: github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit
     writer: pam
     who: pam-hop
+  # v0.25.0: the group service, a person's or an agent's action on the
+  # identity provider's groups. A scope of its own, beside the same module's
+  # controller scope, as authn's (authn/audit/controller) are.
+  - scope: github.com/krateo-platformops/identity-lifecycle/audit/action
+    writer: action
+    who: identity-lifecycle's group service (group.create, group.describe, group.delete, membership.join, membership.leave)
   # v0.14.0 (oasgen-provider#543).
   - scope: github.com/krateo-platformops/oasgen-provider/audit
     writer: controller
@@ -909,12 +958,73 @@ keys:
     identity: true
     description: >-
       The user the action was done TO, when that is not the actor: separates
-      "done to alice" from "done by alice". Never equal to user.name.
+      "done to alice" from "done by alice". Never equal to user.name,
+      except on membership.join and membership.leave (v0.25.0), where a
+      person may be added to or removed from a group by themselves.
     writers:
       request: not_applicable
       gateway: not_applicable
       action: optional
       controller: {level: conditional, when: the object is about a user}
+      pam: not_applicable
+
+  # v0.25.0: the identity provider's own, unchanging id of the person a
+  # membership action was done to. A name can be renamed and reused; this
+  # does not change, so it is what ties a record to the person.
+  - name: krateo.audit.affected_user.uid
+    go: AffectedUserUID
+    type: string
+    semconv: none
+    identity: true
+    format: printable_text
+    marker: affected_user_uid
+    marker_only: [controller]
+    only_when: membership_change
+    description: >-
+      The identity provider's unchanging identifier of the person the
+      membership action was done to (membership.join, membership.leave): an
+      opaque string the provider assigned and never reuses, as the writer
+      read it from the provider, never derived from a name or an address.
+      Required for the action writer, except on a refusal made before the
+      person is known (krateo.audit.denial_reason not_administrator,
+      human_required, group_names_not_full, step_up_required, origin_not_allowed
+      or group_protected), where it is optional and written when known.
+      Optional for the controller writer: on membership.leave the writer marks
+      the gap with affected_user_uid when it does not know the id; on
+      membership.join it does not (the controller records the creation of the
+      object, and the person is looked up later), so the id stays optional
+      and unmarked there. krateo.audit.affected_user.name stays
+      optional beside it. Identity data: kept out of spans and ordinary logs.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is membership.join or membership.leave and the person is known, check: person_known}
+      controller: {level: optional}
+      pam: not_applicable
+
+  # v0.25.0: how many people a group deletion concerns.
+  - name: krateo.audit.group.member_count
+    go: GroupMemberCount
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: group_delete
+    description: >-
+      The number of people in the group when it is deleted, on both group.delete
+      records (the intent and the result): the number the deletion concerns.
+      The group's deletion with people in it writes one membership.leave
+      intent per person beside the group.delete intent, all with one
+      krateo.audit.request_id, and a count that the intents and the result
+      state again. Required on the intent and on a result that is not denied;
+      on a refusal (outcome denied) it is optional, written when known
+      (group_in_use, group_changed and group_too_large refusals know it, a
+      refusal before the group could be named does not). A count, never a
+      list of people.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is group.delete and the record is not a refusal, check: group_delete_counted}
+      controller: not_applicable
       pam: not_applicable
 
   # v0.15.0 (audit#37; authn's input of 2026-11-13). Written by authn's
@@ -1065,12 +1175,23 @@ keys:
     go: Outcome
     type: string
     semconv: none
-    values: [success, failure, denied]
+    values: [success, failure, denied, unknown]
     description: >-
       What the authority this writer sent to answered, at the protocol level
       the writer observes. denied means the writer itself refused;
-      krateo.audit.denial_reason may say why.
-    writers: {request: required, gateway: required, action: required, controller: required, pam: required}
+      krateo.audit.denial_reason may say why. unknown (v0.25.0, the action
+      and controller writers only) says that the call was sent and no answer
+      came: it is written only on a record whose krateo.audit.record_phase is
+      result, so the change may or may not have happened. A record whose phase
+      is intent has no outcome (it is written before the change), and a
+      result has one; Check reports an outcome on an intent, and unknown on
+      any record that is not a result, as unexpected.
+    writers:
+      request: {level: required, not_when: outcome_phase_conflict}
+      gateway: {level: required, not_when: outcome_phase_conflict}
+      action: {level: required, not_when: outcome_phase_conflict}
+      controller: {level: required, not_when: outcome_phase_conflict}
+      pam: {level: required, not_when: outcome_phase_conflict}
 
   - name: krateo.audit.denial_reason
     go: DenialReason
@@ -1298,7 +1419,28 @@ keys:
       # failures with the authority's code (or none), never denied.
       request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy, grant_not_found, grant_expired, grant_revoked, grant_not_active, grant_not_approved, requester_mismatch, credential_grant_mismatch]}
       gateway: not_applicable
-      action: not_applicable
+      # The group service's refusals (v0.25.0), the action writer's. A refusal
+      # is ONE record: record_phase result, outcome denied, no intent.
+      #   group_protected: the group is reserved or protected (a reserved name
+      #   included).
+      #   group_declared: the group is declared by a resource, so changing it
+      #   here would be undone.
+      #   group_in_use: the group still has people and the request did not
+      #   ask to remove them.
+      #   group_too_large: the group has more people than can be deleted in
+      #   one step (a group.delete refusal).
+      #   group_changed: the group has more people than the request confirmed.
+      #   group_names_not_full: a group was named by a bare name, not by its
+      #   full path (the caller is told full names are needed).
+      #   not_administrator: the caller is not an administrator.
+      #   human_required: the token is not a person's (an agent's or a
+      #   service's), and the action needs one.
+      #   step_up_required: the caller's token is not fresh enough, or was
+      #   not made for this service. Already a request writer value, with
+      #   another cause; the meaning here is the action writer's own.
+      #   origin_not_allowed: the request came from an origin the service
+      #   does not admit.
+      action: {level: optional, values: [group_protected, group_declared, group_in_use, group_too_large, group_changed, group_names_not_full, not_administrator, human_required, step_up_required, origin_not_allowed]}
       # kept_resource_policy: helm declined a delete because the object carries
       # helm.sh/resource-policy: keep (verb delete, outcome denied).
       # kept_existing_value (v0.14.0): the writer declined to overwrite an
@@ -1537,7 +1679,7 @@ keys:
     format: group_path
     marker: membership_group
     marker_only: [controller]
-    only_when: membership_change
+    only_when: group_action
     description: >-
       The group the action added the affected user to or removed them from,
       always the full path the group holds in the system that owns it
@@ -1556,11 +1698,20 @@ keys:
       present but not a full path is omitted by Emit and the marker
       membership_group (the controller writer's only) names the gap; an absent
       group is no gap and is not marked.
+      From v0.25.0 the action writer writes it on all five group actions
+      (group.create, group.describe, group.delete, membership.join,
+      membership.leave), and requires it on them: the group is the subject
+      of every one of those records, and it is a full path, with the leading
+      slash. It is absent only on a refusal made before the group could be
+      named: krateo.audit.denial_reason not_administrator, human_required,
+      group_names_not_full, step_up_required or origin_not_allowed. The
+      controller writer's stays optional and only on membership.join and
+      membership.leave.
     writers:
       request: not_applicable
       gateway: not_applicable
-      action: not_applicable
-      controller: {level: optional}
+      action: {level: conditional, when: the action is a group action and the group could be named, check: group_known}
+      controller: {level: optional, only_when: membership_change}
       pam: not_applicable
 
   # v0.15.0 (authn#155, the rulings on audit#37 of 2026-11-13, as amended
@@ -2335,8 +2486,19 @@ keys:
       drop a real record). It is stable across the writer's export retries
       of the record, so a reader can drop a duplicate, and the open record
       and the close record of one stream (or watch) share it. Of format
-      opaque_id. Never identity, never a policy key. pam's only (v0.19.0).
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: required}
+      opaque_id. Never identity, never a policy key. pam's (v0.19.0) and, from
+      v0.25.0, the action and controller writers' when a record carries a
+      record_phase: the intent and the result of one change share it, and so
+      do every record of one change that has several (a group deleted with
+      its people in it). The library mints it (audit.NewRequestID, and Emit
+      when a record has a phase and no id); a writer never takes it from the
+      client.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the record carries a record_phase, check: phase_present}
+      controller: {level: conditional, when: the record carries a record_phase, check: phase_present}
+      pam: required
 
   - name: krateo.audit.record_phase
     go: RecordPhase
@@ -2350,12 +2512,23 @@ keys:
       pam.stream writes open or close, pam.replay writes request. A value the
       record's action does not declare is reported as bad-enum, and any
       other action as not-for-action, which is also how Check refuses an
-      action pam does not declare. pam's only (v0.19.0).
+      action pam does not declare. pam's (v0.19.0).
+      From v0.25.0 the action and controller writers carry the two phases of
+      a change: intent, written before the change is made and with no
+      krateo.audit.outcome, and result, written after it, with the outcome
+      (success, failure, denied, or unknown when the call was sent and no
+      answer came). The two share krateo.audit.request_id. A refusal made
+      before anything was done is one record: result, outcome denied, no
+      intent. The action writer's group actions (group.create,
+      group.describe, group.delete, membership.join, membership.leave)
+      must carry a phase. The controller writer's phase is optional on any
+      action, so a record without one stays valid: a controller that
+      writes the two phases (its retention deletes included) writes both.
     writers:
       request: not_applicable
       gateway: not_applicable
-      action: not_applicable
-      controller: not_applicable
+      action: {level: conditional, when: the action is one of the group actions, check: group_action, actions: {group.create: [intent, result], group.describe: [intent, result], group.delete: [intent, result], membership.join: [intent, result], membership.leave: [intent, result]}}
+      controller: {level: optional, values: [intent, result]}
       pam: {level: required, actions: {pam.request: [request], pam.stream: [open, close], pam.replay: [request]}, not_when: pam_denied_close}
 
   - name: krateo.audit.duration_ms
@@ -2509,7 +2682,7 @@ keys:
     go: LegacyOutcome
     type: string
     semconv: none
-    values: [success, failure, denied]
+    values: [success, failure, denied, unknown]
     replaced_by: krateo.audit.outcome
     writers: {pam: not_applicable}
     description: The v0.3 name of krateo.audit.outcome.
