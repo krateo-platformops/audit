@@ -1382,29 +1382,43 @@ optional when it was denied or failed.
 ## Adopting v0.28.0
 
 Everything is additive: every record valid in v0.27.0 stays valid with the same
-result. The controller writer may say why a change did not complete with
-`Event.ErrorType`, written as `error.type` (the OpenTelemetry key, stable).
+result. A writer may say why a change did not complete with `Event.ErrorType`,
+written as `error.type` (the OpenTelemetry key, stable).
 
-| Value | Means |
+Which writers: the controller and the action writer have the whole list; the
+pam writer has `transport` and `no_answer` only, only with `Outcome` `failure`,
+and only on the record of a request (`RecordPhase` request), never on the open
+or close record of a stream. For the action writer `unknown` is an outcome of a
+result record only, as before.
+
+| Value | Which class when |
 |---|---|
-| `delegated_refused` | the component the change was delegated to refused it |
-| `delegated_failed` | that component accepted it and failed |
-| `vendor_refused` | the vendor's own service refused it |
-| `vendor_failed` | the vendor's service accepted it and failed |
+| `delegated_refused` | the component the change was delegated to answered 4xx, except 429 |
+| `delegated_failed` | that component answered 5xx, or an answer that cannot be used |
+| `vendor_refused` | the vendor answered 4xx, except 429. "Vendor" is every outside system, a CRM included |
+| `vendor_failed` | the vendor answered 5xx, or an answer that cannot be used |
+| `rate_limited` | 429: refused for now, try later |
 | `transport` | the connection never came about, so nothing happened |
 | `no_answer` | the request was sent and no answer came, so the change may or may not have happened |
-| `validation` | the change was refused before it was sent, because what it asked for is not valid |
+| `validation` | refused by the writer's own check before anything was sent |
 | `_OTHER` | any other cause |
 
 The key is optional. It goes only with `Outcome` `failure` or `unknown` (an
 `unknown` outcome with `no_answer` is the natural pair, but the schema does not
 force it), never with `success` or `denied`: a refusal by the writer itself is
 `denied` and says why in `DenialReason`. Emit leaves the key out when the value
-is not on the list (`audit.ValidErrorType`), when the outcome is another one and
-on any writer but the controller's, and Check then says nothing: a record
-without it conforms. `audit.Check` reports the key on a `success` or `denied`
-record as `unexpected`, on another writer as `not-for-writer`, and a value off
-the list as `bad-enum`.
+is not on the writer's list (`audit.ErrorTypesFor`, `audit.ValidErrorType`), when
+the outcome is another one, for pam when the record is not that of a request,
+and on any other writer, and Check then says nothing: a record without it
+conforms. `audit.Check` reports the key on a `success` or `denied` record as
+`unexpected`, on a writer that has none as `not-for-writer`, and a value off
+the writer's list as `bad-enum`.
+
+`idp.account.setup_link_used` (the identity provider writer) is in practice
+written only with outcome `failure` (a link used, expired or garbled): a provider may
+not store a link that worked, and what was done with it shows in the
+credential and address events. This is a note and no rule: `success` stays
+allowed.
 
 ## Testing a writer
 

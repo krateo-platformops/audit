@@ -34,23 +34,30 @@ func emitErrorType(t *testing.T, w Writer, ev Event) (map[string]attribute.Value
 	return got, about
 }
 
-// The list in the schema is the list in the code.
+// The lists in the schema are the lists in the code.
 func TestV28_ErrorTypeListIsTheSchemasList(t *testing.T) {
 	spec, ok := LookupKey(KeyErrorType)
 	if !ok {
 		t.Fatal("error.type is not in the schema")
 	}
-	if !slices.Equal(spec.Values, ErrorTypes()) {
-		t.Errorf("schema values %v, ErrorTypes() %v", spec.Values, ErrorTypes())
-	}
-	if want := []string{"delegated_refused", "delegated_failed", "vendor_refused", "vendor_failed", "transport", "no_answer", "validation", "_OTHER"}; !slices.Equal(ErrorTypes(), want) {
+	if want := []string{"delegated_refused", "delegated_failed", "vendor_refused", "vendor_failed", "rate_limited", "transport", "no_answer", "validation", "_OTHER"}; !slices.Equal(ErrorTypes(), want) {
 		t.Errorf("ErrorTypes() = %v, want %v", ErrorTypes(), want)
 	}
 	for _, w := range Writers() {
-		level := spec.Writers[w].Level
-		if (w == WriterController) != (level == LevelOptional) || (w != WriterController && level != LevelNotApplicable) {
-			t.Errorf("writer %s: level %v", w, level)
+		r := spec.Writers[w]
+		if want := ErrorTypesFor(w); len(want) == 0 {
+			if r.Level != LevelNotApplicable {
+				t.Errorf("writer %s: level %v", w, r.Level)
+			}
+		} else if r.Level != LevelOptional || !slices.Equal(r.Values, want) {
+			t.Errorf("writer %s: level %v, values %v, want optional %v", w, r.Level, r.Values, want)
 		}
+	}
+	if !slices.Equal(ErrorTypesFor(WriterPAM), []string{"transport", "no_answer"}) {
+		t.Errorf("pam: %v", ErrorTypesFor(WriterPAM))
+	}
+	if spec.Writers[WriterPAM].OnlyWhen != CondPAMRequestFailed {
+		t.Errorf("pam only_when %v", spec.Writers[WriterPAM].OnlyWhen)
 	}
 	if spec.Semconv != "stable" {
 		t.Errorf("semconv %v, want stable", spec.Semconv)
@@ -60,15 +67,55 @@ func TestV28_ErrorTypeListIsTheSchemasList(t *testing.T) {
 // Through Emit, then Check: every value of the list is written on a failure and
 // on an unknown, and conforms.
 func TestV28_EmitWritesEveryValueOnFailureAndUnknown(t *testing.T) {
-	for _, outcome := range []string{OutcomeFailure, OutcomeUnknown} {
-		for _, v := range ErrorTypes() {
-			got, about := emitErrorType(t, WriterController, errorTypeEvent(outcome, v))
-			if g, ok := got[KeyErrorType]; !ok || g.AsString() != v {
-				t.Errorf("%s %s: written %v", outcome, v, g)
+	for _, w := range []Writer{WriterController, WriterAction} {
+		for _, outcome := range []string{OutcomeFailure, OutcomeUnknown} {
+			for _, v := range ErrorTypes() {
+				ev := errorTypeEvent(outcome, v)
+				if w == WriterAction {
+					ev.RecordPhase = RecordPhaseResult // unknown is a result's outcome only
+				}
+				got, about := emitErrorType(t, w, ev)
+				if g, ok := got[KeyErrorType]; !ok || g.AsString() != v {
+					t.Errorf("%s %s %s: written %v", w, outcome, v, g)
+				}
+				if len(about) != 0 {
+					t.Errorf("%s %s %s: Check says %v", w, outcome, v, about)
+				}
 			}
-			if len(about) != 0 {
-				t.Errorf("%s %s: Check says %v", outcome, v, about)
-			}
+		}
+	}
+}
+
+func pamErrorTypeEvent(outcome, phase, errorType string) Event {
+	return Event{Action: ActionPAMRequest, Verb: "get", Outcome: outcome, RecordPhase: phase, ErrorType: errorType}
+}
+
+// The pam writer: transport and no_answer only, failure only, the record of a request
+// only. StrictEmit lets it through: nothing is refused.
+func TestV28_PAMWritesErrorTypeOnARequestFailure(t *testing.T) {
+	for _, v := range []string{ErrorTypeTransport, ErrorTypeNoAnswer} {
+		e, rec := newEmitter(t, WithWriter(WriterPAM))
+		err := e.EmitChecked(spanCtx(t), pamErrorTypeEvent(OutcomeFailure, RecordPhaseRequest, v))
+		var ee *EmitError
+		if asEmitError(err, &ee) && slices.Contains(ee.Omitted, KeyErrorType) {
+			t.Errorf("%s: the strict writer refused it: %v", v, err)
+		}
+		if g, ok := attrs(only(t, rec))[KeyErrorType]; !ok || g.AsString() != v {
+			t.Errorf("%s: written %v", v, g)
+		}
+	}
+	for name, ev := range map[string]Event{
+		"another value":    pamErrorTypeEvent(OutcomeFailure, RecordPhaseRequest, ErrorTypeVendorFailed),
+		"unknown":          pamErrorTypeEvent(OutcomeUnknown, RecordPhaseRequest, ErrorTypeNoAnswer),
+		"success":          pamErrorTypeEvent(OutcomeSuccess, RecordPhaseRequest, ErrorTypeTransport),
+		"denied":           pamErrorTypeEvent(OutcomeDenied, RecordPhaseRequest, ErrorTypeTransport),
+		"a stream's open":  {Action: ActionPAMStream, Verb: "get", Outcome: OutcomeFailure, RecordPhase: RecordPhaseOpen, ErrorType: ErrorTypeTransport},
+		"a stream's close": {Action: ActionPAMStream, Verb: "get", Outcome: OutcomeFailure, RecordPhase: RecordPhaseClose, ErrorType: ErrorTypeNoAnswer},
+	} {
+		e, rec := newEmitter(t, WithWriter(WriterPAM))
+		_ = e.EmitChecked(spanCtx(t), ev)
+		if g, ok := attrs(only(t, rec))[KeyErrorType]; ok {
+			t.Errorf("%s: written %v", name, g)
 		}
 	}
 }
@@ -86,10 +133,8 @@ func TestV28_EmitLeavesErrorTypeOut(t *testing.T) {
 		"a value off list":   {WriterController, errorTypeEvent(OutcomeFailure, "timeout")},
 		"another case":       {WriterController, errorTypeEvent(OutcomeFailure, "Transport")},
 		"other with a space": {WriterController, errorTypeEvent(OutcomeFailure, "no answer")},
-		"the action writer":  {WriterAction, errorTypeEvent(OutcomeFailure, ErrorTypeTransport)},
 		"the request writer": {WriterRequest, errorTypeEvent(OutcomeFailure, ErrorTypeTransport)},
 		"the gateway writer": {WriterGateway, errorTypeEvent(OutcomeFailure, ErrorTypeTransport)},
-		"the pam writer":     {WriterPAM, errorTypeEvent(OutcomeFailure, ErrorTypeTransport)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, about := emitErrorType(t, c.w, c.ev)
@@ -133,7 +178,13 @@ func TestV28_CheckErrorType(t *testing.T) {
 		{"success", WriterController, base(OutcomeSuccess, ErrorTypeTransport), []Reason{ReasonUnexpected}},
 		{"denied", WriterController, base(OutcomeDenied, ErrorTypeTransport), []Reason{ReasonUnexpected}},
 		{"off the list", WriterController, base(OutcomeFailure, "timeout"), []Reason{ReasonBadEnum}},
-		{"another writer", WriterAction, base(OutcomeFailure, ErrorTypeTransport), []Reason{ReasonNotForWriter}},
+		{"another writer", WriterRequest, base(OutcomeFailure, ErrorTypeTransport), []Reason{ReasonNotForWriter}},
+		{"the action writer", WriterAction, base(OutcomeFailure, ErrorTypeRateLimited), nil},
+		{"the action writer, off the list", WriterAction, base(OutcomeFailure, "rate"), []Reason{ReasonBadEnum}},
+		{"pam, a request failure", WriterPAM, append(base(OutcomeFailure, ErrorTypeTransport), attribute.String(KeyRecordPhase, RecordPhaseRequest)), nil},
+		{"pam, a value only the others have", WriterPAM, append(base(OutcomeFailure, ErrorTypeRateLimited), attribute.String(KeyRecordPhase, RecordPhaseRequest)), []Reason{ReasonBadEnum}},
+		{"pam, a stream's close", WriterPAM, append(base(OutcomeFailure, ErrorTypeTransport), attribute.String(KeyRecordPhase, RecordPhaseClose)), []Reason{ReasonUnexpected}},
+		{"pam, unknown", WriterPAM, append(base(OutcomeUnknown, ErrorTypeNoAnswer), attribute.String(KeyRecordPhase, RecordPhaseRequest)), []Reason{ReasonUnexpected}},
 		{"absent", WriterController, []attribute.KeyValue{attribute.String(KeyOutcome, OutcomeFailure)}, nil},
 	} {
 		got := about(c.w, c.kvs)

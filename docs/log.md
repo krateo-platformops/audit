@@ -11,17 +11,25 @@ timestamp: 2026-12-22T00:00:00Z
 
 - **2026-12-23**: v0.28.0 (in preparation, not tagged). Everything is additive:
   every record valid in v0.27.0 stays valid with the same result.
-  - **`error.type` (`Event.ErrorType`), the controller writer's only.** Why a
-    change did not complete, one of `delegated_refused`, `delegated_failed`,
-    `vendor_refused`, `vendor_failed`, `transport` (the connection never came
-    about, so nothing happened), `no_answer` (sent, no answer, so the change may
-    have happened), `validation` and `_OTHER` (`audit.ErrorTypes()`). Semconv
-    stable, optional, and only with outcome `failure` or `unknown` (the new
-    condition `failed_or_unknown`): on a `success` or `denied` record Check
-    reports it as `unexpected`, on another writer as `not-for-writer`, off the
-    list as `bad-enum`. Emit leaves out a value off the list, any value with
-    another outcome and any value on another writer, so Check then says
-    nothing. Tests go through Emit and Check; `docs/schema.md` is regenerated.
+  - **`error.type` (`Event.ErrorType`).** Why a change did not complete, one of
+    `delegated_refused`, `delegated_failed`, `vendor_refused`, `vendor_failed`,
+    `rate_limited` (429), `transport` (the connection never came about, so
+    nothing happened), `no_answer` (sent, no answer, so the change may have
+    happened), `validation` and `_OTHER` (`audit.ErrorTypes()`; docs/usage.md has
+    the table of which class when). Semconv stable, optional. The controller and
+    the action writer have the whole list, only with outcome `failure` or
+    `unknown` (the new condition `failed_or_unknown`); the pam writer has
+    `transport` and `no_answer` only, only with outcome `failure` and only on the
+    record of a request (the new condition `pam_request_failed`), never on the
+    open or close record of a stream. On `success` or `denied` Check reports it as
+    `unexpected`, on another writer as `not-for-writer`, off the writer's list as
+    `bad-enum`. Emit leaves out a value off the list, any value with another
+    outcome and any value on a writer that has none, so Check then says nothing.
+    The generator accepts `_OTHER` as a writer's value, and generates the constants
+    (`audit.ErrorTypeTransport`, `audit.ErrorTypeOther`).
+  - **Documentation only:** `idp.account.setup_link_used` is in practice written
+    only with outcome `failure`, because a provider may not store a link that
+    worked. No rule changes; success stays allowed.
 
 - **2026-12-23**: v0.27.0 (in preparation). Everything is additive: every record
   valid in v0.26.0 stays valid with the same result, with one exception:

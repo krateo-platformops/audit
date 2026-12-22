@@ -441,7 +441,11 @@ conditions:
   - id: idp_setup_link
     go: CondIDPSetupLink
     description: >-
-      krateo.action is idp.account.setup_link_used.
+      krateo.action is idp.account.setup_link_used. A provider may not
+      store a link that worked as an event, so in practice the action is
+      written only with outcome failure (a link used, expired or garbled); what
+      was done with a link that worked shows in the credential and address
+      events. This is a note, not a rule: outcome success stays allowed.
   - id: idp_admin
     go: CondIDPAdmin
     description: >-
@@ -455,6 +459,12 @@ conditions:
     description: >-
       krateo.audit.outcome is present and is not success (denied, failure or unknown).
   # v0.28.0.
+  - id: pam_request_failed
+    go: CondPAMRequestFailed
+    description: >-
+      krateo.audit.outcome is failure and krateo.audit.record_phase is
+      request: the record of a request, not the open or the close record of a
+      stream.
   - id: failed_or_unknown
     go: CondFailedOrUnknown
     description: >-
@@ -2381,36 +2391,43 @@ keys:
       pam: {level: conditional, when: the apiserver answered, check: pam_answered, minimum: 100, maximum: 599, not_when: pam_status_contradicts_outcome}
       identity_provider: not_applicable
 
-  # v0.28.0: why a change did not complete, for the controller writer.
+  # v0.28.0: why a change did not complete, for the controller, the action and the pam writer.
   - name: error.type
     go: ErrorType
     type: string
     semconv: stable
-    values: [delegated_refused, delegated_failed, vendor_refused, vendor_failed, transport, no_answer, validation, _OTHER]
     only_when: failed_or_unknown
     description: >-
       Why the change did not complete: one of a closed list, never free text
-      and never a message of the authority. delegated_refused: the component
-      the change was delegated to refused it. delegated_failed: that component
-      accepted it and failed. vendor_refused: the vendor's own service refused
-      it. vendor_failed: the vendor's service accepted it and failed.
-      transport: the connection never came about, so nothing happened.
-      no_answer: the request was sent and no answer came, so the change may or
-      may not have happened. validation: the change was refused before it was
-      sent, because what it asked for is not valid. _OTHER: any other cause.
-      Optional, for the controller writer only, and only on a record whose
-      krateo.audit.outcome is failure or unknown: with success or denied
+      and never a message of the authority. "Vendor" means every outside
+      system, a CRM included. delegated_refused: the component the change was
+      delegated to refused it (a 4xx other than 429). delegated_failed: that
+      component accepted it and failed (a 5xx, or an answer that cannot be
+      used). vendor_refused: the vendor's own service refused it (a 4xx other
+      than 429). vendor_failed: the vendor's service accepted it and failed (a
+      5xx, or an answer that cannot be used). rate_limited: refused for now,
+      try later (429). transport: the connection never came about, so nothing
+      happened. no_answer: the request was sent and no answer came, so the
+      change may or may not have happened. validation: the change was refused
+      by the writer's own check before it was sent, because what it asked for
+      is not valid. _OTHER: any other cause. Optional, and only on a record
+      whose krateo.audit.outcome is failure or unknown: with success or denied
       (denied is the writer's own refusal, krateo.audit.denial_reason says
-      why) the key is unexpected, and Emit never writes it there. Emit leaves
-      out a value that is not on the list, and the record then conforms
-      without it. The record's outcome unknown goes with no_answer, but the
-      schema does not force the pair.
+      why) the key is unexpected, and Emit never writes it there. The
+      controller and the action writer have the whole list; for the action
+      writer unknown is an outcome of a result record only, as always. The pam
+      writer (the privileged-access proxy) has transport and no_answer only,
+      only with outcome failure, and only on the record of a request (record
+      phase request), never on the open or close record of a stream. Emit
+      leaves out a value that is not on the writer's list, and the record then
+      conforms without it. The record's outcome unknown goes with no_answer,
+      but the schema does not force the pair.
     writers:
       request: not_applicable
       gateway: not_applicable
-      action: not_applicable
-      controller: optional
-      pam: not_applicable
+      action: {level: optional, values: [delegated_refused, delegated_failed, vendor_refused, vendor_failed, rate_limited, transport, no_answer, validation, _OTHER]}
+      controller: {level: optional, values: [delegated_refused, delegated_failed, vendor_refused, vendor_failed, rate_limited, transport, no_answer, validation, _OTHER]}
+      pam: {level: optional, values: [transport, no_answer], only_when: pam_request_failed}
       identity_provider: not_applicable
 
   - name: krateo.audit.preview

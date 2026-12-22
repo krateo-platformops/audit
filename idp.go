@@ -34,7 +34,11 @@ const (
 	// ActionIDPProfileChanged: the profile of an account was changed; the
 	// record names the fields, never their values.
 	ActionIDPProfileChanged = "idp.account.profile_changed"
-	// ActionIDPSetupLinkUsed: a person used a link to set an account up.
+	// ActionIDPSetupLinkUsed: a person used a link to set an account up. In
+	// practice it is written only with outcome failure (used, expired or garbled
+	// link): a link that worked is not stored as an event, and what was done
+	// with it shows in the credential and address events. No rule: success stays
+	// allowed.
 	ActionIDPSetupLinkUsed = "idp.account.setup_link_used"
 	// ActionIDPAdminCreate: an administrator created a resource of the
 	// provider.

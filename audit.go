@@ -166,11 +166,13 @@ type Event struct {
 	// format policy_code (ValidPolicyCode), 1 to 63 of [a-z0-9-]: a code the
 	// policy's owner chose, never free text.
 	PolicyCode string
-	// ErrorType is why a change did not complete -> error.type (v0.28.0), the
-	// controller writer's only: one of ErrorTypes(), on an Event whose Outcome is
-	// OutcomeFailure or OutcomeUnknown. Optional. Emit leaves out a value that
-	// is not on the list, any value on an Event with another outcome, and any
-	// value on another writer; the record then conforms without it.
+	// ErrorType is why a change did not complete -> error.type (v0.28.0), of the
+	// controller and the action writer (one of ErrorTypes(), on an Event whose
+	// Outcome is OutcomeFailure or OutcomeUnknown) and of the pam writer
+	// (ErrorTypeTransport or ErrorTypeNoAnswer, with OutcomeFailure, on the
+	// record of a request: RecordPhase request). Optional. Emit leaves out a
+	// value that is not on the writer's list, any value on an Event with another
+	// outcome, and any value on another writer; the record then conforms without it.
 	ErrorType string
 	// AuthenticationMethods are the ways the person proved who they are ->
 	// krateo.audit.authentication.methods (v0.26.0, authn#255): password, otp,
@@ -692,8 +694,8 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		return timeErr
 	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
-	if e.writer != WriterController {
-		// error.type is the controller writer's only (v0.28.0).
+	if !errorTypeAllowed(e.writer, ev) {
+		// error.type (v0.28.0): the controller's, the action's and pam's, each with its own list and outcome.
 		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return kv.Key == KeyErrorType })
 	}
 	if e.writer == WriterIdentityProvider {
@@ -935,9 +937,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	if ValidPolicyCode(ev.PolicyCode) {
 		add(KeyPolicyCode, ev.PolicyCode)
 	}
-	if ValidErrorType(ev.ErrorType) && (ev.Outcome == OutcomeFailure || ev.Outcome == OutcomeUnknown) {
-		add(KeyErrorType, ev.ErrorType)
-	}
+	add(KeyErrorType, ev.ErrorType) // emit keeps it only where errorTypeAllowed
 	if methods := ev.AuthenticationMethods; len(methods) > 0 && validMethods(methods) {
 		attrs = append(attrs, attribute.StringSlice(KeyAuthenticationMethods, slices.Clone(methods)))
 	}
@@ -1609,35 +1609,41 @@ func insertMarker(markers []string, m string) []string {
 	return out
 }
 
-// Values of error.type (v0.28.0), the controller writer's closed list: why a
-// change did not complete. Optional, only with an outcome of failure or unknown.
-const (
-	// ErrorTypeDelegatedRefused: the component the change was delegated to
-	// refused it.
-	ErrorTypeDelegatedRefused = "delegated_refused"
-	// ErrorTypeDelegatedFailed: that component accepted the change and failed.
-	ErrorTypeDelegatedFailed = "delegated_failed"
-	// ErrorTypeVendorRefused: the vendor's own service refused the change.
-	ErrorTypeVendorRefused = "vendor_refused"
-	// ErrorTypeVendorFailed: the vendor's service accepted the change and failed.
-	ErrorTypeVendorFailed = "vendor_failed"
-	// ErrorTypeTransport: the connection never came about, so nothing happened.
-	ErrorTypeTransport = "transport"
-	// ErrorTypeNoAnswer: the request was sent and no answer came, so the change
-	// may or may not have happened.
-	ErrorTypeNoAnswer = "no_answer"
-	// ErrorTypeValidation: the change was refused before it was sent, because
-	// what it asked for is not valid.
-	ErrorTypeValidation = "validation"
-	// ErrorTypeOther: any other cause.
-	ErrorTypeOther = "_OTHER"
-)
-
-// ErrorTypes is the closed list of values of error.type, in the schema's order.
+// ErrorTypes is the closed list of error.type (v0.28.0) of the controller and
+// the action writer, in the schema's order; the constants ErrorTypeTransport and
+// the like are generated from it. The pam writer has ErrorTypeTransport and
+// ErrorTypeNoAnswer only (ErrorTypesFor).
 func ErrorTypes() []string {
 	return []string{ErrorTypeDelegatedRefused, ErrorTypeDelegatedFailed, ErrorTypeVendorRefused, ErrorTypeVendorFailed,
-		ErrorTypeTransport, ErrorTypeNoAnswer, ErrorTypeValidation, ErrorTypeOther}
+		ErrorTypeRateLimited, ErrorTypeTransport, ErrorTypeNoAnswer, ErrorTypeValidation, ErrorTypeOther}
 }
 
-// ValidErrorType reports whether s is on the list of error.type.
+// ErrorTypesFor is the list of error.type writer w may write: ErrorTypes for the
+// controller and the action writer, transport and no_answer for pam, none for
+// any other.
+func ErrorTypesFor(w Writer) []string {
+	switch w {
+	case WriterController, WriterAction:
+		return ErrorTypes()
+	case WriterPAM:
+		return []string{ErrorTypeTransport, ErrorTypeNoAnswer}
+	}
+	return nil
+}
+
+// ValidErrorType reports whether s is on the list of error.type of the controller
+// and the action writer.
 func ValidErrorType(s string) bool { return slices.Contains(ErrorTypes(), s) }
+
+// errorTypeAllowed reports whether Emit writes error.type for ev on writer w:
+// the value is on the writer's list, the outcome is failure or unknown, and for
+// pam the outcome is failure on the record of a request.
+func errorTypeAllowed(w Writer, ev Event) bool {
+	if !slices.Contains(ErrorTypesFor(w), ev.ErrorType) {
+		return false
+	}
+	if w == WriterPAM {
+		return ev.Outcome == OutcomeFailure && ev.RecordPhase == RecordPhaseRequest
+	}
+	return ev.Outcome == OutcomeFailure || ev.Outcome == OutcomeUnknown
+}
