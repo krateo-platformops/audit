@@ -52,6 +52,7 @@ func TestV27B_EmitWritesTheReservationKeys(t *testing.T) {
 		notAllowedNoClaim.ReservedForClaim = ""
 		failure := reservationEvent(a, OutcomeFailure)
 		failure.StatusCode = 500
+		failure.ObjectUID = "00000000-0000-4000-8000-0000000000a1"
 		failureNoChange := failure // no change is for a success only: ignored
 		failureNoChange.NoChange = true
 		for name, c := range map[string]struct {
@@ -100,7 +101,7 @@ func TestV27B_EmitOmitsTheReservationKeysWhereTheyDoNotBelong(t *testing.T) {
 			t.Errorf("%s written on another action", k)
 		}
 	}
-	for _, bad := range []string{"not a claim", `["oidc","","x"]`, "[]"} {
+	for _, bad := range []string{"not a claim", `["oidc","x"]`, "[]"} {
 		ev := reservationEvent(ActionAuthnUsernameReserve, OutcomeSuccess)
 		ev.ReservedForClaim = bad
 		got, _ := emitReservation(t, ev)
