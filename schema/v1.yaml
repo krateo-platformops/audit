@@ -1646,9 +1646,11 @@ keys:
       # authn.username.release), the same caller checks as /usernames/check.
       #   username_reserve_not_allowed: the mapping has not opted in to
       #   reserving names; the caller is known, the record names the Secret.
-      #   name_in_use: the name is already held by another account; the record
-      #   carries the account the name was asked for in
-      #   krateo.audit.reserved_for.claim.
+      #   name_in_use: a RELEASE is refused because the person has already
+      #   signed in with that name, so it is in use and no longer just
+      #   reserved. (A name held by another account is name_claimed, as
+      #   before.) The record carries the account the release was asked for
+      #   in krateo.audit.reserved_for.claim.
       # CALLER UNKNOWN: with bad_credentials, unknown_account,
       # ambiguous_account, code_rejected and id_token_rejected no one was
       # identified. user.name, user.roles, krateo.audit.actor_class,

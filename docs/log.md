@@ -16,7 +16,10 @@ timestamp: 2026-12-22T00:00:00Z
     (`audit.ActionAuthnUsernameReserve`, `audit.ActionAuthnUsernameRelease`,
     `audit.UsernameReservationActions`); the denial reasons
     `username_reserve_not_allowed` and `name_in_use` (request writer, bound to
-    no action, as the older reasons). The key `krateo.audit.reserved_for.claim`
+    no action, as the older reasons; `name_in_use`: a release is refused
+    because the person has already signed in with that name, so it is in use
+    and no longer just reserved; a name held by another account stays
+    `name_claimed`). The key `krateo.audit.reserved_for.claim`
     (format `identity_claim`, the form of `krateo.audit.identity.claim`): the
     account the name is reserved for, and on a release the account the release
     was ASKED FOR, not the account that held the name (releasing a name that
