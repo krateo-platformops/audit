@@ -1282,8 +1282,10 @@ Emitter writes in three cases, listed last.
   when known) and required on the intent and on a result that is not denied.
 - **Refusals before the group or the person is known** (`not_administrator`,
   `human_required`, `group_names_not_full`, `step_up_required`,
-  `origin_not_allowed`; `audit.GroupRefusedBeforeKnown()`) leave out the
-  group, the person's id and the count. Every other reason names them.
+  `origin_not_allowed`; `audit.GroupRefusedBeforeKnown()`) need not carry the
+  group, the person's id or the count, and may carry them when they are
+  known. Every other reason names the group and, on a membership action, the
+  person.
 - **Record key.** `audit.RecordKey(requestID, phase, action, affectedUserUID)`
   (or `Event.RecordKey()`, or `audit.RecordKeyOf(attrs)` on a record read
   back) is the key of one record of a change: use it for the exporter's

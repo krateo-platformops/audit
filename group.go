@@ -45,7 +45,8 @@ func GroupActions() []string { return append([]string(nil), groupActions...) }
 
 // GroupRefusedBeforeKnown returns the denial reasons of a group action's
 // refusal that came before the group could be named (v0.25.0): such a record
-// carries no krateo.audit.membership.group, no person's id and no member count.
+// need not carry krateo.audit.membership.group, the person's id or the member
+// count. It may carry them when they are known: the rules only excuse them.
 func GroupRefusedBeforeKnown() []string { return append([]string(nil), groupRefusedBeforeKnown...) }
 
 func refusedBeforeKnown(present *record.Record) bool {

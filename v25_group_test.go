@@ -589,3 +589,16 @@ func TestRecordKey_FromAnEventAndFromARecord(t *testing.T) {
 		t.Error("an intent and its result share a key")
 	}
 }
+
+// An early refusal that does carry the group, the person's id and the count
+// (they were known) is valid: the rules excuse them, they do not forbid them.
+func TestGroup_EarlyRefusalMayCarryWhatIsKnown(t *testing.T) {
+	for _, r := range GroupRefusedBeforeKnown() {
+		for _, a := range GroupActions() {
+			rec := refused(groupRec(a, RecordPhaseResult, ""), r) // carries the group, the id, the count
+			if got := Check(WriterAction, rec); len(got) != 0 {
+				t.Errorf("%s refused %s, with everything it knows: %v", a, r, got)
+			}
+		}
+	}
+}
