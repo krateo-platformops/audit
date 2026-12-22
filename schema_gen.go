@@ -147,18 +147,23 @@ const (
 	KeyAction = "krateo.action"
 	// KeyVerb is "krateo.audit.verb". The verb as the apiserver derives it
 	// (RequestInfoFactory) for a Kubernetes target; for anything else the
-	// lowercase method (the apiserver's non-resource rule). Omitted and marked
-	// when the method is not recognised.
+	// lowercase method (the apiserver's non-resource rule). For a record with no
+	// request to another authority (a sign-in, a credential exchange) it is the
+	// lowercase method of the request the writer served. Omitted and marked when
+	// the method is not recognised.
 	KeyVerb = "krateo.audit.verb"
 	// KeyHTTPMethod is "http.request.method". The HTTP method the writer sent or
 	// proxied, derived from the verb of the authority request the writer sent: for
 	// a Kubernetes target, create is POST, update PUT, patch PATCH, delete DELETE,
 	// get GET. Never the method of the request the writer served
-	// (krateo.request.uri records what it received). A writer that knows no verb
-	// omits it and marks it. _OTHER for a method semconv does not name (lowercase
-	// included), with the method as given in http.request.method_original. Never
-	// on a kept_existing_value record (v0.14.0): the writer declined the write and
-	// sent nothing. Not on a summary of repeated attempts (v0.26.0).
+	// (krateo.request.uri records what it received), except on a record that has
+	// no request to another authority: a sign-in or a credential exchange, whose
+	// method is the method of the request the writer served. A writer that knows
+	// no verb omits it and marks it. _OTHER for a method semconv does not name
+	// (lowercase included), with the method as given in
+	// http.request.method_original. Never on a kept_existing_value record
+	// (v0.14.0): the writer declined the write and sent nothing. Not on a summary
+	// of repeated attempts (v0.26.0).
 	KeyHTTPMethod = "http.request.method"
 	// KeyHTTPMethodOriginal is "http.request.method_original". The HTTP method
 	// exactly as the writer was given it, when http.request.method records it as
@@ -1525,6 +1530,22 @@ const (
 	// sign-in refusals made before any account was identified
 	// (audit.CallerUnknownReasons).
 	CondCallerKnown Condition = "caller_known"
+	// CondCallerOptional: The refusal is of a credential exchange whose subject
+	// token was not accepted: krateo.audit.denial_reason is subject_token_invalid
+	// or subject_token_expired (audit.CallerOptionalReasons) and krateo.action is
+	// token.exchange or grant.exchange (audit.CallerOptionalActions). Nobody is
+	// known there, and a writer that did identify one may still name them:
+	// user.name, user.roles and krateo.audit.actor_class may be absent with no
+	// marker, and may be present. It is not caller_known's converse: the two
+	// reasons are not in audit.CallerUnknownReasons, because a present name would
+	// then be unexpected.
+	CondCallerOptional Condition = "caller_optional"
+	// CondCallerRequired: The record must name its caller: it says nothing that
+	// makes the caller unknown (caller_known) and it is not a refused exchange of
+	// a subject token that was not accepted (caller_optional). The condition
+	// user.name and krateo.audit.actor_class are demanded under, marked when a
+	// writer cannot establish them.
+	CondCallerRequired Condition = "caller_required"
 	// CondIndividual: The record is one attempt: none of
 	// krateo.audit.repeated.count, krateo.audit.repeated.first_time_unix_nano and
 	// krateo.audit.repeated.last_time_unix_nano is present.
@@ -1545,7 +1566,9 @@ const (
 	// the actions that may carry them (audit.SignInActions: authn.login.basic,
 	// authn.login.ldap, authn.login.oidc, authn.login.oauth,
 	// authn.login.serviceaccount, authn.stepup.oidc, token.exchange,
-	// grant.exchange), or the record has no krateo.action.
+	// grant.exchange; policy_refused may also be written on
+	// authn.delegate.credential and no other reason may, audit.ReasonActions), or
+	// the record has no krateo.action.
 	CondSignInReasonOffAction Condition = "sign_in_reason_off_action"
 	// CondMethodsAllowed: krateo.audit.authentication.methods may be written:
 	// krateo.action is authn.login.basic, authn.login.ldap, authn.login.oidc,
@@ -1708,7 +1731,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondGrantUnread, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondGrantUnread, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -1863,7 +1886,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The principal performing the action (Kubernetes user.username). On a delegated token, the outermost actor. For a controller, system:serviceaccount:<namespace>:<name>. For an unauthenticated visitor (actor class public, v0.15.0), the fixed name of the identity the writer serves it as (snowplow's krateo:public), never a person. A writer that names no actor still emits the record, without this key and marked actor: a record is never dropped. The one exception is the request writer's refused sign-in whose caller was never identified (krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected, v0.26.0): there is no actor, so the key is forbidden on that record (unexpected), and its absence is no gap and is not marked.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record does not say the caller was unknown (v0.26.0: a sign-in refused before any account was identified has no caller, and so no user.name, no gap and no marker)", Check: CondCallerKnown, Markable: true, OnlyWhen: CondCallerKnown},
+			WriterRequest:    {Level: LevelConditional, When: "the record does not say the caller was unknown (v0.26.0: a sign-in refused before any account was identified has no caller, and so no user.name, no gap and no marker; nor has a token exchange refused for its subject token, where the name is optional: caller_optional)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown},
 			WriterGateway:    {Level: LevelRequired, Markable: true},
 			WriterAction:     {Level: LevelRequired, Markable: true},
 			WriterController: {Level: LevelRequired, Markable: true},
@@ -1915,7 +1938,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The class of the principal in user.name, as its credential proves it: authn's signed `principal` claim (UserInfo.ActorPrincipal()). Omitted, never defaulted, when the claim is absent or unknown. Under TOKEN_PASSTHROUGH an agent replays a person's token, so the class is human; only a /delegate token names the agent. public (v0.15.0, the request writer's only) is a request that carried no credential at all, served as the writer's configured public identity: never a credential's class, and never beside a key that names a person. Forbidden, and never marked when absent, on a request record whose caller was never identified (v0.26.0, krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the token carries a known principal claim, or the request carried no credential and was served as the public identity", Check: CondCallerKnown, Markable: true, OnlyWhen: CondCallerKnown, Values: []string{"human", "agent", "controller", "service", "public"}},
+			WriterRequest:    {Level: LevelConditional, When: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown, Values: []string{"human", "agent", "controller", "service", "public"}},
 			WriterGateway:    {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
 			WriterAction:     {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
 			WriterController: {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
@@ -2199,7 +2222,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The verb as the apiserver derives it (RequestInfoFactory) for a Kubernetes target; for anything else the lowercase method (the apiserver's non-resource rule). Omitted and marked when the method is not recognised.",
+		Description:    "The verb as the apiserver derives it (RequestInfoFactory) for a Kubernetes target; for anything else the lowercase method (the apiserver's non-resource rule). For a record with no request to another authority (a sign-in, a credential exchange) it is the lowercase method of the request the writer served. Omitted and marked when the method is not recognised.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelRequired, Markable: true},
 			WriterGateway:    {Level: LevelRequired, Markable: true},
@@ -2225,7 +2248,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The HTTP method the writer sent or proxied, derived from the verb of the authority request the writer sent: for a Kubernetes target, create is POST, update PUT, patch PATCH, delete DELETE, get GET. Never the method of the request the writer served (krateo.request.uri records what it received). A writer that knows no verb omits it and marks it. _OTHER for a method semconv does not name (lowercase included), with the method as given in http.request.method_original. Never on a kept_existing_value record (v0.14.0): the writer declined the write and sent nothing. Not on a summary of repeated attempts (v0.26.0).",
+		Description:    "The HTTP method the writer sent or proxied, derived from the verb of the authority request the writer sent: for a Kubernetes target, create is POST, update PUT, patch PATCH, delete DELETE, get GET. Never the method of the request the writer served (krateo.request.uri records what it received), except on a record that has no request to another authority: a sign-in or a credential exchange, whose method is the method of the request the writer served. A writer that knows no verb omits it and marks it. _OTHER for a method semconv does not name (lowercase included), with the method as given in http.request.method_original. Never on a kept_existing_value record (v0.14.0): the writer declined the write and sent nothing. Not on a summary of repeated attempts (v0.26.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, Markable: true, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelRequired, Markable: true},
