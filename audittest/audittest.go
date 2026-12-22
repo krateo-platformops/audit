@@ -196,7 +196,11 @@ func AssertRemovalDetected(t testing.TB, w audit.Writer, rec sdklog.Record, key 
 // krateo.audit.denial_reason once the outcome is not denied), and, when key
 // is krateo.action, every key whose closed set w declares per action
 // (Requirement.ActionValues: krateo.audit.check_result is then not-for-action
-// or bad-enum, as the schema says). All three are read from the schema. A key's not_when condition (http.response.status_code's
+// or bad-enum, as the schema says), and (v0.27.0) every key whose Check
+// condition for w holds differently once the key is gone: removing
+// krateo.action from a refused exchange without a caller turns caller_optional
+// off, so user.name is then required and reported missing. All four are read
+// from the schema. A key's not_when condition (http.response.status_code's
 // denied, the client keys' client_rejected) never turns true under these
 // mutations: removing a key or writing a value outside a closed set makes
 // neither an outcome denied nor a header rejected.
@@ -217,6 +221,14 @@ func relatedTo(w audit.Writer, key string, attrs, mutated []attribute.KeyValue) 
 			related[k.Name] = true
 		}
 		if c := k.Writers[w].NotWhen; c != "" && !audit.Holds(c, attrs) && audit.Holds(c, mutated) {
+			related[k.Name] = true
+		}
+		// A condition the writer checks the key under (v0.27.0, audit#C2): a key
+		// whose check reads the removed key (user.name under caller_required,
+		// which reads krateo.action) is reported when the condition changes.
+		// Only a key whose condition CHANGED counts, so an unrelated finding
+		// is still collateral damage.
+		if c := k.Writers[w].Check; c != "" && audit.Holds(c, attrs) != audit.Holds(c, mutated) {
 			related[k.Name] = true
 		}
 	}

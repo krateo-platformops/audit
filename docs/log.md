@@ -11,6 +11,15 @@ timestamp: 2026-12-22T00:00:00Z
 
 - **2026-12-23**: v0.27.0 (in preparation). Everything is additive: every record
   valid in v0.26.0 stays valid with the same result.
+  - **`audittest` falsifier (C2).** `AssertRequiredKeysDetected` and
+    `AssertRemovalDetected` failed on a correct refused exchange without a caller
+    (`subject_token_invalid` or `subject_token_expired` on `token.exchange` and
+    `grant.exchange`): removing `krateo.action` also removes the exemption that
+    depends on it, so `user.name` was reported as well. A removal still counts as
+    detected when the removed key is among the findings; a further finding is
+    allowed only for a key whose condition reads the removed key (its `check`
+    condition holds differently once the key is gone), otherwise the helper would
+    accept any noise.
   - **`krateo.request.source_ips` may hold a network (part C).** From the
     collector `otel-collector-daemonset` 0.1.59 a visitor's address is
     shortened, except for sign-ins, refusals and administrators' actions, so an
