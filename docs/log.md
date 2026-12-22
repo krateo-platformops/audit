@@ -11,6 +11,59 @@ timestamp: 2026-12-22T00:00:00Z
 
 - **2026-12-23**: v0.27.0 (in preparation). Everything is additive: every record
   valid in v0.26.0 stays valid with the same result.
+  - **A new writer, `identity_provider` (part A).** An event an identity provider
+    recorded itself and a reader fetched from the provider's own event store
+    (`audit.WriterIdentityProvider`, code `I`). Strict (as pam: Emit never writes
+    a value the schema refuses for it) and action scoped, with a closed list of
+    thirteen `krateo.action` literals, `idp.signin`, `idp.signout`,
+    `idp.account.*` (credential_set, credential_removed, reset_requested,
+    email_changed, email_verified, profile_changed, setup_link_used) and
+    `idp.admin.*` (create, update, delete, action); the list is a new key of a
+    writer in the schema (`actions:`), and Check reports any other action as
+    bad-enum on `krateo.action`. Outcomes are success, denied (the provider
+    refused) and failure (something was tried and did not work); `unknown` is
+    refused. No verb, method, status code, trace, delegation, session, object or
+    endpoint: those keys are not applicable (a new target mode `none`: the
+    record names no target, which is no gap and has no marker), and Emit adds
+    neither `no_trace_context` nor a session id.
+    - **Time.** `Event.Time` is the time the provider gave the event: required
+      for this writer, and the record's Timestamp (the observed time stays the
+      time of the call). A zero time (`ErrTimeRequired`) and a time more than
+      `MaxTimeSkew` (5 minutes) after the call (`ErrTimeInFuture`) are refused:
+      the record is not written and `EmitChecked` returns the error; this is the
+      one record Emit does not write. There is no lower limit. A set `Time` on
+      any other writer is ignored, the record is written with the time of the
+      call, and `EmitChecked` returns `ErrTimeNotForWriter`.
+    - **Keys.** New: `krateo.audit.source_event.id` (opaque_id, required: two
+      records of one realm with the same id are the same event, and the library
+      refuses neither), `source_event.type` (`upper_token`, required),
+      `identity_provider.realm` (required), `.actor_realm`, `.client_id`
+      (required when an actor is known and its class could not be established),
+      `.broker`, `.error_code` (required when the outcome is not success, else
+      refused), `.resource_type` and `.resource_path` (required on `idp.admin.*`,
+      else refused; a path has no `?`, `#` or line break and at most 1024
+      characters), `user.id` (the actor's id), `krateo.audit.credential.type`
+      (a closed set, required on the success of a credential action),
+      `krateo.audit.changed_fields` (names, sorted, no repeat, at most 32, no
+      `=`, `:` or `@`; required on `idp.account.profile_changed`) and
+      `krateo.audit.required_actions`. Existing keys the writer also writes:
+      `user.name` and `krateo.audit.affected_user.name` (the reader's lookup of
+      the id at the time of fetching, never taken from the event; if the account
+      is gone only the id remains, with no marker), `krateo.audit.actor_class`
+      (markable, four classes, no `unknown`), `krateo.audit.affected_user.uid`
+      (required on the success of an account action), `krateo.audit.authentication.methods`
+      (on `idp.signin` only: the key's `only_when` moves from the key to the
+      request writer, with the same effect for it) and
+      `krateo.request.client_address` (one exact address). `idp.account.reset_requested`
+      has no actor: `user.name`, `user.id` and `actor_class` are refused there.
+      The rule that an affected user is never the actor does not apply to an
+      account action of this writer.
+    - **Library.** New formats `upper_token`, `error_code`, `realm_name`,
+      `resource_path`, `field_name` and `required_action`; the actions are
+      `audit.IdentityProviderActions`, `IdentityProviderAccountActions` and
+      `IdentityProviderAdminActions`; the standalone marker `refused_value` is
+      also this writer's. The differential corpus leaves the new keys out of its
+      draws, as for the keys of earlier releases.
   - **`audittest` falsifier (C2).** `AssertRequiredKeysDetected` and
     `AssertRemovalDetected` failed on a correct refused exchange without a caller
     (`subject_token_invalid` or `subject_token_expired` on `token.exchange` and

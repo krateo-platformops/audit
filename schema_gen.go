@@ -27,7 +27,14 @@ const (
 	// whose caller was never identified (krateo.audit.denial_reason
 	// bad_credentials, unknown_account, ambiguous_account, code_rejected or
 	// id_token_rejected, v0.26.0): there is no actor, so the key is forbidden on
-	// that record (unexpected), and its absence is no gap and is not marked.
+	// that record (unexpected), and its absence is no gap and is not marked. On a
+	// record of the identity_provider writer (v0.27.0) the name is the reader's
+	// LOOKUP of user.id at the time it fetched the event, never taken from the
+	// event: a provider keeps in the event what was typed at the sign-in, even on
+	// a success, and that is never written. It is the name at the time of
+	// fetching, not at the time of the event; when the account no longer exists
+	// only user.id remains, and nothing marks that. The key is optional there, and
+	// forbidden on idp.account.reset_requested, which has no actor.
 	KeyUserName = "user.name"
 	// KeyUserRoles is "user.roles". The groups of the principal in user.name
 	// (Kubernetes user.groups). Forbidden on a request record whose caller was
@@ -44,7 +51,15 @@ const (
 	// credential's class, and never beside a key that names a person. Forbidden,
 	// and never marked when absent, on a request record whose caller was never
 	// identified (v0.26.0, krateo.audit.denial_reason bad_credentials,
-	// unknown_account, ambiguous_account, code_rejected or id_token_rejected).
+	// unknown_account, ambiguous_account, code_rejected or id_token_rejected). The
+	// identity_provider writer (v0.27.0) writes it when an actor is known
+	// (user.id) and the reader could establish its class; human, or the class of a
+	// program. There is no class unknown: when the reader cannot establish it (an
+	// actor of a realm it may not look into) it omits the key and marks it
+	// actor_class, as every writer does, and then
+	// krateo.audit.identity_provider.client_id is required, so that the actor can
+	// still be recognised. Forbidden on idp.account.reset_requested, which has no
+	// actor.
 	KeyActorClass = "krateo.audit.actor_class"
 	// KeyOnBehalfOf is "krateo.audit.on_behalf_of.user.name". On a delegated
 	// token, the person the actor acts for (the token's sub). Read only from a
@@ -90,7 +105,13 @@ const (
 	// (the name of the account that exists), never what was typed, and never
 	// anything derived from what was typed (a hash, a length, a prefix). With any
 	// other reason it is forbidden (unexpected): an unknown or ambiguous account
-	// has no stored name, and what was typed is not written.
+	// has no stored name, and what was typed is not written. The identity_provider
+	// writer (v0.27.0) may write it on its account actions (idp.account.*): the
+	// name of the account the action was about, also when it is the actor's own
+	// (the rule above does not apply there). As for user.name it is the reader's
+	// LOOKUP of the account's id at the time it fetched, never taken from the
+	// event (what was typed is never written); when the account no longer exists
+	// only the id remains, and nothing marks that.
 	KeyAffectedUser = "krateo.audit.affected_user.name"
 	// KeyAffectedUserUID is "krateo.audit.affected_user.uid". The identity
 	// provider's unchanging identifier of the person the membership action was
@@ -110,7 +131,11 @@ const (
 	// with krateo.audit.denial_reason bad_credentials, the id of the account that
 	// exists, optional because an account may have none; never derived from what
 	// was typed; forbidden with any other reason. Identity data: kept out of spans
-	// and ordinary logs.
+	// and ordinary logs. The identity_provider writer (v0.27.0): the provider's id
+	// of the account an account action (idp.account.*) was about, also when it is
+	// the actor's own, required when the action succeeded. A failure may have no
+	// account (a reset asked for with a name nobody has: no id, and never what was
+	// typed). Forbidden on idp.signin, idp.signout and idp.admin.*.
 	KeyAffectedUserUID = "krateo.audit.affected_user.uid"
 	// KeyGroupMemberCount is "krateo.audit.group.member_count". The number of
 	// people in the group when it is deleted, on both group.delete records (the
@@ -277,7 +302,9 @@ const (
 	// caller is known (including sign_in_method_not_allowed, which carries
 	// password); forbidden while the caller is unknown and on a summary of
 	// repeated attempts. A service account's login leaves it out: the action says
-	// it already.
+	// it already. From v0.27.0 the identity_provider writer may write it on
+	// idp.signin only (the provider's own record of how the person signed in, as
+	// the reader formed it from the event).
 	KeyAuthenticationMethods = "krateo.audit.authentication.methods"
 	// KeyAuthorizationKey is "krateo.audit.authorization_key". The
 	// authorization-bearing annotation or label a controller declined to overwrite
@@ -494,7 +521,10 @@ const (
 	// plain IPv4 and an IPv6 address in its canonical short form. It is not
 	// identity of a person's account and never a policy key, but an address can be
 	// personal data, so it is handled as identity data, kept out of spans and
-	// ordinary logs, like krateo.request.source_ips. Optional.
+	// ordinary logs, like krateo.request.source_ips. Optional. The
+	// identity_provider writer (v0.27.0) writes the address the provider itself
+	// saw for the person, when it recorded one: ONE exact address, never a network
+	// (a network is a value of krateo.request.source_ips only).
 	KeyClientAddress = "krateo.request.client_address"
 	// KeyUserAgent is "user_agent.original". The User-Agent header, cut at 1024
 	// bytes with ...TRUNCATED, as the apiserver does.
@@ -677,6 +707,86 @@ const (
 	// not go on; failed, the recording could not be stored. On the close record of
 	// a pam.stream. pam's only (v0.19.0).
 	KeyContentCapture = "krateo.audit.content.capture"
+	// KeySourceEventID is "krateo.audit.source_event.id". The identity provider's
+	// own id of the event, as it holds it (the primary key of its event store: a
+	// UUID with one provider; the format stays opaque_id for another). Two records
+	// with the same krateo.audit.identity_provider.realm and the same id are the
+	// SAME event, a reader that fetched it twice: a duplicate is not refused here
+	// (the library has no memory) and readers count distinct ids.
+	// identity_provider's only (v0.27.0).
+	KeySourceEventID = "krateo.audit.source_event.id"
+	// KeySourceEventType is "krateo.audit.source_event.type". The provider's own
+	// type of the event, such as LOGIN_ERROR, exactly as it names it (1 to 64 of
+	// A-Z, 0-9 and _, starting with a letter: format upper_token), so that nothing
+	// is lost in the translation to krateo.action. identity_provider's only
+	// (v0.27.0).
+	KeySourceEventType = "krateo.audit.source_event.type"
+	// KeyIdentityProviderRealm is "krateo.audit.identity_provider.realm". The
+	// realm or directory of the identity provider the event belongs to, 1 to 128
+	// printable characters and no ? (format realm_name). identity_provider's only
+	// (v0.27.0).
+	KeyIdentityProviderRealm = "krateo.audit.identity_provider.realm"
+	// KeyIdentityProviderActorRealm is "krateo.audit.identity_provider.actor_realm".
+	// The realm the ACTOR belongs to, when it is not the realm of the event (an
+	// administrator of the management realm acting on another realm). Absent when
+	// both are the same (format realm_name). identity_provider's only (v0.27.0).
+	KeyIdentityProviderActorRealm = "krateo.audit.identity_provider.actor_realm"
+	// KeyIdentityProviderClientID is "krateo.audit.identity_provider.client_id".
+	// The application the person used, as the provider names it, when the event
+	// names one. Required when an actor is known and its class could not be
+	// established (the record is marked actor_class): the application is then what
+	// still tells who it was. identity_provider's only (v0.27.0).
+	KeyIdentityProviderClientID = "krateo.audit.identity_provider.client_id"
+	// KeyIdentityProviderBroker is "krateo.audit.identity_provider.broker". The
+	// alias of the outside identity provider that vouched for the person, when the
+	// sign-in was brokered. identity_provider's only (v0.27.0).
+	KeyIdentityProviderBroker = "krateo.audit.identity_provider.broker"
+	// KeyIdentityProviderErrorCode is "krateo.audit.identity_provider.error_code".
+	// The provider's own code for why an event was refused or failed (1 to 64 of
+	// a-z, 0-9 and _, starting with a letter: format error_code), exactly as the
+	// provider gives it. Required when krateo.audit.outcome is not success, and
+	// forbidden on a success. identity_provider's only (v0.27.0).
+	KeyIdentityProviderErrorCode = "krateo.audit.identity_provider.error_code"
+	// KeyIdentityProviderResourceType is "krateo.audit.identity_provider.resource_type".
+	// The kind of resource an administrator acted on, as the provider names it
+	// (USER, GROUP, CLIENT; format upper_token). Required on idp.admin.*,
+	// forbidden elsewhere. identity_provider's only (v0.27.0).
+	KeyIdentityProviderResourceType = "krateo.audit.identity_provider.resource_type"
+	// KeyIdentityProviderResourcePath is "krateo.audit.identity_provider.resource_path".
+	// The path of the resource an administrator acted on, as the provider gives
+	// it, without a query or a fragment: at most 1024 printable characters, no ?,
+	// no # and no line break (format resource_path). A segment may be a name an
+	// administrator chose (roles/<name>, an alias). Required on idp.admin.*,
+	// forbidden elsewhere. identity_provider's only (v0.27.0).
+	KeyIdentityProviderResourcePath = "krateo.audit.identity_provider.resource_path"
+	// KeyUserID is "user.id". The identity provider's own, unchanging id of the
+	// ACTOR, when it is known. For an account of the platform's own identity
+	// provider, it is the same value as the third element of authn's
+	// krateo.audit.identity.claim, so that the two can be matched; they are never
+	// matched by name. Identity data: kept out of spans and ordinary logs.
+	// Forbidden on idp.account.reset_requested, which has no actor.
+	// identity_provider's only (v0.27.0).
+	KeyUserID = "user.id"
+	// KeyCredentialType is "krateo.audit.credential.type". What kind of credential
+	// an account action set or removed: password, otp, webauthn,
+	// webauthn-passwordless, recovery-authn-codes or other (a closed set: anything
+	// the reader does not know is other). Required when idp.account.credential_set
+	// or idp.account.credential_removed succeeded, optional when it did not, and
+	// forbidden on any other action. identity_provider's only (v0.27.0).
+	KeyCredentialType = "krateo.audit.credential.type" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
+	// KeyChangedFields is "krateo.audit.changed_fields". The NAMES of the fields
+	// of an account that a profile change touched, never a value: sorted, with no
+	// repeated name, at most 32, each of format field_name (no =, no :, no @, no
+	// space), so a name=value pair or an e-mail address cannot pass; the reader
+	// forms the names, and an e-mail address appears as the name email. Required
+	// on idp.account.profile_changed, forbidden elsewhere. identity_provider's
+	// only (v0.27.0).
+	KeyChangedFields = "krateo.audit.changed_fields"
+	// KeyRequiredActions is "krateo.audit.required_actions". The actions a person
+	// is asked to take, from the provider's own names (UPDATE_PASSWORD; format
+	// required_action), sorted with no repeated name, at most 32. Only on
+	// idp.account.setup_link_used. identity_provider's only (v0.27.0).
+	KeyRequiredActions = "krateo.audit.required_actions"
 	// KeyLegacyOutcome is "outcome". The v0.3 name of krateo.audit.outcome.
 	//
 	// Deprecated: the v0.3 name of krateo.audit.outcome, removed when
@@ -751,16 +861,16 @@ const (
 // list.
 const (
 	// ActorClassHuman is "human", a krateo.audit.actor_class value of writer
-	// request, gateway, action, controller, pam.
+	// request, gateway, action, controller, pam, identity_provider.
 	ActorClassHuman = "human"
 	// ActorClassAgent is "agent", a krateo.audit.actor_class value of writer
-	// request, gateway, action, controller, pam.
+	// request, gateway, action, controller, pam, identity_provider.
 	ActorClassAgent = "agent"
 	// ActorClassController is "controller", a krateo.audit.actor_class value of
-	// writer request, gateway, action, controller, pam.
+	// writer request, gateway, action, controller, pam, identity_provider.
 	ActorClassController = "controller"
 	// ActorClassService is "service", a krateo.audit.actor_class value of writer
-	// request, gateway, action, controller, pam.
+	// request, gateway, action, controller, pam, identity_provider.
 	ActorClassService = "service"
 	// ActorClassPublic is "public", a krateo.audit.actor_class value of writer
 	// request.
@@ -1181,6 +1291,33 @@ const (
 	// it, so a record of v0.26.0 keeps its result); a writer or a reader that
 	// wants to check an entry of that key uses ValidFormat with it.
 	FormatIPAddressOrNetwork = "ip_address_or_network"
+	// FormatUpperToken is the format "upper_token": 1 to 64 of `[A-Z0-9_]`,
+	// starting with a letter: an identity provider's own name for a kind of event
+	// or of resource (LOGIN_ERROR, USER), so that nothing is lost in translation.
+	FormatUpperToken = "upper_token" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
+	// FormatErrorCode is the format "error_code": 1 to 64 of `[a-z0-9_]`, starting
+	// with a lowercase letter: an identity provider's own code for why something
+	// failed (invalid_user_credentials).
+	FormatErrorCode = "error_code"
+	// FormatRealmName is the format "realm_name": 1 to 128 characters, none a
+	// control or format character (as printable_text, so no line break) and no
+	// `?`: the name of a realm or directory of an identity provider.
+	FormatRealmName = "realm_name"
+	// FormatResourcePath is the format "resource_path": 1 to 1024 characters, none
+	// a control or format character (as printable_text, so no line break) and none
+	// `?` or `#`: the path of a resource of an identity provider, without a query
+	// or a fragment. A segment may be a name an administrator chose, as the
+	// provider gives it.
+	FormatResourcePath = "resource_path"
+	// FormatFieldName is the format "field_name": 1 to 128 characters, none a
+	// space, a control or a format character, and none `=`, `:` or `@`: the NAME
+	// of a field of an account, never a value. A `name=value` or `name:value`
+	// pair, and an e-mail address, cannot pass.
+	FormatFieldName = "field_name"
+	// FormatRequiredAction is the format "required_action": 1 to 64 of
+	// `[A-Za-z0-9_.-]`, starting with a letter: the provider's own name of an
+	// action a person is asked to take (UPDATE_PASSWORD).
+	FormatRequiredAction = "required_action"
 	// FormatDNSLabel is the format "dns_label": a DNS-1123 label: 1 to 63 of
 	// `[a-z0-9-]`, starting and ending with a letter or digit (a container name).
 	FormatDNSLabel = "dns_label"
@@ -1222,7 +1359,7 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatPolicyCode, FormatAuthenticationMethod, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatIPAddressOrNetwork, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatPolicyCode, FormatAuthenticationMethod, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatIPAddressOrNetwork, FormatUpperToken, FormatErrorCode, FormatRealmName, FormatResourcePath, FormatFieldName, FormatRequiredAction, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
@@ -1239,6 +1376,11 @@ var formatPatterns = map[string]*regexp.Regexp{
 	FormatPolicyCode:           regexp.MustCompile("^[a-z0-9-]{1,63}$"),
 	FormatAuthenticationMethod: regexp.MustCompile("^(password|otp|security_key|external_idp|external_second_factor)$"),
 	FormatK8sNameSegment:       regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:@=+,~-]{0,252}$"),
+	FormatUpperToken:           regexp.MustCompile("^[A-Z][A-Z0-9_]{0,63}$"),
+	FormatErrorCode:            regexp.MustCompile("^[a-z][a-z0-9_]{0,63}$"),
+	FormatRealmName:            regexp.MustCompile("^[^\\x00-\\x1f\\x7f-\\x9f\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2060}-\\x{2064}\\x{2066}-\\x{2069}\\x{feff}?]{1,128}$"),
+	FormatFieldName:            regexp.MustCompile("^[^\\x00-\\x20\\x7f-\\x9f\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2060}-\\x{2064}\\x{2066}-\\x{2069}\\x{feff}=:@]{1,128}$"),
+	FormatRequiredAction:       regexp.MustCompile("^[A-Za-z][A-Za-z0-9_.-]{0,63}$"),
 	FormatDNSLabel:             regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
 	FormatK8sNamespace:         regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
 	FormatURLPath:              regexp.MustCompile("^/[^?#\\s]{0,1000}$"),
@@ -1377,6 +1519,41 @@ func ValidCanonicalIPAddress(s string) bool { return ValidFormat(FormatCanonical
 // wants to check an entry of that key uses ValidFormat with it.
 func ValidIPAddressOrNetwork(s string) bool { return ValidFormat(FormatIPAddressOrNetwork, s) }
 
+// ValidUpperToken reports whether s is of format upper_token, as Check enforces it:
+// 1 to 64 of `[A-Z0-9_]`, starting with a letter: an identity provider's own
+// name for a kind of event or of resource (LOGIN_ERROR, USER), so that nothing
+// is lost in translation.
+func ValidUpperToken(s string) bool { return ValidFormat(FormatUpperToken, s) }
+
+// ValidErrorCode reports whether s is of format error_code, as Check enforces it:
+// 1 to 64 of `[a-z0-9_]`, starting with a lowercase letter: an identity
+// provider's own code for why something failed (invalid_user_credentials).
+func ValidErrorCode(s string) bool { return ValidFormat(FormatErrorCode, s) }
+
+// ValidRealmName reports whether s is of format realm_name, as Check enforces it:
+// 1 to 128 characters, none a control or format character (as printable_text,
+// so no line break) and no `?`: the name of a realm or directory of an
+// identity provider.
+func ValidRealmName(s string) bool { return ValidFormat(FormatRealmName, s) }
+
+// ValidResourcePath reports whether s is of format resource_path, as Check enforces it:
+// 1 to 1024 characters, none a control or format character (as printable_text,
+// so no line break) and none `?` or `#`: the path of a resource of an identity
+// provider, without a query or a fragment. A segment may be a name an
+// administrator chose, as the provider gives it.
+func ValidResourcePath(s string) bool { return ValidFormat(FormatResourcePath, s) }
+
+// ValidFieldName reports whether s is of format field_name, as Check enforces it:
+// 1 to 128 characters, none a space, a control or a format character, and none
+// `=`, `:` or `@`: the NAME of a field of an account, never a value. A
+// `name=value` or `name:value` pair, and an e-mail address, cannot pass.
+func ValidFieldName(s string) bool { return ValidFormat(FormatFieldName, s) }
+
+// ValidRequiredAction reports whether s is of format required_action, as Check enforces it:
+// 1 to 64 of `[A-Za-z0-9_.-]`, starting with a letter: the provider's own name
+// of an action a person is asked to take (UPDATE_PASSWORD).
+func ValidRequiredAction(s string) bool { return ValidFormat(FormatRequiredAction, s) }
+
 // ValidDNSLabel reports whether s is of format dns_label, as Check enforces it:
 // a DNS-1123 label: 1 to 63 of `[a-z0-9-]`, starting and ending with a letter
 // or digit (a container name).
@@ -1447,6 +1624,12 @@ var formatValidators = map[string]func(string) bool{
 	FormatIPAddress:            ValidIPAddress,
 	FormatCanonicalIPAddress:   ValidCanonicalIPAddress,
 	FormatIPAddressOrNetwork:   ValidIPAddressOrNetwork,
+	FormatUpperToken:           ValidUpperToken,
+	FormatErrorCode:            ValidErrorCode,
+	FormatRealmName:            ValidRealmName,
+	FormatResourcePath:         ValidResourcePath,
+	FormatFieldName:            ValidFieldName,
+	FormatRequiredAction:       ValidRequiredAction,
 	FormatDNSLabel:             ValidDNSLabel,
 	FormatK8sNamespace:         ValidK8sNamespace,
 	FormatEndpointRefName:      ValidEndpointRefName,
@@ -1491,6 +1674,21 @@ const (
 	// writes a value this schema refuses for it, and builds the log body from the
 	// record.
 	WriterPAM Writer = "pam"
+	// WriterIdentityProvider (I): An event an identity provider recorded itself,
+	// fetched by a reader from the provider's own event store (v0.27.0): a sign-in
+	// or a sign-out, a change to an account (a credential set or removed, a reset
+	// asked for, an e-mail changed or verified, a profile changed, a set-up link
+	// used) and an administrator's action on the provider. The reader was asked
+	// for nothing, sent nothing and decided nothing, so there is no verb, no HTTP
+	// method, no status code, no trace, no delegation and no Kubernetes object:
+	// those keys are not applicable here, which is no gap and has no marker. The
+	// record's time is the time the provider gave the event (Event.Time), not the
+	// time the reader read it; the observed time is when it was read. Names in a
+	// record are the reader's lookup of the id at the time it fetched, never what
+	// the event held (see user.name). Nothing in a name or a text here is specific
+	// to one provider. A strict writer, as pam: Emit never writes a value this
+	// schema refuses for it.
+	WriterIdentityProvider Writer = "identity_provider"
 )
 
 // The conditions the checker evaluates on a record.
@@ -1648,6 +1846,43 @@ const (
 	// (audit.MethodsActions), the caller is known (caller_known) and the record is
 	// one attempt (individual).
 	CondMethodsAllowed Condition = "methods_allowed"
+	// CondIDPSignin: krateo.action is idp.signin.
+	CondIDPSignin Condition = "idp_signin"
+	// CondIDPAccount: krateo.action is one of the account actions of an identity
+	// provider: idp.account.credential_set, credential_removed, reset_requested,
+	// email_changed, email_verified, profile_changed or setup_link_used
+	// (audit.IdentityProviderAccountActions).
+	CondIDPAccount Condition = "idp_account"
+	// CondIDPCredential: krateo.action is idp.account.credential_set or
+	// idp.account.credential_removed.
+	CondIDPCredential Condition = "idp_credential"
+	// CondIDPCredentialSucceeded: krateo.action is idp.account.credential_set or
+	// idp.account.credential_removed and krateo.audit.outcome is success.
+	CondIDPCredentialSucceeded Condition = "idp_credential_succeeded"
+	// CondIDPAccountSucceeded: krateo.action is one of the account actions of an
+	// identity provider (idp_account) and krateo.audit.outcome is success.
+	CondIDPAccountSucceeded Condition = "idp_account_succeeded"
+	// CondIDPProfileChanged: krateo.action is idp.account.profile_changed.
+	CondIDPProfileChanged Condition = "idp_profile_changed"
+	// CondIDPSetupLink: krateo.action is idp.account.setup_link_used.
+	CondIDPSetupLink Condition = "idp_setup_link"
+	// CondIDPAdmin: krateo.action is one of the administrator actions of an
+	// identity provider: idp.admin.create, update, delete or action
+	// (audit.IdentityProviderAdminActions).
+	CondIDPAdmin Condition = "idp_admin"
+	// CondIDPNoActor: krateo.action is idp.account.reset_requested: anybody can
+	// ask for a reset, so the record has no actor.
+	CondIDPNoActor Condition = "idp_no_actor"
+	// CondNotSucceeded: krateo.audit.outcome is present and is not success
+	// (denied, failure or unknown).
+	CondNotSucceeded Condition = "not_succeeded"
+	// CondIDPActorKnown: user.id is present: the provider named the actor.
+	CondIDPActorKnown Condition = "idp_actor_known"
+	// CondIDPActorUnclassified: user.id is present and krateo.audit.actor_class is
+	// not: the reader could not establish the actor's class (an actor of a realm
+	// it may not look into), so the application the person used must say who it
+	// was.
+	CondIDPActorUnclassified Condition = "idp_actor_unclassified"
 	// CondGrantUnread: krateo.audit.denial_reason is grant_claim_invalid,
 	// audience_missing or audience_mismatch: the refusal came before the verified
 	// token named a grant, so the record has no grant to name. delegation_refused
@@ -1816,9 +2051,9 @@ const (
 	CondPAMContainerTarget Condition = "pam_container_target"
 )
 
-var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
+var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM, WriterIdentityProvider}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -1830,11 +2065,12 @@ var schemaTarget = TargetRule{
 		WriterPAM:     []string{"url.path"},
 	},
 	Writers: map[Writer]TargetMode{
-		WriterRequest:    TargetExactlyOne,
-		WriterGateway:    TargetExactlyOne,
-		WriterAction:     TargetExactlyOne,
-		WriterController: TargetAtLeastOne,
-		WriterPAM:        TargetAtLeastOne,
+		WriterRequest:          TargetExactlyOne,
+		WriterGateway:          TargetExactlyOne,
+		WriterAction:           TargetExactlyOne,
+		WriterController:       TargetAtLeastOne,
+		WriterPAM:              TargetAtLeastOne,
+		WriterIdentityProvider: TargetNone,
 	},
 }
 
@@ -1869,13 +2105,21 @@ var schemaScopeOrgs = []string{"github.com/krateo-platformops", "github.com/krat
 // schemaStrictEmit holds the writers whose Emit never writes a value its own
 // Check refuses.
 var schemaStrictEmit = map[Writer]bool{
-	WriterPAM: true,
+	WriterPAM:              true,
+	WriterIdentityProvider: true,
 }
 
 // schemaActionScoped holds the writers whose records carry only the actions
 // they declare.
 var schemaActionScoped = map[Writer]bool{
-	WriterPAM: true,
+	WriterPAM:              true,
+	WriterIdentityProvider: true,
+}
+
+// schemaWriterActions holds the krateo.action literals a writer declares in
+// its own list (v0.27.0), beside the actions of its per-action sets.
+var schemaWriterActions = map[Writer][]string{
+	WriterIdentityProvider: []string{"idp.signin", "idp.signout", "idp.account.credential_set", "idp.account.credential_removed", "idp.account.reset_requested", "idp.account.email_changed", "idp.account.email_verified", "idp.account.profile_changed", "idp.account.setup_link_used", "idp.admin.create", "idp.admin.update", "idp.admin.delete", "idp.admin.action"},
 }
 
 // schemaMarkerWriters holds, for each marker only some writers may raise, the
@@ -1893,7 +2137,7 @@ var schemaMarkerWriters = map[string][]Writer{
 	"grant_id":           {WriterPAM},
 	"content_object_key": {WriterPAM},
 	"content_hash":       {WriterPAM},
-	"refused_value":      {WriterPAM},
+	"refused_value":      {WriterPAM, WriterIdentityProvider},
 	"writer":             {WriterPAM},
 }
 
@@ -1921,11 +2165,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The discriminator the collector partitions on. Also set as the LogRecord EventName; the attribute stays until the collector partitions on EventName and krateo_audit has an EventName column.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelRequired},
-			WriterGateway:    {Level: LevelRequired},
-			WriterAction:     {Level: LevelRequired},
-			WriterController: {Level: LevelRequired},
-			WriterPAM:        {Level: LevelRequired},
+			WriterRequest:          {Level: LevelRequired},
+			WriterGateway:          {Level: LevelRequired},
+			WriterAction:           {Level: LevelRequired},
+			WriterController:       {Level: LevelRequired},
+			WriterPAM:              {Level: LevelRequired},
+			WriterIdentityProvider: {Level: LevelRequired},
 		},
 	},
 	{
@@ -1947,11 +2192,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The schema version the record was written to. Tells migrated rows apart.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelRequired},
-			WriterGateway:    {Level: LevelRequired},
-			WriterAction:     {Level: LevelRequired},
-			WriterController: {Level: LevelRequired},
-			WriterPAM:        {Level: LevelRequired},
+			WriterRequest:          {Level: LevelRequired},
+			WriterGateway:          {Level: LevelRequired},
+			WriterAction:           {Level: LevelRequired},
+			WriterController:       {Level: LevelRequired},
+			WriterPAM:              {Level: LevelRequired},
+			WriterIdentityProvider: {Level: LevelRequired},
 		},
 	},
 	{
@@ -1971,13 +2217,14 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The principal performing the action (Kubernetes user.username). On a delegated token, the outermost actor. For a controller, system:serviceaccount:<namespace>:<name>. For an unauthenticated visitor (actor class public, v0.15.0), the fixed name of the identity the writer serves it as (snowplow's krateo:public), never a person. A writer that names no actor still emits the record, without this key and marked actor: a record is never dropped. The one exception is the request writer's refused sign-in whose caller was never identified (krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected, v0.26.0): there is no actor, so the key is forbidden on that record (unexpected), and its absence is no gap and is not marked.",
+		Description:    "The principal performing the action (Kubernetes user.username). On a delegated token, the outermost actor. For a controller, system:serviceaccount:<namespace>:<name>. For an unauthenticated visitor (actor class public, v0.15.0), the fixed name of the identity the writer serves it as (snowplow's krateo:public), never a person. A writer that names no actor still emits the record, without this key and marked actor: a record is never dropped. The one exception is the request writer's refused sign-in whose caller was never identified (krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected, v0.26.0): there is no actor, so the key is forbidden on that record (unexpected), and its absence is no gap and is not marked. On a record of the identity_provider writer (v0.27.0) the name is the reader's LOOKUP of user.id at the time it fetched the event, never taken from the event: a provider keeps in the event what was typed at the sign-in, even on a success, and that is never written. It is the name at the time of fetching, not at the time of the event; when the account no longer exists only user.id remains, and nothing marks that. The key is optional there, and forbidden on idp.account.reset_requested, which has no actor.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record does not say the caller was unknown (v0.26.0: a sign-in refused before any account was identified has no caller, and so no user.name, no gap and no marker; nor has a token exchange refused for its subject token, where the name is optional: caller_optional)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown},
-			WriterGateway:    {Level: LevelRequired, Markable: true},
-			WriterAction:     {Level: LevelRequired, Markable: true},
-			WriterController: {Level: LevelRequired, Markable: true},
-			WriterPAM:        {Level: LevelRequired, Markable: true, Format: "printable_text"},
+			WriterRequest:          {Level: LevelConditional, When: "the record does not say the caller was unknown (v0.26.0: a sign-in refused before any account was identified has no caller, and so no user.name, no gap and no marker; nor has a token exchange refused for its subject token, where the name is optional: caller_optional)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown},
+			WriterGateway:          {Level: LevelRequired, Markable: true},
+			WriterAction:           {Level: LevelRequired, Markable: true},
+			WriterController:       {Level: LevelRequired, Markable: true},
+			WriterPAM:              {Level: LevelRequired, Markable: true, Format: "printable_text"},
+			WriterIdentityProvider: {Level: LevelOptional, NotWhen: CondIDPNoActor, Format: "printable_text"},
 		},
 	},
 	{
@@ -1999,11 +2246,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The groups of the principal in user.name (Kubernetes user.groups). Forbidden on a request record whose caller was never identified (v0.26.0, krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the token carries groups", OnlyWhen: CondCallerKnown},
-			WriterGateway:    {Level: LevelConditional, When: "the token carries groups"},
-			WriterAction:     {Level: LevelConditional, When: "the token carries groups"},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelConditional, When: "the token carries groups", Format: "printable_text"},
+			WriterRequest:          {Level: LevelConditional, When: "the token carries groups", OnlyWhen: CondCallerKnown},
+			WriterGateway:          {Level: LevelConditional, When: "the token carries groups"},
+			WriterAction:           {Level: LevelConditional, When: "the token carries groups"},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelConditional, When: "the token carries groups", Format: "printable_text"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2023,13 +2271,14 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The class of the principal in user.name, as its credential proves it: authn's signed `principal` claim (UserInfo.ActorPrincipal()). Omitted, never defaulted, when the claim is absent or unknown. Under TOKEN_PASSTHROUGH an agent replays a person's token, so the class is human; only a /delegate token names the agent. public (v0.15.0, the request writer's only) is a request that carried no credential at all, served as the writer's configured public identity: never a credential's class, and never beside a key that names a person. Forbidden, and never marked when absent, on a request record whose caller was never identified (v0.26.0, krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected).",
+		Description:    "The class of the principal in user.name, as its credential proves it: authn's signed `principal` claim (UserInfo.ActorPrincipal()). Omitted, never defaulted, when the claim is absent or unknown. Under TOKEN_PASSTHROUGH an agent replays a person's token, so the class is human; only a /delegate token names the agent. public (v0.15.0, the request writer's only) is a request that carried no credential at all, served as the writer's configured public identity: never a credential's class, and never beside a key that names a person. Forbidden, and never marked when absent, on a request record whose caller was never identified (v0.26.0, krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected). The identity_provider writer (v0.27.0) writes it when an actor is known (user.id) and the reader could establish its class; human, or the class of a program. There is no class unknown: when the reader cannot establish it (an actor of a realm it may not look into) it omits the key and marks it actor_class, as every writer does, and then krateo.audit.identity_provider.client_id is required, so that the actor can still be recognised. Forbidden on idp.account.reset_requested, which has no actor.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown, Values: []string{"human", "agent", "controller", "service", "public"}},
-			WriterGateway:    {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
-			WriterAction:     {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
-			WriterController: {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
-			WriterPAM:        {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
+			WriterRequest:          {Level: LevelConditional, When: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown, Values: []string{"human", "agent", "controller", "service", "public"}},
+			WriterGateway:          {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
+			WriterAction:           {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
+			WriterController:       {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
+			WriterPAM:              {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
+			WriterIdentityProvider: {Level: LevelConditional, When: "an actor is known (user.id) and the reader could establish its class; otherwise it omits the key and marks it", Check: CondIDPActorKnown, Markable: true, NotWhen: CondIDPNoActor, Values: []string{"human", "agent", "controller", "service"}},
 		},
 	},
 	{
@@ -2051,11 +2300,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "On a delegated token, the person the actor acts for (the token's sub). Read only from a signed act chain, never from baggage. Never on a public actor's record (v0.15.0): it names a person. On the pam writer (v0.19.0) only on a denied record: the proxy refuses a delegated token (delegation_refused), and a served record carries none. Forbidden on a request record whose caller was never identified (v0.26.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated, OnlyWhen: CondCallerKnown},
-			WriterGateway:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
-			WriterAction:     {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelConditional, When: "the token carries a signed act chain, or was refused as delegated", Check: CondPAMDelegated, OnlyWhen: CondDenied, Format: "printable_text"},
+			WriterRequest:          {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated, OnlyWhen: CondCallerKnown},
+			WriterGateway:          {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
+			WriterAction:           {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelConditional, When: "the token carries a signed act chain, or was refused as delegated", Check: CondPAMDelegated, OnlyWhen: CondDenied, Format: "printable_text"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2077,11 +2327,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The signed act chain, outermost actor first and ending with the subject, each entry <class>:<subject>. A link whose class is unknown is written :<subject>. Never on a public actor's record (v0.15.0): it names people. On the pam writer (v0.19.0) only on a denied record, as on_behalf_of. Forbidden on a request record whose caller was never identified (v0.26.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated, OnlyWhen: CondCallerKnown},
-			WriterGateway:    {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
-			WriterAction:     {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelConditional, When: "the token carries a signed act chain, or was refused as delegated", Check: CondPAMDelegated, OnlyWhen: CondDenied, Format: "printable_text"},
+			WriterRequest:          {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated, OnlyWhen: CondCallerKnown},
+			WriterGateway:          {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
+			WriterAction:           {Level: LevelConditional, When: "the token carries a signed act chain", Check: CondDelegated},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelConditional, When: "the token carries a signed act chain, or was refused as delegated", Check: CondPAMDelegated, OnlyWhen: CondDenied, Format: "printable_text"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2103,11 +2354,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The username of the person who approved the grant a grant.exchange record is about, never a display name: 1 to 1000 characters with no control or format character (format printable_text, the rule pam's user.name has). Only on a grant.exchange record that succeeded, or that was refused as grant_not_approved; on any other action or outcome it is refused as unexpected. Required on a grant.exchange success (an exchanged grant was approved, so its approver is known), or omitted and marked approver. On grant_not_approved it is optional: present only for a self-approval (the approver is the requester) and absent when nobody approved. A writer that cannot write a well formed value omits it and names the marker approver in krateo.audit.incomplete.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the action is grant.exchange and it succeeded (required, or marked approver); on a grant_not_approved refusal optional", Check: CondGrantExchangeApproved, Markable: true, OnlyWhen: CondGrantExchangeApprover, Format: "printable_text"},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the action is grant.exchange and it succeeded (required, or marked approver); on a grant_not_approved refusal optional", Check: CondGrantExchangeApproved, Markable: true, OnlyWhen: CondGrantExchangeApprover, Format: "printable_text"},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2129,11 +2381,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The user the writer impersonated (Kubernetes impersonatedUser.username).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the writer impersonated", Check: CondImpersonated},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelConditional, When: "the writer impersonated", Check: CondImpersonated},
-			WriterController: {Level: LevelConditional, When: "the writer impersonated", Check: CondImpersonated},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the writer impersonated", Check: CondImpersonated},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelConditional, When: "the writer impersonated", Check: CondImpersonated},
+			WriterController:       {Level: LevelConditional, When: "the writer impersonated", Check: CondImpersonated},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2155,11 +2408,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The groups the writer impersonated (Kubernetes impersonatedUser.groups).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the writer impersonated with groups"},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelConditional, When: "the writer impersonated with groups"},
-			WriterController: {Level: LevelConditional, When: "the writer impersonated with groups"},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the writer impersonated with groups"},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelConditional, When: "the writer impersonated with groups"},
+			WriterController:       {Level: LevelConditional, When: "the writer impersonated with groups"},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2179,13 +2433,14 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The user the action was done TO, when that is not the actor: separates \"done to alice\" from \"done by alice\". Never equal to user.name, except on membership.join and membership.leave (v0.25.0), where a person may be added to or removed from a group by themselves. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, where the account was named and the secret did not match: the account's name AS STORED (the name of the account that exists), never what was typed, and never anything derived from what was typed (a hash, a length, a prefix). With any other reason it is forbidden (unexpected): an unknown or ambiguous account has no stored name, and what was typed is not written.",
+		Description:    "The user the action was done TO, when that is not the actor: separates \"done to alice\" from \"done by alice\". Never equal to user.name, except on membership.join and membership.leave (v0.25.0), where a person may be added to or removed from a group by themselves. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, where the account was named and the secret did not match: the account's name AS STORED (the name of the account that exists), never what was typed, and never anything derived from what was typed (a hash, a length, a prefix). With any other reason it is forbidden (unexpected): an unknown or ambiguous account has no stored name, and what was typed is not written. The identity_provider writer (v0.27.0) may write it on its account actions (idp.account.*): the name of the account the action was about, also when it is the actor's own (the rule above does not apply there). As for user.name it is the reader's LOOKUP of the account's id at the time it fetched, never taken from the event (what was typed is never written); when the account no longer exists only the id remains, and nothing marks that.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, OnlyWhen: CondAccountNamed},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelConditional, When: "the object is about a user"},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional, OnlyWhen: CondAccountNamed},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelConditional, When: "the object is about a user"},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelOptional, OnlyWhen: CondIDPAccount, Format: "printable_text"},
 		},
 	},
 	{
@@ -2205,13 +2460,14 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The identity provider's unchanging identifier of the person the membership action was done to (membership.join, membership.leave): an opaque string the provider assigned and never reuses, as the writer read it from the provider, never derived from a name or an address. Required for the action writer, except on a refusal made before the person is known (krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required, origin_not_allowed or group_protected), where it is optional and written when known. Optional for the controller writer: on membership.leave the writer marks the gap with affected_user_uid when it does not know the id; on membership.join it does not (the controller records the creation of the object, and the person is looked up later), so the id stays optional and unmarked there. krateo.audit.affected_user.name stays optional beside it. Only on membership.join and membership.leave for the action and controller writers. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, the id of the account that exists, optional because an account may have none; never derived from what was typed; forbidden with any other reason. Identity data: kept out of spans and ordinary logs.",
+		Description:    "The identity provider's unchanging identifier of the person the membership action was done to (membership.join, membership.leave): an opaque string the provider assigned and never reuses, as the writer read it from the provider, never derived from a name or an address. Required for the action writer, except on a refusal made before the person is known (krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required, origin_not_allowed or group_protected), where it is optional and written when known. Optional for the controller writer: on membership.leave the writer marks the gap with affected_user_uid when it does not know the id; on membership.join it does not (the controller records the creation of the object, and the person is looked up later), so the id stays optional and unmarked there. krateo.audit.affected_user.name stays optional beside it. Only on membership.join and membership.leave for the action and controller writers. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, the id of the account that exists, optional because an account may have none; never derived from what was typed; forbidden with any other reason. Identity data: kept out of spans and ordinary logs. The identity_provider writer (v0.27.0): the provider's id of the account an account action (idp.account.*) was about, also when it is the actor's own, required when the action succeeded. A failure may have no account (a reset asked for with a name nobody has: no id, and never what was typed). Forbidden on idp.signin, idp.signout and idp.admin.*.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, OnlyWhen: CondAccountNamed},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelConditional, When: "the action is membership.join or membership.leave and the person is known", Check: CondPersonKnown, OnlyWhen: CondMembershipChange},
-			WriterController: {Level: LevelOptional, OnlyWhen: CondMembershipChange},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional, OnlyWhen: CondAccountNamed},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is membership.join or membership.leave and the person is known", Check: CondPersonKnown, OnlyWhen: CondMembershipChange},
+			WriterController:       {Level: LevelOptional, OnlyWhen: CondMembershipChange},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelConditional, When: "an account action that succeeded: whose account it is, also when it is the actor's own", Check: CondIDPAccountSucceeded, OnlyWhen: CondIDPAccount},
 		},
 	},
 	{
@@ -2233,11 +2489,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The number of people in the group when it is deleted, on both group.delete records (the intent and the result): the number the deletion concerns. The group's deletion with people in it writes one membership.leave intent per person beside the group.delete intent, all with one krateo.audit.request_id, and a count that the intents and the result state again. Required on the intent and on a result that is not denied; on a refusal (outcome denied) it is optional, written when known (group_in_use, group_changed and group_too_large refusals know it, a refusal before the group could be named does not). A count, never a list of people.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelConditional, When: "the action is group.delete and the record is not a refusal", Check: CondGroupDeleteCounted},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is group.delete and the record is not a refusal", Check: CondGroupDeleteCounted},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2259,11 +2516,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The verified identity's claim, as authn compares it in its name guard: exactly storage.EncodeClaim(strategy, subject.Issuer, subject.ID), the JSON array [strategy, issuer, subject], built after the identity provider or the apiserver verified the identity, never from request input. It is byte for byte the value an administrator writes to the authn.krateo.io/claim annotation to give that identity its name, so the record and the annotation are one string. Never on a public actor's record.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the writer verified the identity of a sign-in (a login, the ServiceAccount login, OIDC step-up), whatever the outcome"},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the writer verified the identity of a sign-in (a login, the ServiceAccount login, OIDC step-up), whatever the outcome"},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2285,11 +2543,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The account a username is reserved for, in the form of krateo.audit.identity.claim: authn's claim of that identity, [\"<strategy>\",\"<issuer>\",\"<subject>\"]. On authn.username.reserve it is the account the name was reserved for. On authn.username.release it is the account the release was ASKED FOR, not the account that held the name: releasing a name that somebody else holds, or one nobody reserved, succeeds and touches nothing, so the key never says who held the name. The actor is the service that called authn, not this account. Required on these two actions on success and when the denial reason starts with name_; optional with username_reserve_not_allowed, invalid_request, no_mapping and on a failure; refused on any other action.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the action is authn.username.reserve or authn.username.release and the outcome is success, or the denial reason starts with name_", Check: CondReservedForRequired},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the action is authn.username.reserve or authn.username.release and the outcome is success, or the denial reason starts with name_", Check: CondReservedForRequired},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2311,11 +2570,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "true when the action succeeded and nothing was written: the same account reserves a name it already holds, or there was nothing to release. An explicit statement, because a missing status code or object uid would read as a gap. Only the value true, only on authn.username.reserve and authn.username.release with the outcome success. With it krateo.audit.object_ref.uid and http.response.status_code are refused; without it, on a success, both are expected as on any write. The verb and the method say what would have been written.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2337,11 +2597,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The emit site's logical action, a literal of the writer (call, export, restaction, rest.write, gateway.<backend type>). Not the verb. Required of every writer. The pam writer's (v0.19.0) are pam.request, pam.stream and pam.replay: the closed set is held through krateo.audit.record_phase, which a pam record must carry and which declares its phases for those three actions only. The request writer's credential exchanges (the release after v0.19.0), each its own literal, so a reader tells them apart from each other and from a delegated-token exchange (authn.delegate, which keeps its own): grant.exchange (a credential is exchanged for one bound to an approved grant) and token.exchange (a person's own fresh credential is exchanged for a short token bound to one configured audience, with no delegation and no mapping object).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelRequired, Markable: true},
-			WriterGateway:    {Level: LevelRequired},
-			WriterAction:     {Level: LevelRequired, Markable: true},
-			WriterController: {Level: LevelRequired, Markable: true},
-			WriterPAM:        {Level: LevelRequired, Format: "printable_text"},
+			WriterRequest:          {Level: LevelRequired, Markable: true},
+			WriterGateway:          {Level: LevelRequired},
+			WriterAction:           {Level: LevelRequired, Markable: true},
+			WriterController:       {Level: LevelRequired, Markable: true},
+			WriterPAM:              {Level: LevelRequired, Format: "printable_text"},
+			WriterIdentityProvider: {Level: LevelRequired, Format: "printable_text"},
 		},
 	},
 	{
@@ -2363,11 +2624,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The verb as the apiserver derives it (RequestInfoFactory) for a Kubernetes target; for anything else the lowercase method (the apiserver's non-resource rule). For a record with no request to another authority (a sign-in, a credential exchange) it is the lowercase method of the request the writer served, except on authn.username.reserve and authn.username.release (v0.27.0): both routes are POST, so a release would read as a create, and the verb there is that of the write of the Secret (create for a reserve, delete for a release), and with krateo.audit.no_change what would have been written. Omitted and marked when the method is not recognised.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelRequired, Markable: true},
-			WriterGateway:    {Level: LevelRequired, Markable: true},
-			WriterAction:     {Level: LevelRequired, Markable: true},
-			WriterController: {Level: LevelRequired, Markable: true},
-			WriterPAM:        {Level: LevelRequired, NotWhen: CondPAMVerbContradicts},
+			WriterRequest:          {Level: LevelRequired, Markable: true},
+			WriterGateway:          {Level: LevelRequired, Markable: true},
+			WriterAction:           {Level: LevelRequired, Markable: true},
+			WriterController:       {Level: LevelRequired, Markable: true},
+			WriterPAM:              {Level: LevelRequired, NotWhen: CondPAMVerbContradicts},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2389,11 +2651,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The HTTP method the writer sent or proxied, derived from the verb of the authority request the writer sent: for a Kubernetes target, create is POST, update PUT, patch PATCH, delete DELETE, get GET. Never the method of the request the writer served (krateo.request.uri records what it received), except on a record that has no request to another authority: a sign-in or a credential exchange, whose method is the method of the request the writer served, except on authn.username.reserve and authn.username.release (v0.27.0), whose method is that of the write of the Secret (POST for a reserve, DELETE for a release). A writer that knows no verb omits it and marks it. _OTHER for a method semconv does not name (lowercase included), with the method as given in http.request.method_original. Never on a kept_existing_value record (v0.14.0): the writer declined the write and sent nothing. Not on a summary of repeated attempts (v0.26.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, Markable: true, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelRequired, Markable: true},
-			WriterAction:     {Level: LevelConditional, When: "the action was an HTTP request"},
-			WriterController: {Level: LevelConditional, When: "the action was an HTTP request"},
-			WriterPAM:        {Level: LevelRequired, NotWhen: CondPAMMethodContradicts},
+			WriterRequest:          {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, Markable: true, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelRequired, Markable: true},
+			WriterAction:           {Level: LevelConditional, When: "the action was an HTTP request"},
+			WriterController:       {Level: LevelConditional, When: "the action was an HTTP request"},
+			WriterPAM:              {Level: LevelRequired, NotWhen: CondPAMMethodContradicts},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2415,11 +2678,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The HTTP method exactly as the writer was given it, when http.request.method records it as _OTHER. Written only then, so no value a writer passes is lost. Semconv also lets a framework that treats methods as case-insensitive pair a canonical method with its original; this schema does not: a method semconv does not name, lowercase included, is _OTHER.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
-			WriterAction:     {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
-			WriterController: {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
-			WriterPAM:        {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther, Format: "printable_text"},
+			WriterRequest:          {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
+			WriterAction:           {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
+			WriterController:       {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther},
+			WriterPAM:              {Level: LevelConditional, When: "http.request.method is _OTHER", Check: CondMethodOther, Format: "printable_text"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2441,11 +2705,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "true when the write was validated and not persisted (Kubernetes dryRun=All, or an endpoint's own dry run), false for a write meant to persist. On every write record of a writer that serves requests or performs actions; never on a read. Readers use this key, not a suffix on krateo.action.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record is a write", Check: CondWrite},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelConditional, When: "the record is a write", Check: CondWrite},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the record is a write", Check: CondWrite},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelConditional, When: "the record is a write", Check: CondWrite},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2467,11 +2732,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "What the authority this writer sent to answered, at the protocol level the writer observes. denied means the writer itself refused; krateo.audit.denial_reason may say why. unknown (v0.25.0, the action and controller writers only) says that the call was sent and no answer came: it is written only on a record whose krateo.audit.record_phase is result, so the change may or may not have happened. A record whose phase is intent has no outcome (it is written before the change), and a result has one; Check reports an outcome on an intent, and unknown on any record that is not a result, as unexpected.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelRequired, NotWhen: CondOutcomePhaseConflict},
-			WriterGateway:    {Level: LevelRequired, NotWhen: CondOutcomePhaseConflict},
-			WriterAction:     {Level: LevelRequired, NotWhen: CondOutcomePhaseConflict},
-			WriterController: {Level: LevelRequired, NotWhen: CondOutcomePhaseConflict},
-			WriterPAM:        {Level: LevelRequired, NotWhen: CondOutcomePhaseConflict},
+			WriterRequest:          {Level: LevelRequired, NotWhen: CondOutcomePhaseConflict},
+			WriterGateway:          {Level: LevelRequired, NotWhen: CondOutcomePhaseConflict},
+			WriterAction:           {Level: LevelRequired, NotWhen: CondOutcomePhaseConflict},
+			WriterController:       {Level: LevelRequired, NotWhen: CondOutcomePhaseConflict},
+			WriterPAM:              {Level: LevelRequired, NotWhen: CondOutcomePhaseConflict},
+			WriterIdentityProvider: {Level: LevelRequired, NotWhen: CondOutcomePhaseConflict},
 		},
 	},
 	{
@@ -2493,11 +2759,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "Why the writer itself refused, on a denied record only: one of the closed values its writer class declares, never free text. The caller's answer can stay opaque while the audit reader gets the reason. Optional: a denied record without it conforms. A writer class with no declared value cannot write it.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, NotWhen: CondSignInReasonOffAction, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", "grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch", "bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused", "sign_in_method_not_allowed", "reserved_group", "username_reserve_not_allowed", "name_in_use"}},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelOptional, Values: []string{"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"}},
-			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
-			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, NotWhen: CondPAMReasonContradictsPath, ActionValues: map[string][]string{"pam.replay": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused"}, "pam.request": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}, "pam.stream": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}}},
+			WriterRequest:          {Level: LevelOptional, NotWhen: CondSignInReasonOffAction, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", "grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch", "bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused", "sign_in_method_not_allowed", "reserved_group", "username_reserve_not_allowed", "name_in_use"}},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelOptional, Values: []string{"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"}},
+			WriterController:       {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
+			WriterPAM:              {Level: LevelConditional, When: "the record is denied", Check: CondDenied, NotWhen: CondPAMReasonContradictsPath, ActionValues: map[string][]string{"pam.replay": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused"}, "pam.request": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}, "pam.stream": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}}},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2519,11 +2786,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "What a check the writer ran for the caller concluded, when the record's action is a check: one of the closed values its krateo.action declares, never free text. It is the check's answer, not the record's outcome: a check that completed is a success whatever it concluded. Optional: a record without it conforms. Only on a success, when the check ran: a denied record (the check never ran) and a failure (the lookup failed) carry none. An action with no declared set cannot write it.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, ActionValues: map[string][]string{"authn.username.check": {"available", "reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "invalid", "name_claimed_by_claimant", "name_claimed_by_another"}}},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional, ActionValues: map[string][]string{"authn.username.check": {"available", "reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "invalid", "name_claimed_by_claimant", "name_claimed_by_another"}}},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2545,11 +2813,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The code of the policy that refused a sign-in, of format policy_code: 1 to 63 of `[a-z0-9-]`, chosen by the component that applies the policy, a name and never free text. Required when krateo.audit.denial_reason is policy_refused, and forbidden (unexpected) with any other reason. It names a policy, never an identity or a value the caller sent.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "krateo.audit.denial_reason is policy_refused", Check: CondPolicyRefused},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "krateo.audit.denial_reason is policy_refused", Check: CondPolicyRefused},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2571,11 +2840,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "How many attempts this summary record stands for, at least 1: the attempts that followed the first attempt of the group, which has a record of its own. At least the first attempt of a group gets its own record. Attempts are grouped so that everything the summary states is true for all of them: the same action, the same denial reason and, if it names an account (affected_user.name, only with bad_credentials), the same account; an attempt for another account belongs to another summary. Counted per writer process: a reader adds the summaries of all processes. A crash loses the pending count. All three krateo.audit.repeated keys, or none (a missing one is reported missing when another is present). Only on a denied record of the request writer.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "another krateo.audit.repeated key is present", Check: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "another krateo.audit.repeated key is present", Check: CondRepeated},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2597,11 +2867,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "When the first of the attempts this summary stands for was made, Unix nanoseconds. Not after krateo.audit.repeated.last_time_unix_nano.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "another krateo.audit.repeated key is present", Check: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "another krateo.audit.repeated key is present", Check: CondRepeated},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2623,11 +2894,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "When the last of the attempts this summary stands for was made, Unix nanoseconds. Not before krateo.audit.repeated.first_time_unix_nano: a value below it is out-of-range.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "another krateo.audit.repeated key is present", Check: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "another krateo.audit.repeated key is present", Check: CondRepeated},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2642,18 +2914,19 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondMethodsAllowed,
+		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The ways a person proved who they are at this sign-in: a list of password, otp, security_key, external_idp and external_second_factor, each at most once (a repeated value is reported duplicate). Optional: absent means not stated, which is no gap and has no marker. It is never derived from the assurance level. password: the account's password was checked. otp: a one-time code was checked. security_key: a WebAuthn credential was used, whatever it is, a hardware key, one on the device or one synchronised in software; the value says nothing about hardware. external_idp: the person signed in through the customer's own identity system; it says nothing about a factor. external_second_factor: that system also confirmed a second factor and our identity provider vouches for it; which one is not known. external_idp and external_second_factor may stand together, and each together with otp or security_key. A proven second factor is otp, security_key or external_second_factor; external_idp or password alone is not one. Allowed on authn.login.* and authn.stepup.oidc, on a success and on a refusal whose caller is known (including sign_in_method_not_allowed, which carries password); forbidden while the caller is unknown and on a summary of repeated attempts. A service account's login leaves it out: the action says it already.",
+		Description:    "The ways a person proved who they are at this sign-in: a list of password, otp, security_key, external_idp and external_second_factor, each at most once (a repeated value is reported duplicate). Optional: absent means not stated, which is no gap and has no marker. It is never derived from the assurance level. password: the account's password was checked. otp: a one-time code was checked. security_key: a WebAuthn credential was used, whatever it is, a hardware key, one on the device or one synchronised in software; the value says nothing about hardware. external_idp: the person signed in through the customer's own identity system; it says nothing about a factor. external_second_factor: that system also confirmed a second factor and our identity provider vouches for it; which one is not known. external_idp and external_second_factor may stand together, and each together with otp or security_key. A proven second factor is otp, security_key or external_second_factor; external_idp or password alone is not one. Allowed on authn.login.* and authn.stepup.oidc, on a success and on a refusal whose caller is known (including sign_in_method_not_allowed, which carries password); forbidden while the caller is unknown and on a summary of repeated attempts. A service account's login leaves it out: the action says it already. From v0.27.0 the identity_provider writer may write it on idp.signin only (the provider's own record of how the person signed in, as the reader formed it from the event).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, Format: "authentication_method"},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional, OnlyWhen: CondMethodsAllowed, Format: "authentication_method"},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelOptional, OnlyWhen: CondIDPSignin, Format: "authentication_method"},
 		},
 	},
 	{
@@ -2675,11 +2948,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The authorization-bearing annotation or label a controller declined to overwrite (krateo.audit.denial_reason kept_existing_value), as <kind>:<key>, e.g. annotation:authn.krateo.io/username. The closed set is generated from authorization_metadata, so a key the schema does not declare is never one. Present exactly when the denial reason is kept_existing_value: one record per conflicting key. Never a value, neither the one found nor the one the writer would have written: they are identities.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelConditional, When: "the denial reason is kept_existing_value", Check: CondKeptExistingValue},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the denial reason is kept_existing_value", Check: CondKeptExistingValue},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2701,11 +2975,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The CRM system the record's CRM action talked to, as a lowercase provider token chosen by the writer (for example hubspot). Never free text and never personal data. The format is closed, the vocabulary is not: a new provider needs no schema change. Only on the actions crm.request_copy, crm.outcome_update and accessrequest.crm_cleanup, and optional on them. A value that is present but not a token is omitted by Emit and the marker crm_provider (the controller writer's only) names the gap; an absent provider is no gap and is not marked.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2727,11 +3002,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The group the action added the affected user to or removed them from, always the full path the group holds in the system that owns it (/org-a/dev), never a bare name that two groups may share. Written on the record of the action that changes the membership, so the record names the group by itself: the object that asked for the change may be gone when the record is read (a deleted membership). Only on the actions membership.join and membership.leave (a user was added to, or removed from, a group). On them the controller writer SHOULD write it; it is optional in this release (a later release may require it), so a record of those actions without it conforms. It is not the member (that is krateo.audit.affected_user.name). It is handled as identity data, kept out of spans and ordinary logs, because a group path together with a member names a person's membership. Nothing but the path: no member list, no group attributes. A value that is present but not a full path is omitted by Emit and the marker membership_group (the controller writer's only) names the gap; an absent group is no gap and is not marked. From v0.25.0 the action writer writes it on all five group actions (group.create, group.describe, group.delete, membership.join, membership.leave), and requires it on them: the group is the subject of every one of those records, and it is a full path, with the leading slash. It is absent only on a refusal made before the group could be named: krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required or origin_not_allowed. The controller writer's stays optional and only on membership.join and membership.leave.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelConditional, When: "the action is a group action and the group could be named", Check: CondGroupKnown},
-			WriterController: {Level: LevelOptional, OnlyWhen: CondMembershipChange},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is a group action and the group could be named", Check: CondGroupKnown},
+			WriterController:       {Level: LevelOptional, OnlyWhen: CondMembershipChange},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2753,11 +3029,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The audience of the token a /delegate exchange issued (on success), or the audience it refused (krateo.audit.denial_reason audience_not_allowed): a recipient's name, never an identity, of format token_audience, so never free text: a lowercase DNS-1123 subdomain, or an https URI of at most 2048 characters whose host is a strict DNS-1123 subdomain, with an optional port (1 to 65535) and a path of unreserved characters only (no userinfo, query, fragment, percent-encoding, empty, `.` or `..` segment). Absent when no audience was requested, and on any other record. On a token.exchange record that issued its token (the release after v0.19.0) it is required, or omitted and marked audience, and is the one audience the token was issued for: a single value, never a list. For the pam writer (v0.19.0) it is the audience the authn token the request presented was issued for, on a record that succeeded: the presented token's `aud` (which must be pam's own), never an audience pam issued. A token with no `aud` is refused (audience_missing), not recorded here.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the action is token.exchange and it issued its token (required, or marked audience); otherwise the writer issued a token for a requested audience, or refused the requested audience (audience_not_allowed, always well formed: a malformed one is invalid_request)", Check: CondAudienceExchangeIssued, Markable: true},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the token the request presented was issued for an audience, on a record that succeeded", Check: CondIssuedOrAudienceRefused},
+			WriterRequest:          {Level: LevelConditional, When: "the action is token.exchange and it issued its token (required, or marked audience); otherwise the writer issued a token for a requested audience, or refused the requested audience (audience_not_allowed, always well formed: a malformed one is invalid_request)", Check: CondAudienceExchangeIssued, Markable: true},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "the token the request presented was issued for an audience, on a record that succeeded", Check: CondIssuedOrAudienceRefused},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2779,11 +3056,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The status code the authority answered (Kubernetes responseStatus.code). Never on a denied record: denied means the writer itself refused, so no authority answered.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the authority answered", NotWhen: CondNoChange},
-			WriterGateway:    {Level: LevelConditional, When: "the backend answered"},
-			WriterAction:     {Level: LevelConditional, When: "the authority answered"},
-			WriterController: {Level: LevelConditional, When: "the action was an HTTP request that was answered"},
-			WriterPAM:        {Level: LevelConditional, When: "the apiserver answered", Check: CondPAMAnswered, NotWhen: CondPAMStatusContradicts, Min: minOf(100), Max: minOf(599)},
+			WriterRequest:          {Level: LevelConditional, When: "the authority answered", NotWhen: CondNoChange},
+			WriterGateway:          {Level: LevelConditional, When: "the backend answered"},
+			WriterAction:           {Level: LevelConditional, When: "the authority answered"},
+			WriterController:       {Level: LevelConditional, When: "the action was an HTTP request that was answered"},
+			WriterPAM:              {Level: LevelConditional, When: "the apiserver answered", Check: CondPAMAnswered, NotWhen: CondPAMStatusContradicts, Min: minOf(100), Max: minOf(599)},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2805,11 +3083,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "true when the target is a namespaced Kubernetes object whose Namespace carries the label krateo.io/purpose=preview-sandbox, read by the writer from apiserver state. false for any other Kubernetes target, a cluster-scoped one included (installer#716 §2.4). Omitted and marked when the Namespace could not be read. Not written for an external endpoint alone. Not a retention key, not a filter.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the target is a Kubernetes object (false when cluster-scoped)", Check: CondK8sTarget, Markable: true},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelConditional, When: "the target is a Kubernetes object (false when cluster-scoped)", Check: CondK8sTarget, Markable: true},
-			WriterController: {Level: LevelConditional, When: "the target is a Kubernetes object (false when cluster-scoped)", Check: CondK8sTarget, Markable: true},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the target is a Kubernetes object (false when cluster-scoped)", Check: CondK8sTarget, Markable: true},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelConditional, When: "the target is a Kubernetes object (false when cluster-scoped)", Check: CondK8sTarget, Markable: true},
+			WriterController:       {Level: LevelConditional, When: "the target is a Kubernetes object (false when cluster-scoped)", Check: CondK8sTarget, Markable: true},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2831,11 +3110,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The object's API group (objectRef.apiGroup). Omitted for the core group.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "Kubernetes target outside the core group"},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelConditional, When: "Kubernetes target outside the core group"},
-			WriterController: {Level: LevelConditional, When: "Kubernetes target outside the core group"},
-			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target outside the core group", NotWhen: CondPAMPathNotRead, Format: "k8s_object_name"},
+			WriterRequest:          {Level: LevelConditional, When: "Kubernetes target outside the core group"},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelConditional, When: "Kubernetes target outside the core group"},
+			WriterController:       {Level: LevelConditional, When: "Kubernetes target outside the core group"},
+			WriterPAM:              {Level: LevelConditional, When: "Kubernetes target outside the core group", NotWhen: CondPAMPathNotRead, Format: "k8s_object_name"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2857,11 +3137,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The object's API version (objectRef.apiVersion).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
-			WriterController: {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
-			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, NotWhen: CondPAMPathNotRead, Format: "dns_label"},
+			WriterRequest:          {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
+			WriterController:       {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
+			WriterPAM:              {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, NotWhen: CondPAMPathNotRead, Format: "dns_label"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2883,11 +3164,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The object's resource, the plural (objectRef.resource). Every Kubernetes target names it.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
-			WriterController: {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
-			WriterPAM:        {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, NotWhen: CondPAMPathNotRead, Format: "dns_label"},
+			WriterRequest:          {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
+			WriterController:       {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget},
+			WriterPAM:              {Level: LevelConditional, When: "Kubernetes target", Check: CondK8sTarget, NotWhen: CondPAMPathNotRead, Format: "dns_label"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2909,11 +3191,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The addressed subresource (objectRef.subresource), e.g. status. On a pam.stream that is not a watch (v0.19.0) it is required: an exec, attach, port-forward or log names its subresource, or marks it subresource when it cannot. The stream set is Kubernetes's: the API's session-carrying stream subresources (exec, attach, portforward) plus log. It is the library's, not any one proxy's: which of them a proxy serves is that proxy's coverage (docs/coverage.md), and serving another later needs no schema release.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "a subresource was addressed"},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelConditional, When: "a subresource was addressed"},
-			WriterController: {Level: LevelConditional, When: "a subresource was addressed"},
-			WriterPAM:        {Level: LevelConditional, When: "the record is a pam.stream that is not a watch", Check: CondPAMStreamTarget, Markable: true, OnlyWhen: CondPAMSubresourceFits, NotWhen: CondPAMPathNotRead, Format: "dns_label"},
+			WriterRequest:          {Level: LevelConditional, When: "a subresource was addressed"},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelConditional, When: "a subresource was addressed"},
+			WriterController:       {Level: LevelConditional, When: "a subresource was addressed"},
+			WriterPAM:              {Level: LevelConditional, When: "the record is a pam.stream that is not a watch", Check: CondPAMStreamTarget, Markable: true, OnlyWhen: CondPAMSubresourceFits, NotWhen: CondPAMPathNotRead, Format: "dns_label"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2935,11 +3218,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The object's name (objectRef.name).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the target is a named object"},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelConditional, When: "the target is a named object"},
-			WriterController: {Level: LevelConditional, When: "the target is a named object"},
-			WriterPAM:        {Level: LevelConditional, When: "the target is a named object", NotWhen: CondPAMPathNotRead, Format: "k8s_name_segment"},
+			WriterRequest:          {Level: LevelConditional, When: "the target is a named object"},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelConditional, When: "the target is a named object"},
+			WriterController:       {Level: LevelConditional, When: "the target is a named object"},
+			WriterPAM:              {Level: LevelConditional, When: "the target is a named object", NotWhen: CondPAMPathNotRead, Format: "k8s_name_segment"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2961,11 +3245,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The container an exec, attach or log request targeted (the `container` query parameter), when the caller named one: a DNS-1123 label, which is what a container name is. Written only on those subresources. Absent when none was named: the apiserver then picks the pod's default container. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the caller named a container"},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "the caller named a container"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -2987,11 +3272,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The object's namespace (objectRef.namespace). sse-proxy scopes tenants by it.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the target is namespaced"},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelConditional, When: "the target is namespaced"},
-			WriterController: {Level: LevelConditional, When: "the target is namespaced"},
-			WriterPAM:        {Level: LevelConditional, When: "the target is namespaced", NotWhen: CondPAMPathNotRead, Format: "k8s_namespace"},
+			WriterRequest:          {Level: LevelConditional, When: "the target is namespaced"},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelConditional, When: "the target is namespaced"},
+			WriterController:       {Level: LevelConditional, When: "the target is namespaced"},
+			WriterPAM:              {Level: LevelConditional, When: "the target is namespaced", NotWhen: CondPAMPathNotRead, Format: "k8s_namespace"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3013,11 +3299,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The object's kind. Not part of objectRef; never a substitute for resource.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3039,11 +3326,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The uid of the object written, as the authority returned it; for a controller, of the object it wrote or acted on. A request row's object_ref.uid is the join key to the reconciles it caused, whose controller rows carry it as krateo.audit.cause_ref.uid.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "a successful, non-dry-run write, unless krateo.audit.no_change says nothing was written", NotWhen: CondNoChange},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelConditional, When: "a successful, non-dry-run write"},
-			WriterController: {Level: LevelConditional, When: "the object is known"},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "a successful, non-dry-run write, unless krateo.audit.no_change says nothing was written", NotWhen: CondNoChange},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelConditional, When: "a successful, non-dry-run write"},
+			WriterController:       {Level: LevelConditional, When: "the object is known"},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3065,11 +3353,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The resourceVersion the authority returned for the write, or the one a controller read.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "a successful, non-dry-run write that is not a DELETE"},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelConditional, When: "a successful, non-dry-run write that is not a DELETE"},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "a successful, non-dry-run write that is not a DELETE"},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelConditional, When: "a successful, non-dry-run write that is not a DELETE"},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3091,11 +3380,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The generation the authority returned for the write, or the one a controller acted on.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "a successful, non-dry-run write that is not a DELETE"},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelConditional, When: "a successful, non-dry-run write that is not a DELETE"},
-			WriterController: {Level: LevelConditional, When: "the controller acted on a generation"},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "a successful, non-dry-run write that is not a DELETE"},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelConditional, When: "a successful, non-dry-run write that is not a DELETE"},
+			WriterController:       {Level: LevelConditional, When: "the controller acted on a generation"},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3117,11 +3407,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The tamper-evidence anchor of a write that creates or replaces content: c1:<the lowercase hex SHA-256 of the object's canonical content, form c1> (audit.ContentSHA256, docs/schema.md), computed by the writer from the request body it sends. A later change of the form is c2, so a stored hash is always read with the form that made it. Never on a credential-bearing target: a hash of low-entropy secret data can be guessed offline.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3143,11 +3434,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The API group of the object the controller reconciled. Omitted for the core group.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelConditional, When: "the reconciled object is outside the core group"},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the reconciled object is outside the core group"},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3169,11 +3461,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The API version of the object the controller reconciled.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelConditional, When: "the record names a reconciled object", Check: CondCaused},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the record names a reconciled object", Check: CondCaused},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3195,11 +3488,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The resource, the plural, of the object the controller reconciled.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelConditional, When: "the record names a reconciled object", Check: CondCaused},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the record names a reconciled object", Check: CondCaused},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3221,11 +3515,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The namespace of the object the controller reconciled.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelConditional, When: "the reconciled object is namespaced"},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the reconciled object is namespaced"},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3247,11 +3542,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The name of the object the controller reconciled.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelConditional, When: "the record names a reconciled object", Check: CondCaused},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the record names a reconciled object", Check: CondCaused},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3273,11 +3569,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The uid of the object the controller reconciled, as it read it. Joins the row to the request whose write it reconciled (that row's krateo.audit.object_ref.uid).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelConditional, When: "the record names a reconciled object", Check: CondCaused},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the record names a reconciled object", Check: CondCaused},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3299,11 +3596,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The generation of the object the controller reconciled, the one this reconcile acted on. With cause_ref.uid, joins the row to the request that wrote that generation (that row's krateo.audit.object_ref.generation).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelConditional, When: "the reconciled object has a generation (every custom resource has one)"},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the reconciled object has a generation (every custom resource has one)"},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3325,11 +3623,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The external endpoint the action was sent to, host[:port] only.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the target is an external endpoint (neither a Kubernetes object nor a non-resource path)"},
-			WriterGateway:    {Level: LevelRequired},
-			WriterAction:     {Level: LevelConditional, When: "the target is not a Kubernetes object"},
-			WriterController: {Level: LevelConditional, When: "the controller wrote to an external endpoint"},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the target is an external endpoint (neither a Kubernetes object nor a non-resource path)"},
+			WriterGateway:          {Level: LevelRequired},
+			WriterAction:           {Level: LevelConditional, When: "the target is not a Kubernetes object"},
+			WriterController:       {Level: LevelConditional, When: "the controller wrote to an external endpoint"},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3351,11 +3650,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The path of a route the writer served that names no Kubernetes object and no external endpoint (a non-resource path, as the apiserver calls it), e.g. snowplow's /debug/shadow-parity. The request writer's third target form: never beside object_ref or server.address. No query. The pam writer (v0.19.0) writes it on every record, as the path it served, beside the object that path names: its target is at least one of the two. A pam writer records the path it sends to the Kubernetes API server; a proxy served under a prefix removes its own prefix before recording. The checker's tolerance of a leading prefix is a courtesy for consistency checking, not a control: a prefix that itself contains an api or apis segment defeats it. The checker refuses records that contradict themselves; it cannot know what really happened, and a writer that records a false path is outside what a schema can catch.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelRequired, NotWhen: CondPAMPathContradicts, Format: "printable_text"},
+			WriterRequest:          {Level: LevelOptional, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelRequired, NotWhen: CondPAMPathContradicts, Format: "printable_text"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3377,11 +3677,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The namespace of the endpointRef a RESTAction stage named when it dialled an external endpoint (server.address). It names the Endpoint reference, never credential data. Optional: whether the stage named an endpointRef is not visible on the record.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3403,11 +3704,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The name of the endpointRef (its Secret) a RESTAction stage named when it dialled an external endpoint (server.address). Never a per-user clientconfig Secret's name: that name embeds a username, so Check refuses it (format endpoint_ref_name) and Emit never writes it. A refusal of such a reference (per_user_credential_ref) names none. Optional, as for the namespace.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3429,11 +3731,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The path and query the writer received (Kubernetes requestURI). Never a scheme or host. Not on a summary of repeated attempts (v0.26.0), which stands for attempts that each had their own.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelConditional, When: "the gateway proves no credential reaches the URI"},
-			WriterAction:     {Level: LevelConditional, When: "the action was a received request"},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelConditional, When: "the gateway proves no credential reaches the URI"},
+			WriterAction:           {Level: LevelConditional, When: "the action was a received request"},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3455,11 +3758,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "Kubernetes sourceIPs: forwarded entries, then the TCP peer. Only the last entry is established by the writer, and it is the peer the writer saw, which may be a proxy or a load balancer, not the client. The earlier entries are claims made by whoever forwarded the request. For the address of the client, see krateo.request.client_address. From the collector otel-collector-daemonset 0.1.59 (v0.27.0) a visitor's address is shortened, except for sign-ins, refusals and administrators' actions: an entry may then be a NETWORK, such as 203.0.113.0/24 or 2001:db8:1::/48, and not an exact address. A network says that the request came from somewhere in it, never from which address: it is not the client's address and must not be read as one. An entry is an address or a network in canonical form (format ip_address_or_network, no host bits set); the schema attaches no format to the key for the request, gateway and action writers, so any text they already wrote stays valid, and a reader tells an entry that holds a network by the `/`. krateo.request.client_address stays ONE exact address: a network is refused there (canonical_ip_address).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelRequired},
-			WriterAction:     {Level: LevelConditional, When: "the action was a received request"},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelRequired, Markable: true, Format: "ip_address"},
+			WriterRequest:          {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelRequired},
+			WriterAction:           {Level: LevelConditional, When: "the action was a received request"},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelRequired, Markable: true, Format: "ip_address"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3479,13 +3783,14 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The address of the client that made the request, as established by a trusted edge in front of the writer. A writer sets it only when that edge vouches for it (for example a gateway that knows which proxies it trusts), and leaves it out otherwise: its absence means \"not established\", and is no gap, so there is no marker and no condition. It must never be filled from a header that a client can write. Exactly one bare IPv4 or IPv6 address (format canonical_ip_address): no port, no zone, no brackets; an IPv4-mapped IPv6 address is written as plain IPv4 and an IPv6 address in its canonical short form. It is not identity of a person's account and never a policy key, but an address can be personal data, so it is handled as identity data, kept out of spans and ordinary logs, like krateo.request.source_ips. Optional.",
+		Description:    "The address of the client that made the request, as established by a trusted edge in front of the writer. A writer sets it only when that edge vouches for it (for example a gateway that knows which proxies it trusts), and leaves it out otherwise: its absence means \"not established\", and is no gap, so there is no marker and no condition. It must never be filled from a header that a client can write. Exactly one bare IPv4 or IPv6 address (format canonical_ip_address): no port, no zone, no brackets; an IPv4-mapped IPv6 address is written as plain IPv4 and an IPv6 address in its canonical short form. It is not identity of a person's account and never a policy key, but an address can be personal data, so it is handled as identity data, kept out of spans and ordinary logs, like krateo.request.source_ips. Optional. The identity_provider writer (v0.27.0) writes the address the provider itself saw for the person, when it recorded one: ONE exact address, never a network (a network is a value of krateo.request.source_ips only).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelOptional},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelOptional},
+			WriterRequest:          {Level: LevelOptional, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelOptional},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelOptional},
+			WriterIdentityProvider: {Level: LevelOptional},
 		},
 	},
 	{
@@ -3507,11 +3812,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The User-Agent header, cut at 1024 bytes with ...TRUNCATED, as the apiserver does.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the header was sent", NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelConditional, When: "the header was sent"},
-			WriterAction:     {Level: LevelConditional, When: "the header was sent"},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the header was sent", Format: "printable_text"},
+			WriterRequest:          {Level: LevelConditional, When: "the header was sent", NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelConditional, When: "the header was sent"},
+			WriterAction:           {Level: LevelConditional, When: "the header was sent"},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "the header was sent", Format: "printable_text"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3533,11 +3839,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "When the request was received (Kubernetes requestReceivedTimestamp), Unix nanoseconds.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelOptional},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelRequired, Markable: true, Min: minOf(1)},
+			WriterRequest:          {Level: LevelOptional, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelOptional},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelRequired, Markable: true, Min: minOf(1)},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3559,11 +3866,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The business/session correlation id from W3C baggage. A correlation key a client can set: never identity, never a policy key. The pam writer (v0.19.0) writes it as the gateway writer does, and it is not the stream id (krateo.audit.pam.session_id). Of format session_id (v0.11.0): a writer refuses an inbound value of any other shape, with audit.ValidSessionID, before writing it. Emit never writes an invalid one. The request writer must establish a valid id (keep a valid inbound one or mint one): with none on ctx, Emit omits the key and marks it session. For the gateway and action writers a malformed client value is refused input, not a gap: it is omitted plainly, with no marker.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, Markable: true, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelConditional, When: "inbound baggage carries a session_id-formatted value"},
-			WriterAction:     {Level: LevelConditional, When: "inbound baggage carries a session_id-formatted value"},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "inbound baggage carries a session_id-formatted value"},
+			WriterRequest:          {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, Markable: true, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelConditional, When: "inbound baggage carries a session_id-formatted value"},
+			WriterAction:           {Level: LevelConditional, When: "inbound baggage carries a session_id-formatted value"},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "inbound baggage carries a session_id-formatted value"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3585,11 +3893,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The namespace of the RESTAction whose stage performed the action.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "a RESTAction stage record"},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "a RESTAction stage record"},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3611,11 +3920,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The name of the RESTAction whose stage performed the action.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "a RESTAction stage record"},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "a RESTAction stage record"},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3637,11 +3947,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The api[] stage of the RESTAction that performed the action.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "a RESTAction stage record"},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "a RESTAction stage record"},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3663,11 +3974,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The comma-separated markers of the facts this record lacks, in a fixed order. A gap is recorded, never hidden.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record has a gap"},
-			WriterGateway:    {Level: LevelConditional, When: "the record has a gap"},
-			WriterAction:     {Level: LevelConditional, When: "the record has a gap"},
-			WriterController: {Level: LevelConditional, When: "the record has a gap"},
-			WriterPAM:        {Level: LevelConditional, When: "the record has a gap"},
+			WriterRequest:          {Level: LevelConditional, When: "the record has a gap"},
+			WriterGateway:          {Level: LevelConditional, When: "the record has a gap"},
+			WriterAction:           {Level: LevelConditional, When: "the record has a gap"},
+			WriterController:       {Level: LevelConditional, When: "the record has a gap"},
+			WriterPAM:              {Level: LevelConditional, When: "the record has a gap"},
+			WriterIdentityProvider: {Level: LevelConditional, When: "the record has a gap"},
 		},
 	},
 	{
@@ -3689,11 +4001,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "true when the record was emitted with no valid span on its context, so it carries no TraceId.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "no span on the context"},
-			WriterGateway:    {Level: LevelConditional, When: "no span on the context"},
-			WriterAction:     {Level: LevelConditional, When: "no span on the context"},
-			WriterController: {Level: LevelConditional, When: "no span on the context"},
-			WriterPAM:        {Level: LevelConditional, When: "no span on the context"},
+			WriterRequest:          {Level: LevelConditional, When: "no span on the context"},
+			WriterGateway:          {Level: LevelConditional, When: "no span on the context"},
+			WriterAction:           {Level: LevelConditional, When: "no span on the context"},
+			WriterController:       {Level: LevelConditional, When: "no span on the context"},
+			WriterPAM:              {Level: LevelConditional, When: "no span on the context"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3715,11 +4028,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The gateway route the request matched (gateway configuration).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelRequired},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelRequired},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3741,11 +4055,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The MCP tool name of an MCP hop.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelConditional, When: "an MCP hop"},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelConditional, When: "an MCP hop"},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3767,11 +4082,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The client-controlled x-kagent-host header, recorded as an assertion. Never an actor identity, never a policy key.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelConditional, When: "the header was present"},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelConditional, When: "the header was present"},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3793,11 +4109,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The client that sent the provenance header.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record carries client provenance", Check: CondClientProvenance, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelConditional, When: "the record carries client provenance", Check: CondClientProvenance},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the record carries client provenance", Check: CondClientProvenance, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the record carries client provenance", Check: CondClientProvenance},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3819,11 +4136,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The Agentiko session the write was made in, for an agent-initiated write: at most 128 of [A-Za-z0-9_-]. An agent's prompt is traced through it in Agentiko's own store; no prompt text is carried.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3845,11 +4163,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "One press of the portal's confirm gate, a lowercase UUID: every write of one confirmed set carries the same id.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3871,11 +4190,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "How many writes the confirmed set holds.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3897,11 +4217,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "true when any write of the confirmed set is irreversible.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3923,11 +4244,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The lowercase hex SHA-256 of the canonical confirmed set (snowplow#1333): the blast radius the person confirmed, not its diffs.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3949,11 +4271,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "krateo.audit.client.confirmed_set.count",
 		Description:    "The index of this write in the confirmed set, from 0.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the record names a confirmed set", Check: CondConfirmedSet},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -3975,11 +4298,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "When the client says the person confirmed, an RFC 3339 timestamp from the browser's clock. Never the event time.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4001,11 +4325,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The writer rejected the client's provenance header, and why: the header was too long, not base64url JSON, of another version, or broke the closed schema. The write itself still ran. The record then carries no other client key.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, NotWhen: CondRepeated},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4027,11 +4352,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The id the writer minted for the request, one per request (not the gateway's own request id: gateway correlation goes through trace context, and a client-settable value could collide and make a reader drop a real record). It is stable across the writer's export retries of the record, so a reader can drop a duplicate, and the open record and the close record of one stream (or watch) share it. Of format opaque_id. Never identity, never a policy key. pam's (v0.19.0) and, from v0.25.0, the action and controller writers' when a record carries a record_phase: the intent and the result of one change share it, and so do every record of one change that has several (a group deleted with its people in it). The library mints it (audit.NewRequestID, and Emit when a record has a phase and no id); a writer never takes it from the client.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelConditional, When: "the record carries a record_phase", Check: CondPhasePresent},
-			WriterController: {Level: LevelConditional, When: "the record carries a record_phase", Check: CondPhasePresent},
-			WriterPAM:        {Level: LevelRequired},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the record carries a record_phase", Check: CondPhasePresent},
+			WriterController:       {Level: LevelConditional, When: "the record carries a record_phase", Check: CondPhasePresent},
+			WriterPAM:              {Level: LevelRequired},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4053,11 +4379,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "Which record of a request this is: request, the one record of a request that is not a stream; open, the first record of a watch or a stream, written when it starts; close, the last, written when it ends. The closed set is per krateo.action: pam.request writes request, pam.stream writes open or close, pam.replay writes request. A value the record's action does not declare is reported as bad-enum, and any other action as not-for-action, which is also how Check refuses an action pam does not declare. pam's (v0.19.0). From v0.25.0 the action and controller writers carry the two phases of a change: intent, written before the change is made and with no krateo.audit.outcome, and result, written after it, with the outcome (success, failure, denied, or unknown when the call was sent and no answer came). The two share krateo.audit.request_id. A refusal made before anything was done is one record: result, outcome denied, no intent. The action writer's group actions (group.create, group.describe, group.delete, membership.join, membership.leave) must carry a phase. The controller writer's phase is optional on any action, so a record without one stays valid: a controller that writes the two phases (its retention deletes included) writes both.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelConditional, When: "the action is one of the group actions", Check: CondGroupAction, ActionValues: map[string][]string{"group.create": {"intent", "result"}, "group.delete": {"intent", "result"}, "group.describe": {"intent", "result"}, "membership.join": {"intent", "result"}, "membership.leave": {"intent", "result"}}},
-			WriterController: {Level: LevelOptional, Values: []string{"intent", "result"}},
-			WriterPAM:        {Level: LevelRequired, NotWhen: CondPAMDeniedClose, ActionValues: map[string][]string{"pam.replay": {"request"}, "pam.request": {"request"}, "pam.stream": {"open", "close"}}},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is one of the group actions", Check: CondGroupAction, ActionValues: map[string][]string{"group.create": {"intent", "result"}, "group.delete": {"intent", "result"}, "group.describe": {"intent", "result"}, "membership.join": {"intent", "result"}, "membership.leave": {"intent", "result"}}},
+			WriterController:       {Level: LevelOptional, Values: []string{"intent", "result"}},
+			WriterPAM:              {Level: LevelRequired, NotWhen: CondPAMDeniedClose, ActionValues: map[string][]string{"pam.replay": {"request"}, "pam.request": {"request"}, "pam.stream": {"open", "close"}}},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4079,11 +4406,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "How long the request took, in milliseconds: for a request, from receipt to the last byte answered; for a stream or a watch, from open to close. Written on the request and the close record, never on the open record, which has not ended. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the record is a request or a close", Check: CondPAMTimed},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "the record is a request or a close", Check: CondPAMTimed},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4105,11 +4433,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The id of the exec, attach or port-forward stream. Required on both records of a recorded pam.stream and on a served pam.replay, where it names the session that was fetched; a refused or failed replay may name it too, and anywhere else it is refused. Omitted and marked stream_id when the writer cannot give it. Not session.id, which is the W3C baggage correlation id and stays what it was. An opaque id: presenting it reads nothing, as a replay is a new request that is authorised on its own. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the record is a recorded stream's or a served replay's", Check: CondPAMSessionRequired, Markable: true},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "the record is a recorded stream's or a served replay's", Check: CondPAMSessionRequired, Markable: true},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4131,11 +4460,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The grant the verified token names. On an answered record that grant authorised the call, when the identity it came with was given by a grant. On a denied record it is the grant the token named, which may be unapproved, revoked or missing; it is never written on a denial whose reason is grant_claim_invalid, audience_missing or audience_mismatch (grant_unread: the refusal came before the token named a grant), and is unconstrained on delegation_refused and subject_invalid. Identity: a grant's name is chosen by people and can carry a person's name, so it stays out of spans and ordinary log lines. Presenting it grants nothing, because access needs authn's step-up token and the client certificate is held in a Secret only the proxy reads. Absent when the identity did not come from a grant. pam's only (v0.19.0; on a denied record, v0.23.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the apiserver answered (the grant authorised it); on a denied record the key is optional and names the grant the token named", Check: CondPAMAnswered, Markable: true},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "the apiserver answered (the grant authorised it); on a denied record the key is optional and names the grant the token named", Check: CondPAMAnswered, Markable: true},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4157,11 +4487,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The opaque key of the stored recording of a session, of the form sessions/yyyy/mm/dd/<uuid>.cast (an exec or attach recording) or .pfwd (a port-forward recording). It carries no principal, namespace or pod name. Written on the close record of a recorded stream and on a served pam.replay; absent when the capture failed and nothing was stored, and on a refused or failed replay. Its extension fits the record's subresource (.cast for exec and attach, .pfwd for port-forward). A writer that stored a recording and cannot name it omits the key and names content_object_key in krateo.audit.incomplete. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "a recording was stored (content.capture complete or terminated_at_cap), or the record is a replay", Check: CondPAMObjectStored, Markable: true, OnlyWhen: CondPAMObjectStored},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "a recording was stored (content.capture complete or terminated_at_cap), or the record is a replay", Check: CondPAMObjectStored, Markable: true, OnlyWhen: CondPAMObjectStored},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4183,11 +4514,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The lowercase hex SHA-256 of the final stored bytes of the session recording, written only after the store's locked commit, so it is the hash of what is kept. It is the recording's hash, not krateo.audit.object_ref.content_sha256, which hashes the Kubernetes object a write creates or replaces. Written on the close record of a recorded stream, and absent when nothing was stored. A writer that stored a recording and cannot give its hash omits the key and names content_hash in krateo.audit.incomplete. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "a recording was stored (content.capture complete or terminated_at_cap)", Check: CondPAMCaptureStored, Markable: true, OnlyWhen: CondPAMCaptureStored, NotWhen: CondPAMNullDigest},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "a recording was stored (content.capture complete or terminated_at_cap)", Check: CondPAMCaptureStored, Markable: true, OnlyWhen: CondPAMCaptureStored, NotWhen: CondPAMNullDigest},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4209,11 +4541,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The bytes the caller sent on the stream's stdin, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the recording of an exec or attach stream was stored", Check: CondPAMStdioStored},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "the recording of an exec or attach stream was stored", Check: CondPAMStdioStored},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4235,11 +4568,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The bytes the stream sent on stdout, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the recording of an exec or attach stream was stored", Check: CondPAMStdioStored},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "the recording of an exec or attach stream was stored", Check: CondPAMStdioStored},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4261,11 +4595,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The bytes the stream sent on stderr, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the recording of an exec or attach stream was stored", Check: CondPAMStdioStored},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "the recording of an exec or attach stream was stored", Check: CondPAMStdioStored},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4287,11 +4622,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The bytes a port-forward stream carried, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the recording of a port-forward stream was stored", Check: CondPAMForwardStored},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "the recording of a port-forward stream was stored", Check: CondPAMForwardStored},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4313,11 +4649,363 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "How the capture of the session ended: complete, the whole session was recorded; terminated_at_cap, the session was TERMINATED by the proxy when it reached the recording's size cap, so the recording is the session up to that point and the session did not go on; failed, the recording could not be stored. On the close record of a pam.stream. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelNotApplicable},
-			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelNotApplicable},
-			WriterController: {Level: LevelNotApplicable},
-			WriterPAM:        {Level: LevelConditional, When: "the record closes a recorded stream", Check: CondPAMRecordedStream},
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelConditional, When: "the record closes a recorded stream", Check: CondPAMRecordedStream},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeySourceEventID,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The identity provider's own id of the event, as it holds it (the primary key of its event store: a UUID with one provider; the format stays opaque_id for another). Two records with the same krateo.audit.identity_provider.realm and the same id are the SAME event, a reader that fetched it twice: a duplicate is not refused here (the library has no memory) and readers count distinct ids. identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelRequired, Format: "opaque_id"},
+		},
+	},
+	{
+		Name:           KeySourceEventType,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The provider's own type of the event, such as LOGIN_ERROR, exactly as it names it (1 to 64 of A-Z, 0-9 and _, starting with a letter: format upper_token), so that nothing is lost in the translation to krateo.action. identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelRequired, Format: "upper_token"},
+		},
+	},
+	{
+		Name:           KeyIdentityProviderRealm,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The realm or directory of the identity provider the event belongs to, 1 to 128 printable characters and no ? (format realm_name). identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelRequired, Format: "realm_name"},
+		},
+	},
+	{
+		Name:           KeyIdentityProviderActorRealm,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The realm the ACTOR belongs to, when it is not the realm of the event (an administrator of the management realm acting on another realm). Absent when both are the same (format realm_name). identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelOptional, Format: "realm_name"},
+		},
+	},
+	{
+		Name:           KeyIdentityProviderClientID,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The application the person used, as the provider names it, when the event names one. Required when an actor is known and its class could not be established (the record is marked actor_class): the application is then what still tells who it was. identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelConditional, When: "an actor is known but its class could not be established; otherwise, when the event names one", Check: CondIDPActorUnclassified, Format: "printable_text"},
+		},
+	},
+	{
+		Name:           KeyIdentityProviderBroker,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The alias of the outside identity provider that vouched for the person, when the sign-in was brokered. identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelConditional, When: "the sign-in was brokered", Format: "printable_text"},
+		},
+	},
+	{
+		Name:           KeyIdentityProviderErrorCode,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The provider's own code for why an event was refused or failed (1 to 64 of a-z, 0-9 and _, starting with a letter: format error_code), exactly as the provider gives it. Required when krateo.audit.outcome is not success, and forbidden on a success. identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelConditional, When: "the outcome is not success", Check: CondNotSucceeded, OnlyWhen: CondNotSucceeded, Format: "error_code"},
+		},
+	},
+	{
+		Name:           KeyIdentityProviderResourceType,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The kind of resource an administrator acted on, as the provider names it (USER, GROUP, CLIENT; format upper_token). Required on idp.admin.*, forbidden elsewhere. identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelConditional, When: "the action is an administrator action", Check: CondIDPAdmin, OnlyWhen: CondIDPAdmin, Format: "upper_token"},
+		},
+	},
+	{
+		Name:           KeyIdentityProviderResourcePath,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The path of the resource an administrator acted on, as the provider gives it, without a query or a fragment: at most 1024 printable characters, no ?, no # and no line break (format resource_path). A segment may be a name an administrator chose (roles/<name>, an alias). Required on idp.admin.*, forbidden elsewhere. identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelConditional, When: "the action is an administrator action", Check: CondIDPAdmin, OnlyWhen: CondIDPAdmin, Format: "resource_path"},
+		},
+	},
+	{
+		Name:           KeyUserID,
+		Type:           TypeString,
+		Semconv:        "development",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       true,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The identity provider's own, unchanging id of the ACTOR, when it is known. For an account of the platform's own identity provider, it is the same value as the third element of authn's krateo.audit.identity.claim, so that the two can be matched; they are never matched by name. Identity data: kept out of spans and ordinary logs. Forbidden on idp.account.reset_requested, which has no actor. identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelOptional, NotWhen: CondIDPNoActor, Format: "printable_text"},
+		},
+	},
+	{
+		Name:           KeyCredentialType,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"password", "otp", "webauthn", "webauthn-passwordless", "recovery-authn-codes", "other"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "What kind of credential an account action set or removed: password, otp, webauthn, webauthn-passwordless, recovery-authn-codes or other (a closed set: anything the reader does not know is other). Required when idp.account.credential_set or idp.account.credential_removed succeeded, optional when it did not, and forbidden on any other action. identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelConditional, When: "a credential action succeeded", Check: CondIDPCredentialSucceeded, OnlyWhen: CondIDPCredential},
+		},
+	},
+	{
+		Name:           KeyChangedFields,
+		Type:           TypeStringSlice,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The NAMES of the fields of an account that a profile change touched, never a value: sorted, with no repeated name, at most 32, each of format field_name (no =, no :, no @, no space), so a name=value pair or an e-mail address cannot pass; the reader forms the names, and an e-mail address appears as the name email. Required on idp.account.profile_changed, forbidden elsewhere. identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelConditional, When: "the action is idp.account.profile_changed", Check: CondIDPProfileChanged, OnlyWhen: CondIDPProfileChanged, Format: "field_name"},
+		},
+	},
+	{
+		Name:           KeyRequiredActions,
+		Type:           TypeStringSlice,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The actions a person is asked to take, from the provider's own names (UPDATE_PASSWORD; format required_action), sorted with no repeated name, at most 32. Only on idp.account.setup_link_used. identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelOptional, OnlyWhen: CondIDPSetupLink, Format: "required_action"},
 		},
 	},
 	{
@@ -4331,7 +5019,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.outcome",
 		DualWrite:      true,
-		NoDualWrite:    []Writer{WriterPAM},
+		NoDualWrite:    []Writer{WriterIdentityProvider, WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -4339,11 +5027,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The v0.3 name of krateo.audit.outcome.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelOptional},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelOptional},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4357,7 +5046,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "user.name",
 		DualWrite:      false,
-		NoDualWrite:    []Writer{WriterPAM},
+		NoDualWrite:    []Writer{WriterIdentityProvider, WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -4365,11 +5054,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The v0.3 copy of user.name; deprecated in semconv. Written only by a writer that writes it today (snowplow; a library caller that sets Event.EndUserID): Emit never adds it.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelOptional},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelOptional},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4383,7 +5073,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.api_group",
 		DualWrite:      true,
-		NoDualWrite:    []Writer{WriterPAM},
+		NoDualWrite:    []Writer{WriterIdentityProvider, WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -4391,11 +5081,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The v0.3 name of krateo.audit.object_ref.api_group.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4409,7 +5100,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.api_version",
 		DualWrite:      true,
-		NoDualWrite:    []Writer{WriterPAM},
+		NoDualWrite:    []Writer{WriterIdentityProvider, WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -4417,11 +5108,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The v0.3 name of krateo.audit.object_ref.api_version.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4435,7 +5127,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.resource",
 		DualWrite:      true,
-		NoDualWrite:    []Writer{WriterPAM},
+		NoDualWrite:    []Writer{WriterIdentityProvider, WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -4443,11 +5135,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The v0.3 name of krateo.audit.object_ref.resource.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4461,7 +5154,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.subresource",
 		DualWrite:      true,
-		NoDualWrite:    []Writer{WriterPAM},
+		NoDualWrite:    []Writer{WriterIdentityProvider, WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -4469,11 +5162,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The v0.3 name of krateo.audit.object_ref.subresource.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4487,7 +5181,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.kind",
 		DualWrite:      true,
-		NoDualWrite:    []Writer{WriterPAM},
+		NoDualWrite:    []Writer{WriterIdentityProvider, WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -4495,11 +5189,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The v0.3 name of krateo.audit.object_ref.kind.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4513,7 +5208,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.name",
 		DualWrite:      true,
-		NoDualWrite:    []Writer{WriterPAM},
+		NoDualWrite:    []Writer{WriterIdentityProvider, WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -4521,11 +5216,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The v0.3 name of krateo.audit.object_ref.name.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4539,7 +5235,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.uid",
 		DualWrite:      true,
-		NoDualWrite:    []Writer{WriterPAM},
+		NoDualWrite:    []Writer{WriterIdentityProvider, WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -4547,11 +5243,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The v0.3 name of krateo.audit.object_ref.uid.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4565,7 +5262,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.generation",
 		DualWrite:      true,
-		NoDualWrite:    []Writer{WriterPAM},
+		NoDualWrite:    []Writer{WriterIdentityProvider, WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -4573,11 +5270,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The v0.3 name of krateo.audit.object_ref.generation.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
@@ -4591,7 +5289,7 @@ var schemaKeys = []KeySpec{
 		Asserted:       false,
 		ReplacedBy:     "krateo.audit.object_ref.resource_version",
 		DualWrite:      true,
-		NoDualWrite:    []Writer{WriterPAM},
+		NoDualWrite:    []Writer{WriterIdentityProvider, WriterPAM},
 		OnlyWhen:       "",
 		NotWhen:        "",
 		CredentialFree: false,
@@ -4599,11 +5297,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The v0.3 name of krateo.audit.object_ref.resource_version.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
-			WriterGateway:    {Level: LevelNotEstablished},
-			WriterAction:     {Level: LevelOptional},
-			WriterController: {Level: LevelOptional},
-			WriterPAM:        {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 }

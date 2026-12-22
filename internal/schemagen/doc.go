@@ -529,6 +529,20 @@ type actionLiteral struct {
 // a per-action closed set declares in schema/v1.yaml must be registered here,
 // under the writer that declares it (TestActionLiterals_RegistryNamesEveryDeclaredAction).
 var actionLiterals = []actionLiteral{
+	// The identity_provider writer (v0.27.0): an event an identity provider recorded itself, fetched by a reader.
+	{"identity_provider", "idp.signin", "a person signed in, or tried to (denied: the provider refused, a wrong password for example; failure: something was tried and did not work)"},
+	{"identity_provider", "idp.signout", "a person signed out"},
+	{"identity_provider", "idp.account.credential_set", "a credential of an account was set or changed (krateo.audit.credential.type says which kind, on success)"},
+	{"identity_provider", "idp.account.credential_removed", "a credential of an account was removed"},
+	{"identity_provider", "idp.account.reset_requested", "a reset of an account's credential was asked for; anybody can ask, so the record has no actor (no user.name, user.id or actor_class)"},
+	{"identity_provider", "idp.account.email_changed", "the e-mail address of an account was changed; neither the old nor the new address is in the record"},
+	{"identity_provider", "idp.account.email_verified", "the e-mail address of an account was verified"},
+	{"identity_provider", "idp.account.profile_changed", "the profile of an account was changed; krateo.audit.changed_fields names the fields, never a value"},
+	{"identity_provider", "idp.account.setup_link_used", "a person used a link to set an account up (krateo.audit.required_actions says what they were asked to do)"},
+	{"identity_provider", "idp.admin.create", "an administrator created a resource of the provider (the resource type and path say which)"},
+	{"identity_provider", "idp.admin.update", "an administrator updated a resource of the provider"},
+	{"identity_provider", "idp.admin.delete", "an administrator deleted a resource of the provider"},
+	{"identity_provider", "idp.admin.action", "an administrator ran an action on a resource of the provider that is not a create, an update or a delete"},
 	{"controller", "helm.install", "helm installs a release that does not exist yet (cdc's Create, no release)"},
 	{"controller", "helm.upgrade", "helm upgrades an existing release (cdc's Create, a release exists)"},
 	{"controller", "helm.reconcile", "helm reconciles a release to its desired state: Observe's self-heal or Update, through plumbing's Reconcile, a three-way merge that patches drift and prunes children"},
@@ -590,6 +604,13 @@ func actionReaders(s *schema) string {
 			rules = append(rules, "`"+k.Name+"` on `"+strings.Join(actions, "`, `")+"`")
 		}
 	}
+	// A writer's own closed list of actions (v0.27.0): Check reports any other
+	// action of that writer as bad-enum.
+	for _, w := range s.Writers {
+		if len(w.Actions) > 0 {
+			rules = append(rules, "the closed list of the `"+w.ID+"` writer's own actions: `"+strings.Join(w.Actions, "`, `")+"`")
+		}
+	}
 	switch len(rules) {
 	case 0:
 		return "No rule reads it."
@@ -606,7 +627,8 @@ func actionLiteralsDoc(s *schema) string {
 ## ` + "`krateo.action`" + ` literals
 
 ` + "`krateo.action`" + ` is the emit site's own literal. Schema v1 does not enforce
-its values: ` + "`Check`" + ` accepts any non-empty literal.
+its values: ` + "`Check`" + ` accepts any non-empty literal, except on a writer
+with a closed list of actions of its own (v0.27.0).
 ` + actionReaders(s) + `
 The literals below are registered so that writers spell the same action the
 same way and readers can query by it. A writer registers a literal by adding

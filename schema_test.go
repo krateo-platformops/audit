@@ -34,6 +34,10 @@ func TestSchema_RequiredKeysPerWriter(t *testing.T) {
 			"krateo.action", "krateo.audit.verb", "http.request.method", "krateo.audit.outcome", "url.path",
 			"krateo.request.source_ips", "krateo.request.received_time_unix_nano", "krateo.audit.request_id",
 			"krateo.audit.record_phase"},
+		// v0.27.0: an event an identity provider recorded: the id, the type and
+		// the realm of the event, and no verb, method or target.
+		WriterIdentityProvider: {"event.name", "krateo.audit.schema_version", "krateo.action", "krateo.audit.outcome",
+			"krateo.audit.source_event.id", "krateo.audit.source_event.type", "krateo.audit.identity_provider.realm"},
 	}
 	for _, w := range Writers() {
 		var got []string
@@ -115,6 +119,13 @@ func TestSchema_Rulings(t *testing.T) {
 	// (a sign-in refused before any account was identified has none).
 	for _, w := range Writers() {
 		r := get(KeyUserName).Writers[w]
+		if w == WriterIdentityProvider {
+			// v0.27.0: the reader's lookup of user.id, optional, no marker of its own.
+			if r.Level != LevelOptional || r.Markable || r.NotWhen != CondIDPNoActor {
+				t.Errorf("user.name for %s = %+v, want optional, not markable, not on a record with no actor", w, r)
+			}
+			continue
+		}
 		if w == WriterRequest {
 			if r.Level != LevelConditional || r.Check != CondCallerRequired || !r.Markable || get(KeyUserName).Marker != "actor" {
 				t.Errorf("user.name for %s = %+v, want required when the caller is required (known, not optional), and markable as actor", w, r)
@@ -199,7 +210,9 @@ func TestSchema_IdentityAndAssertion(t *testing.T) {
 		"krateo.audit.approver.user.name", // the grant exchange: who approved a grant
 		"krateo.audit.membership.group",   // identity-lifecycle#100
 		"krateo.request.client_address",
-		"krateo.audit.affected_user.uid"} // v0.24.0: an address can be personal data
+		"krateo.audit.affected_user.uid",  // v0.24.0: an address can be personal data
+		"krateo.audit.reserved_for.claim", // v0.27.0: the account a name is reserved for
+		"user.id"}                         // v0.27.0: the identity provider's id of the actor
 	slices.Sort(identity)
 	slices.Sort(want)
 	if !slices.Equal(identity, want) {

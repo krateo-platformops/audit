@@ -105,6 +105,9 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyRepeatedCount:     attribute.Int64Value(4),
 	audit.KeyRepeatedFirstTime: attribute.Int64Value(1700000000000000000),
 	audit.KeyRepeatedLastTime:  attribute.Int64Value(1700000060000000000),
+	// authn's reserved names (v0.27.0): the account a name is for, and that nothing was written.
+	audit.KeyReservedForClaim: attribute.StringValue(`["oidc","https://idp.example.com/realms/krateo","00000000-0000-4000-8000-000000000001"]`),
+	audit.KeyNoChange:         attribute.BoolValue(true),
 	// the client's address, as a trusted edge established it (v0.24.0).
 	audit.KeyClientAddress: attribute.StringValue("203.0.113.7"),
 	// v0.19.0: the pam writer's keys. The phase is per action (richRow sets

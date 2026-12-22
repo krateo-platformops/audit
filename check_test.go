@@ -20,6 +20,8 @@ func baseRecord(w Writer) []attribute.KeyValue {
 	switch w {
 	case WriterPAM:
 		return pamRequestRecord()
+	case WriterIdentityProvider:
+		return idpRecord(ActionIDPSignin, OutcomeSuccess)
 	case WriterRequest:
 		return append(common,
 			attribute.String(KeyUserName, "alice"), attribute.String(KeyLegacyEndUserID, "alice"),

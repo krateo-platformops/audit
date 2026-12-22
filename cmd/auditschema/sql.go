@@ -97,9 +97,22 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondAudienceExchangeIssued: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionTokenExchange) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondUsernameReservation:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.UsernameReservationActions()) + ")",
 	audit.CondReservedForRequired: "(" + attr(audit.KeyAction) + " IN " + inList(audit.UsernameReservationActions()) + " AND (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
-		" OR startsWith(" + attr(audit.KeyDenialReason) + ", 'name_')))",
+		" OR " + attr(audit.KeyDenialReason) + " IN " + inList(nameReasons()) + "))",
 	audit.CondNoChangeAllowed: "(" + attr(audit.KeyAction) + " IN " + inList(audit.UsernameReservationActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondNoChange:        "(" + attr(audit.KeyNoChange) + " != '')",
+	// The identity_provider writer (v0.27.0).
+	audit.CondIDPSignin:              "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPSignin) + ")",
+	audit.CondIDPAccount:             "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAccountActions()) + ")",
+	audit.CondIDPCredential:          "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionIDPCredentialSet, audit.ActionIDPCredentialRemoved}) + ")",
+	audit.CondIDPCredentialSucceeded: "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionIDPCredentialSet, audit.ActionIDPCredentialRemoved}) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondIDPAccountSucceeded:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAccountActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondIDPProfileChanged:      "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPProfileChanged) + ")",
+	audit.CondIDPSetupLink:           "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPSetupLinkUsed) + ")",
+	audit.CondIDPAdmin:               "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAdminActions()) + ")",
+	audit.CondIDPNoActor:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPResetRequested) + ")",
+	audit.CondNotSucceeded:           "(" + attr(audit.KeyOutcome) + " != '' AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondIDPActorKnown:          "(" + attr(audit.KeyUserID) + " != '')",
+	audit.CondIDPActorUnclassified:   "(" + attr(audit.KeyUserID) + " != '' AND " + attr(audit.KeyActorClass) + " = '')",
 	audit.CondGrantExchangeApprover: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantExchange) + " AND (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
 		" OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonGrantNotApproved) + "))",
 }
@@ -148,6 +161,20 @@ const repeatedSQL = "arrayExists(k -> startsWith(k, 'krateo.audit.repeated.'), m
 // callerOptionalSQL is condition caller_optional: a refused exchange whose
 // subject token was not accepted.
 var callerOptionalSQL = "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.CallerOptionalReasons()) + " AND " + attr(audit.KeyAction) + " IN " + inList(audit.CallerOptionalActions()) + ")"
+
+// nameReasons are the request writer's denial reasons that start with name_:
+// the ones condition reserved_for_required reads as "the name is the point"
+// (Holds tests the prefix, and any other value of the key is bad-enum anyway).
+func nameReasons() []string {
+	spec, _ := audit.LookupKey(audit.KeyDenialReason)
+	var out []string
+	for _, v := range spec.Writers[audit.WriterRequest].Values {
+		if strings.HasPrefix(v, "name_") {
+			out = append(out, v)
+		}
+	}
+	return out
+}
 
 func attr(k string) string { return "LogAttributes[" + lit(k) + "]" }
 
@@ -268,8 +295,11 @@ func rulesSQL(w audit.Writer) string {
 		// A summary of repeated attempts names no target (v0.26.0).
 		noTarget += " AND NOT " + repeatedSQL
 	}
-	add("no_target", noTarget)
-	add("target_marked_incomplete", strings.Join(none, " AND ")+" AND "+marked(target.Marker))
+	if target.Writers[w] != audit.TargetNone {
+		// A writer whose records name no target (v0.27.0) has no target rule.
+		add("no_target", noTarget)
+		add("target_marked_incomplete", strings.Join(none, " AND ")+" AND "+marked(target.Marker))
+	}
 	if target.Writers[w] == audit.TargetExactlyOne {
 		add("two_targets", strings.Join(pairs, " OR "))
 	}

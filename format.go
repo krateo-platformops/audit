@@ -4,12 +4,17 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 )
+
+// resourcePathChars is the character rule of format resource_path: not a
+// control or format character (as printable_text), and not ? or #.
+var resourcePathChars = regexp.MustCompile(`^[^\x00-\x1f\x7f-\x9f\x{200b}-\x{200f}\x{2028}-\x{202e}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{feff}?#]+$`)
 
 // ValidFormat reports whether value is of format, as Check enforces it: one
 // of the formats schema/v1.yaml declares (the Format* constants). It is false
@@ -89,6 +94,12 @@ func formatRule(format string) (rule func(string) bool, ok bool) {
 			}
 			a, err := netip.ParseAddr(v)
 			return err == nil && a.Zone() == "" && !a.Is4In6() && a.String() == v
+		}, true
+	case FormatResourcePath:
+		// At most 1024 characters, which a pattern cannot count (RE2 repeats
+		// at most 1000).
+		return func(v string) bool {
+			return utf8.RuneCountInString(v) <= 1024 && resourcePathChars.MatchString(v)
 		}, true
 	case FormatTokenAudience:
 		return func(v string) bool { return validDNSSubdomain(v) || validHTTPSAudience(v) }, true

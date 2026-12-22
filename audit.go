@@ -358,6 +358,86 @@ type Event struct {
 	PAM PAM
 	// Content is the stored recording of a session, by reference.
 	Content Content
+
+	// The identity_provider writer's keys (v0.27.0): an event an identity
+	// provider recorded itself, fetched by a reader from the provider's own
+	// event store. A record of any other writer leaves them unset (Check
+	// reports one that sets them: not-for-writer). Emit never writes a value
+	// the schema refuses for the writer, as for pam: it omits it and marks the
+	// gap, and it does not sort, deduplicate or shorten a list.
+
+	// Time is the time the provider gave the event. For the identity_provider
+	// writer it is required, and it is the record's Timestamp (the observed
+	// time stays the time of the call). EmitChecked returns ErrTimeRequired for
+	// a zero time and ErrTimeInFuture for one more than MaxTimeSkew after the
+	// call, and in both cases nothing is written: a made-up time would be a
+	// wrong fact. There is no lower limit: the first fetch of a reader goes
+	// back as far as the provider keeps its events. For any other writer a set
+	// Time is ignored (the record has the time of the call) and EmitChecked
+	// returns ErrTimeNotForWriter.
+	Time time.Time
+	// UserID is the provider's own unchanging id of the actor, when known ->
+	// user.id. Identity data. Not on idp.account.reset_requested, which has no
+	// actor. Never a name: user.name is the reader's lookup of this id.
+	UserID string
+	// SourceEvent is the provider's own id and type of the event.
+	SourceEvent SourceEvent
+	// IdentityProvider is what the provider says about where the event
+	// happened and what it was about.
+	IdentityProvider IdentityProvider
+	// CredentialType is the kind of credential an account action set or
+	// removed -> krateo.audit.credential.type: one of the CredentialType*
+	// values. Required when idp.account.credential_set or credential_removed
+	// succeeded.
+	CredentialType string
+	// ChangedFields are the NAMES of the account fields a profile change
+	// touched -> krateo.audit.changed_fields, never a value: sorted, without a
+	// repeated name, at most 32, and a name that is an address or a name=value
+	// pair is refused. An e-mail address is the name "email".
+	ChangedFields []string
+	// RequiredActions are the actions a person is asked to take on
+	// idp.account.setup_link_used -> krateo.audit.required_actions, sorted,
+	// without a repeated name.
+	RequiredActions []string
+}
+
+// SourceEvent is the identity provider's own id and type of an event
+// (v0.27.0).
+type SourceEvent struct {
+	// ID is the provider's id of the event -> krateo.audit.source_event.id,
+	// format opaque_id. Two records of one realm with the same ID are the same
+	// event: the library has no memory and refuses neither.
+	ID string
+	// Type is the provider's type of the event ->
+	// krateo.audit.source_event.type, such as LOGIN_ERROR (format upper_token).
+	Type string
+}
+
+// IdentityProvider is where an identity provider's event happened and what it
+// was about (v0.27.0).
+type IdentityProvider struct {
+	// Realm is the realm or directory the event belongs to ->
+	// krateo.audit.identity_provider.realm.
+	Realm string
+	// ActorRealm is the actor's realm when it is not the event's ->
+	// krateo.audit.identity_provider.actor_realm.
+	ActorRealm string
+	// ClientID is the application the person used ->
+	// krateo.audit.identity_provider.client_id. Required when an actor is known
+	// and its class could not be established (the actor_class is marked).
+	ClientID string
+	// Broker is the alias of the outside provider that vouched for the person
+	// -> krateo.audit.identity_provider.broker.
+	Broker string
+	// ErrorCode is the provider's code for why the event was refused or failed
+	// -> krateo.audit.identity_provider.error_code. Required when the outcome is
+	// not success, and forbidden on a success.
+	ErrorCode string
+	// ResourceType and ResourcePath are what an administrator acted on ->
+	// krateo.audit.identity_provider.resource_type and resource_path. Required
+	// on idp.admin.*, forbidden elsewhere. A path has no query and no fragment.
+	ResourceType string
+	ResourcePath string
 }
 
 // PAM is the stream and the break-glass grant a pam record names (v0.19.0).
@@ -515,6 +595,10 @@ func New(logger log.Logger, opts ...Option) *Emitter {
 //     marker. A request writer puts a valid id on ctx first, as authn's
 //     request middleware does (it keeps a valid inbound id and mints one
 //     otherwise);
+//   - the one record it does not write is an identity_provider record whose
+//     Event.Time is zero or more than MaxTimeSkew in the future: a made-up
+//     time would be a wrong fact (EmitChecked returns ErrTimeRequired or
+//     ErrTimeInFuture; Emit says nothing);
 //   - it sets the LogRecord EventName and the event.name attribute, stamps
 //     krateo.audit.schema_version, writes the v0.3 keys beside their
 //     replacements (W1), and makes every string valid UTF-8 (Sanitize);
@@ -579,7 +663,19 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// The id of a change is the library's (v0.25.0), never the client's.
 		ev.RequestID = NewRequestID()
 	}
+	now := clock()
+	timeErr, write := timeError(e.writer, ev.Time, now)
+	if !write {
+		return timeErr
+	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
+	if e.writer == WriterIdentityProvider {
+		// The provider's event was no request of ours: it has no trace and no
+		// session, and Emit adds neither.
+		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool {
+			return kv.Key == KeyNoTraceContext || kv.Key == KeySessionID
+		})
+	}
 	if dry, ok := e.dryRun(ev, attrs); ok {
 		attrs = append(attrs, attribute.Bool(KeyDryRun, dry))
 	}
@@ -636,7 +732,7 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 			e.incomplete.Add(ctx, 1, metric.WithAttributes(attribute.String("marker", m)))
 		}
 	}
-	var result error
+	result := timeErr
 	if StrictEmit(e.writer) {
 		var bad []Violation
 		for _, v := range Check(e.writer, attrs) {
@@ -653,8 +749,11 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	}
 
 	var rec log.Record
-	now := time.Now()
-	rec.SetTimestamp(now)
+	at := now
+	if e.writer == WriterIdentityProvider {
+		at = ev.Time
+	}
+	rec.SetTimestamp(at)
 	rec.SetObservedTimestamp(now)
 	rec.SetEventName(EventName)
 	if StrictEmit(e.writer) {
@@ -711,6 +810,11 @@ func (e *Emitter) dryRun(ev Event, attrs []attribute.KeyValue) (value, write boo
 // Emitter's WithActor principal, else the Event's fields as given (a record
 // with no user.name, which Emit marks actor).
 func (e *Emitter) actorOf(ev Event) principal {
+	if e.writer == WriterIdentityProvider {
+		// The actor is the one the provider named, never the Emitter's own
+		// principal (the reader is not the actor), and it has no roles here.
+		return principal{name: ev.UserName, class: ev.ActorClass}
+	}
 	if ev.UserName == "" && (slices.Contains(callerUnknownReasons, ev.DenialReason) ||
 		slices.Contains(callerOptionalReasons, ev.DenialReason) && slices.Contains(callerOptionalActions, ev.Action)) {
 		// A sign-in refused before any account was identified (v0.26.0) has no
@@ -788,6 +892,19 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyImpersonatedUser, ev.ImpersonatedUser)
 	strs(KeyImpersonatedRoles, ev.ImpersonatedRoles)
 	add(KeyAffectedUser, ev.AffectedUser)
+	add(KeyUserID, ev.UserID)
+	add(KeySourceEventID, ev.SourceEvent.ID)
+	add(KeySourceEventType, ev.SourceEvent.Type)
+	add(KeyIdentityProviderRealm, ev.IdentityProvider.Realm)
+	add(KeyIdentityProviderActorRealm, ev.IdentityProvider.ActorRealm)
+	add(KeyIdentityProviderClientID, ev.IdentityProvider.ClientID)
+	add(KeyIdentityProviderBroker, ev.IdentityProvider.Broker)
+	add(KeyIdentityProviderErrorCode, ev.IdentityProvider.ErrorCode)
+	add(KeyIdentityProviderResourceType, ev.IdentityProvider.ResourceType)
+	add(KeyIdentityProviderResourcePath, ev.IdentityProvider.ResourcePath)
+	add(KeyCredentialType, ev.CredentialType)
+	strs(KeyChangedFields, ev.ChangedFields)
+	strs(KeyRequiredActions, ev.RequiredActions)
 	if ValidPolicyCode(ev.PolicyCode) {
 		add(KeyPolicyCode, ev.PolicyCode)
 	}
@@ -1386,7 +1503,7 @@ func keyProbes(k string) []attribute.Value {
 // declaredActions are the krateo.action literals writer w declares: the
 // actions of every per-action closed set it has.
 func declaredActions(w Writer) []string {
-	var out []string
+	out := slices.Clone(schemaWriterActions[w])
 	for i := range schemaKeys {
 		for a := range schemaKeys[i].Writers[w].ActionValues {
 			if !slices.Contains(out, a) {
