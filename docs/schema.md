@@ -378,6 +378,11 @@ declares must be registered.
 | `request` | `grant.exchange` | a credential is exchanged for one bound to an approved grant; the grant is the record's target, and its approver, when the record may name one, is krateo.audit.approver.user.name |
 | `request` | `token.exchange` | a person's own fresh credential is exchanged for a short token bound to one configured audience, with no delegation and no mapping object; the one audience issued is krateo.audit.token.audience |
 | `request` | `debug.shadowParity` | snowplow's `POST /debug/shadow-parity`, which toggles a per-process dark parity measurement; its target is the non-resource path, `url.path` (v0.12.0) |
+| `action` | `group.create` | a group of the identity provider was created (v0.25.0); an intent and a result, or one denied result, sharing krateo.audit.request_id |
+| `action` | `group.describe` | a group of the identity provider was read (v0.25.0); an intent and a result, or one denied result |
+| `action` | `group.delete` | a group of the identity provider was deleted (v0.25.0): an intent with krateo.audit.group.member_count, one membership.leave intent per person, and one result with the count again, all with one krateo.audit.request_id |
+| `action` | `membership.join` | a person was added to a group (v0.25.0, also the controller writer's): an intent and a result, or one denied result; the person is krateo.audit.affected_user.uid |
+| `action` | `membership.leave` | a person was removed from a group (v0.25.0, also the controller writer's): an intent and a result, or one denied result; the person is krateo.audit.affected_user.uid |
 | `pam` | `pam.request` | a request the privileged-access proxy served, one record (phase request); a Kubernetes API request, authorised by the caller's authn token and made as a short-lived client certificate |
 | `pam` | `pam.stream` | a watch or an exec, attach or port-forward stream the proxy served: an open record and a close record (phases open and close) that share krateo.audit.request_id; the close record of an exec, attach or port-forward carries the recording's object key, hash, byte counts and capture result |
 | `pam` | `pam.replay` | a fetch of a stored session recording, one record (phase request); krateo.audit.pam.session_id names the session and krateo.audit.content.object_key its recording |
