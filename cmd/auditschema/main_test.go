@@ -170,7 +170,7 @@ func TestSQL_IsGeneratedFromTheSchema(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	// One required-keys and one rules query per writer with a population.
-	for _, w := range []audit.Writer{audit.WriterRequest, audit.WriterGateway, audit.WriterController, audit.WriterPAM} {
+	for _, w := range []audit.Writer{audit.WriterRequest, audit.WriterGateway, audit.WriterController, audit.WriterPAM, audit.WriterIdentityProvider} {
 		for _, h := range []string{"-- Required keys, writer " + string(w) + ".", "-- Conditional keys, enums, closed set, target rule and W1 pairs, writer " + string(w) + "."} {
 			if !strings.Contains(sql, h) {
 				t.Errorf("no query %q", h)
@@ -185,20 +185,27 @@ func TestSQL_IsGeneratedFromTheSchema(t *testing.T) {
 	}
 	// ARRAY JOIN needs the key and marker arrays to be the same length.
 	keys := regexp.MustCompile(`WITH (\[[^\]]*\]) AS required_keys,\n\s+(\[[^\]]*\]) AS required_markers`).FindAllStringSubmatch(sql, -1)
-	if len(keys) != 5 {
-		t.Fatalf("%d required-keys queries, want 5", len(keys))
+	if len(keys) != 6 {
+		t.Fatalf("%d required-keys queries, want 6", len(keys))
 	}
 	for _, m := range keys {
 		if strings.Count(m[1], "', '") != strings.Count(m[2], "', '") {
 			t.Errorf("key and marker arrays differ in length:\n%s\n%s", m[1], m[2])
 		}
 	}
+	// A key only a writer with no population writes has no column: the
+	// identity_provider writer (v0.27.0) has no scope yet, so no rules query.
+	populated := func(k audit.KeySpec) bool {
+		return slices.ContainsFunc(audit.Writers(), func(w audit.Writer) bool {
+			return len(scopesOf(w, false)) > 0 && k.Writers[w].Level > audit.LevelNotEstablished
+		})
+	}
 	// Every enum and every key of the closed set appears.
 	for _, k := range audit.Keys() {
 		if !strings.Contains(sql, "'"+k.Name+"'") {
 			t.Errorf("key %s is not in the SQL", k.Name)
 		}
-		if len(k.Values) > 0 && !strings.Contains(sql, alias("bad", k.Name)) {
+		if len(k.Values) > 0 && populated(k) && !strings.Contains(sql, alias("bad", k.Name)) {
 			t.Errorf("enum %s has no bad_ column", k.Name)
 		}
 	}
@@ -212,11 +219,11 @@ func TestSQL_IsGeneratedFromTheSchema(t *testing.T) {
 		onlyWhen++
 		want := 0
 		for _, w := range audit.Writers() {
-			if len(scopesOf(w, false)) > 0 && k.Writers[w].Level > audit.LevelNotEstablished && (k.OnlyWhen != "" || k.NotWhen != "" || k.Writers[w].OnlyWhen != "") {
+			if len(scopesOf(w, false)) > 0 && k.Writers[w].Level > audit.LevelNotEstablished && (k.OnlyWhen != "" || k.NotWhen != "" || k.Writers[w].OnlyWhen != "" || k.Writers[w].NotWhen != "") {
 				want++
 			}
 		}
-		if want == 0 {
+		if want == 0 && populated(k) {
 			t.Errorf("%s: no rules query can carry its column, so this arm tests nothing for it", k.Name)
 		}
 		// Whole aliases only: one key's alias may prefix another's

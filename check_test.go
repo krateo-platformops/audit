@@ -20,6 +20,8 @@ func baseRecord(w Writer) []attribute.KeyValue {
 	switch w {
 	case WriterPAM:
 		return pamRequestRecord()
+	case WriterIdentityProvider:
+		return idpRecord(ActionIDPSignin, OutcomeSuccess)
 	case WriterRequest:
 		return append(common,
 			attribute.String(KeyUserName, "alice"), attribute.String(KeyLegacyEndUserID, "alice"),
@@ -223,6 +225,14 @@ func TestRequiredKeys_FollowTheRecord(t *testing.T) {
 	}
 }
 
+// markingSet is the writers a writer-less Emitter counts for a record of an
+// action none of the action-scoped writers declares: schemaWriters without the
+// identity_provider writer (v0.27.0), which only counts for its own actions. pam
+// is in it, as before, because these records are not pam's and pam's rules agree.
+func markingSet() []Writer {
+	return slices.DeleteFunc(slices.Clone(schemaWriters), func(w Writer) bool { return w == WriterIdentityProvider })
+}
+
 func TestMissingMarkers(t *testing.T) {
 	bare := []attribute.KeyValue{attribute.String(KeyUserName, "u")}
 	// No writer declared: a gap is marked when every writer that can write the
@@ -230,18 +240,18 @@ func TestMissingMarkers(t *testing.T) {
 	// writers only, so it is not marked; preview is not established by the
 	// gateway, so it is marked for any Kubernetes object.
 	k8s := append(slices.Clone(bare), attribute.String(KeyNamespace, "ns"), attribute.String(KeyObjectResource, "pods"))
-	if got, want := missingMarkers(schemaWriters, k8s), []string{"actor_class", "action", "verb", "preview"}; !slices.Equal(got, want) {
+	if got, want := missingMarkers(markingSet(), k8s), []string{"actor_class", "action", "verb", "preview"}; !slices.Equal(got, want) {
 		t.Errorf("no writer: %v, want %v", got, want)
 	}
 	cluster := append(slices.Clone(bare), attribute.String(KeyObjectAPIVersion, "v1"), attribute.String(KeyObjectResource, "clusterrolebindings"))
-	if got, want := missingMarkers(schemaWriters, cluster), []string{"actor_class", "action", "verb", "preview"}; !slices.Equal(got, want) {
+	if got, want := missingMarkers(markingSet(), cluster), []string{"actor_class", "action", "verb", "preview"}; !slices.Equal(got, want) {
 		t.Errorf("cluster-scoped object: %v, want %v (preview is required there too)", got, want)
 	}
 	// The request writer must also carry session.id (marker session, v0.11.0).
 	if got, want := missingMarkers([]Writer{WriterRequest}, k8s), []string{"actor_class", "action", "verb", "method", "preview", "session"}; !slices.Equal(got, want) {
 		t.Errorf("request writer: %v, want %v", got, want)
 	}
-	if got, want := missingMarkers(schemaWriters, bare), []string{"actor_class", "action", "verb", "target"}; !slices.Equal(got, want) {
+	if got, want := missingMarkers(markingSet(), bare), []string{"actor_class", "action", "verb", "target"}; !slices.Equal(got, want) {
 		t.Errorf("no target: %v, want %v", got, want)
 	}
 }

@@ -714,6 +714,28 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 			}
 		}
 	}
+	// v0.27.0: authn's reserved names and the identity provider's events: each
+	// action, outcome and reason, with and without the actor's id and class and
+	// the statement that nothing changed.
+	for _, act := range append(append([]string{""}, audit.UsernameReservationActions()...), audit.IdentityProviderActions()...) {
+		for _, o := range []string{"", audit.OutcomeSuccess, audit.OutcomeDenied, audit.OutcomeFailure} {
+			for _, r := range []string{"", audit.DenialReasonNameInUse, audit.DenialReasonBadCredentials} {
+				for _, extra := range [][]attribute.KeyValue{nil, {s(audit.KeyUserID, "example-id")}, {s(audit.KeyUserID, "example-id"), s(audit.KeyActorClass, "human")}, {attribute.Bool(audit.KeyNoChange, true)}} {
+					row := slices.Clone(extra)
+					if act != "" {
+						row = append(row, s(audit.KeyAction, act))
+					}
+					if o != "" {
+						row = append(row, s(audit.KeyOutcome, o))
+					}
+					if r != "" {
+						row = append(row, s(audit.KeyDenialReason, r))
+					}
+					rows = append(rows, row)
+				}
+			}
+		}
+	}
 	// Every client key alone, and source beside one other: the client
 	// conditions decide on which key is present.
 	for _, k := range audit.Keys() {

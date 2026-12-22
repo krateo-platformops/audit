@@ -163,6 +163,40 @@ var formatCases = map[string][]struct {
 		{"10.0.0", false}, {"010.0.0.1", false}, {"10.0.0.01", false}, {"256.0.0.1", false}, {"evil.example", false}, {"", false},
 		{" 10.0.0.1", false}, {"10.0.0.1 ", false}, {"10.0.0.1\n", false}, {"10.0.0.1,10.0.0.2", false}, {"10.0.0.1 10.0.0.2", false},
 	},
+	// v0.27.0: one canonical address, or a network in canonical form with no host bits set.
+	FormatIPAddressOrNetwork: {
+		{"10.0.0.1", true}, {"203.0.113.7", true}, {"2001:db8::1", true}, {"::", true},
+		{"203.0.113.0/24", true}, {"2001:db8:1::/48", true}, {"10.0.0.0/8", true}, {"0.0.0.0/0", true}, {"::/0", true}, {"203.0.113.7/32", true}, {"2001:db8::1/128", true},
+		{"203.0.113.7/24", false}, {"203.0.113.0/024", false}, {"203.0.113.0/33", false}, {"2001:db8::/129", false}, {"203.0.113.0/", false}, {"/24", false},
+		{"203.0.113.0/-1", false}, {"203.0.113.0/24/24", false}, {"::ffff:10.0.0.0/104", false}, {"::ffff:10.0.0.1", false}, {"2001:DB8::/32", false},
+		{"fe80::%eth0/64", false}, {"fe80::1%eth0", false}, {"010.0.0.0/8", false}, {"10.0.0.0/8 ", false}, {" 10.0.0.0/8", false}, {"10.0.0.0/8\n", false},
+		{"10.0.0.0/8,10.0.1.0/24", false}, {"evil.example", false}, {"", false},
+	},
+	// v0.27.0: the identity_provider writer's formats.
+	FormatUpperToken: {
+		{"LOGIN_ERROR", true}, {"A", true}, {"USER", true}, {"L" + strings.Repeat("A", 63), true},
+		{"", false}, {"login_error", false}, {"1A", false}, {"A-B", false}, {"A B", false}, {"_A", false}, {"L" + strings.Repeat("A", 64), false}, {"A\n", false},
+	},
+	FormatErrorCode: {
+		{"invalid_user_credentials", true}, {"a", true}, {"user_not_found", true}, {"e" + strings.Repeat("a", 63), true},
+		{"", false}, {"USER_NOT_FOUND", false}, {"1a", false}, {"a b", false}, {"a-b", false}, {"_a", false}, {"e" + strings.Repeat("a", 64), false}, {"a\n", false},
+	},
+	FormatRealmName: {
+		{"master", true}, {"Example Realm", true}, {"example-realm", true}, {"日本語", true}, {strings.Repeat("r", 128), true},
+		{"", false}, {strings.Repeat("r", 129), false}, {"a?b", false}, {"a\nb", false}, {"a\rb", false}, {"a\x00b", false}, {"a\u202eb", false},
+	},
+	FormatResourcePath: {
+		{"users/0a08bb91", true}, {"roles/Team Lead (EU)", true}, {"roles/a%2Fb", true}, {"a", true}, {strings.Repeat("a", 1024), true},
+		{"", false}, {strings.Repeat("a", 1025), false}, {"users?x=1", false}, {"users#x", false}, {"users\n/x", false}, {"users\r/x", false}, {"a\x00b", false}, {"a\u2028b", false},
+	},
+	FormatFieldName: {
+		{"email", true}, {"firstName", true}, {"attr.foo-bar", true}, {"a_b", true}, {strings.Repeat("a", 128), true},
+		{"", false}, {strings.Repeat("a", 129), false}, {"a=b", false}, {"a:b", false}, {"a@example.com", false}, {"first name", false}, {"a\n", false}, {"a\x00", false},
+	},
+	FormatRequiredAction: {
+		{"UPDATE_PASSWORD", true}, {"webauthn-register", true}, {"a.b", true}, {"A", true}, {"A" + strings.Repeat("a", 63), true},
+		{"", false}, {"1A", false}, {"A:B", false}, {"A B", false}, {"_A", false}, {"A" + strings.Repeat("a", 64), false}, {"A\n", false},
+	},
 	// v0.19.0: a container name.
 	FormatDNSLabel: {
 		{"app", true}, {"sidecar-1", true}, {"a", true}, {strings.Repeat("a", 63), true},
@@ -327,7 +361,9 @@ func TestFormats_CheckAndTheExportsAgree(t *testing.T) {
 				}
 			}
 		}
-		if len(keysOf[f]) == 0 && len(writerFormat[f]) == 0 {
+		// ip_address_or_network (v0.27.0) is attached to no writer on purpose: it is
+		// exported for a reader that checks an entry of krateo.request.source_ips.
+		if len(keysOf[f]) == 0 && len(writerFormat[f]) == 0 && f != FormatIPAddressOrNetwork {
 			t.Errorf("format %s: no key declares it, so Check never applies it", f)
 		}
 	}

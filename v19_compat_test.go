@@ -23,7 +23,7 @@ import (
 func TestEmit_WriterlessMarksWhatV0180Marked(t *testing.T) {
 	var old []Writer
 	for _, w := range schemaWriters {
-		if w != WriterPAM {
+		if w != WriterPAM && w != WriterIdentityProvider {
 			old = append(old, w)
 		}
 	}
@@ -65,7 +65,7 @@ func pick2(rnd *rand.Rand, xs ...int) int { return xs[rnd.Intn(len(xs))] }
 // no existing writer's gaps are ever left out of a writer-less Emitter's marks.
 func TestActionScoped_OnlyPAM(t *testing.T) {
 	for _, w := range Writers() {
-		if got := ActionScoped(w); got != (w == WriterPAM) {
+		if got := ActionScoped(w); got != (w == WriterPAM || w == WriterIdentityProvider) {
 			t.Errorf("ActionScoped(%s) = %v", w, got)
 		}
 	}
@@ -92,7 +92,7 @@ func checkMarkers(t *testing.T, i int, ev Event, cfg Writer, opts []Option, old 
 		ws = []Writer{cfg}
 	}
 	if cfg == "" && slices.Contains(declaredActions(WriterPAM), ev.Action) {
-		ws = schemaWriters
+		ws = markingSet()
 	}
 	want := missingMarkers(ws, bare)
 	// The marker the writer-less Emitter adds for pam fields is not a gap.

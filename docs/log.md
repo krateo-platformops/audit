@@ -9,6 +9,126 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-23**: v0.27.0 (in preparation). Everything is additive: every record
+  valid in v0.26.0 stays valid with the same result, with one exception:
+  `authn.username.reserve` and `authn.username.release`, which v0.26.0 accepted
+  as unknown actions without the new key, now need
+  `krateo.audit.reserved_for.claim` on a success and on a `name_` refusal.
+  - **Emit can write the two keys of the reserved names (rc.2).** `Event` has
+    `ReservedForClaim` and `NoChange`; rc.1 had the keys in the schema and in
+    Check but no field to write them. Emit writes the claim only on the two
+    actions and only when it is of format identity_claim, and `no_change` only
+    for a success on those actions, then leaves out the status code and the
+    object uid. A new test fails when a key some writer may write is
+    referenced by no code of the emit path.
+  - **`user.id` is required on success (part A).** On the identity_provider
+    writer the actor's id is required when the outcome is success, except on
+    `idp.account.reset_requested` (no actor), and stays optional on a denied or
+    failed attempt; no marker. New condition `idp_actor_required`. The writer's
+    population is `identity-lifecycle/audit/idp`. `docs/usage.md` has the
+    reader's table of what `EmitChecked` returns.
+  - **A new writer, `identity_provider` (part A).** An event an identity provider
+    recorded itself and a reader fetched from the provider's own event store
+    (`audit.WriterIdentityProvider`, code `I`). Strict (as pam: Emit never writes
+    a value the schema refuses for it) and action scoped, with a closed list of
+    thirteen `krateo.action` literals, `idp.signin`, `idp.signout`,
+    `idp.account.*` (credential_set, credential_removed, reset_requested,
+    email_changed, email_verified, profile_changed, setup_link_used) and
+    `idp.admin.*` (create, update, delete, action); the list is a new key of a
+    writer in the schema (`actions:`), and Check reports any other action as
+    bad-enum on `krateo.action`. Outcomes are success, denied (the provider
+    refused) and failure (something was tried and did not work); `unknown` is
+    refused. No verb, method, status code, trace, delegation, session, object or
+    endpoint: those keys are not applicable (a new target mode `none`: the
+    record names no target, which is no gap and has no marker), and Emit adds
+    neither `no_trace_context` nor a session id.
+    - **Time.** `Event.Time` is the time the provider gave the event: required
+      for this writer, and the record's Timestamp (the observed time stays the
+      time of the call). A zero time (`ErrTimeRequired`) and a time more than
+      `MaxTimeSkew` (5 minutes) after the call (`ErrTimeInFuture`) are refused:
+      the record is not written and `EmitChecked` returns the error; this is the
+      one record Emit does not write. There is no lower limit. A set `Time` on
+      any other writer is ignored, the record is written with the time of the
+      call, and `EmitChecked` returns `ErrTimeNotForWriter`.
+    - **Keys.** New: `krateo.audit.source_event.id` (opaque_id, required: two
+      records of one realm with the same id are the same event, and the library
+      refuses neither), `source_event.type` (`upper_token`, required),
+      `identity_provider.realm` (required), `.actor_realm`, `.client_id`
+      (required when an actor is known and its class could not be established),
+      `.broker`, `.error_code` (required when the outcome is not success, else
+      refused), `.resource_type` and `.resource_path` (required on `idp.admin.*`,
+      else refused; a path has no `?`, `#` or line break and at most 1024
+      characters), `user.id` (the actor's id), `krateo.audit.credential.type`
+      (a closed set, required on the success of a credential action),
+      `krateo.audit.changed_fields` (names, sorted, no repeat, at most 32, no
+      `=`, `:` or `@`; required on `idp.account.profile_changed`) and
+      `krateo.audit.required_actions`. Existing keys the writer also writes:
+      `user.name` and `krateo.audit.affected_user.name` (the reader's lookup of
+      the id at the time of fetching, never taken from the event; if the account
+      is gone only the id remains, with no marker), `krateo.audit.actor_class`
+      (markable, four classes, no `unknown`), `krateo.audit.affected_user.uid`
+      (required on the success of an account action), `krateo.audit.authentication.methods`
+      (on `idp.signin` only: the key's `only_when` moves from the key to the
+      request writer, with the same effect for it) and
+      `krateo.request.client_address` (one exact address). `idp.account.reset_requested`
+      has no actor: `user.name`, `user.id` and `actor_class` are refused there.
+      The rule that an affected user is never the actor does not apply to an
+      account action of this writer.
+    - **Library.** New formats `upper_token`, `error_code`, `realm_name`,
+      `resource_path`, `field_name` and `required_action`; the actions are
+      `audit.IdentityProviderActions`, `IdentityProviderAccountActions` and
+      `IdentityProviderAdminActions`; the standalone marker `refused_value` is
+      also this writer's. The differential corpus leaves the new keys out of its
+      draws, as for the keys of earlier releases.
+  - **`audittest` falsifier (C2).** `AssertRequiredKeysDetected` and
+    `AssertRemovalDetected` failed on a correct refused exchange without a caller
+    (`subject_token_invalid` or `subject_token_expired` on `token.exchange` and
+    `grant.exchange`): removing `krateo.action` also removes the exemption that
+    depends on it, so `user.name` was reported as well. A removal still counts as
+    detected when the removed key is among the findings; a further finding is
+    allowed only for a key whose condition reads the removed key (its `check`
+    condition holds differently once the key is gone), otherwise the helper would
+    accept any noise.
+  - **`krateo.request.source_ips` may hold a network (part C).** From the
+    collector `otel-collector-daemonset` 0.1.59 a visitor's address is
+    shortened, except for sign-ins, refusals and administrators' actions, so an
+    entry may be `203.0.113.0/24` or `2001:db8:1::/48`: the request came from
+    somewhere in it, never from which address. The new format
+    `ip_address_or_network` (`audit.FormatIPAddressOrNetwork`, with the exported
+    validator `ValidFormat`) takes one canonical address or a network in
+    canonical form with no host bits set. It is attached to no writer's key: the
+    request, gateway and action writers took any text in this key before and
+    still do, so no record of v0.26.0 changes its result; the pam writer keeps
+    `ip_address`. `krateo.request.client_address` stays ONE exact address: a
+    network is refused there.
+  - **authn's reserved names (part B).** The actions
+    `authn.username.reserve` and `authn.username.release`
+    (`audit.ActionAuthnUsernameReserve`, `audit.ActionAuthnUsernameRelease`,
+    `audit.UsernameReservationActions`); the denial reasons
+    `username_reserve_not_allowed` and `name_in_use` (request writer, bound to
+    no action, as the older reasons; `name_in_use`: a release is refused
+    because the person has already signed in with that name, so it is in use
+    and no longer just reserved; a name held by another account stays
+    `name_claimed`). The key `krateo.audit.reserved_for.claim`
+    (format `identity_claim`, the form of `krateo.audit.identity.claim`): the
+    account the name is reserved for, and on a release the account the release
+    was ASKED FOR, not the account that held the name (releasing a name that
+    somebody else holds, or one nobody reserved, succeeds and touches nothing).
+    The actor is the service. Required on these two actions on success and
+    when the denial reason starts with `name_`; optional with
+    `username_reserve_not_allowed`, `invalid_request`, `no_mapping` and on a
+    failure; refused on any other action. The key `krateo.audit.no_change`
+    (bool, only `true`): the action succeeded and nothing was written (the same
+    account reserves again, nothing to release); allowed on these two actions
+    with outcome success only. With it `http.response.status_code` and
+    `krateo.audit.object_ref.uid` are refused; without it, on a success, both
+    are expected as on any write. An exception to v0.26.0's rule for sign-ins
+    and exchanges: the verb and `http.request.method` on these two actions are
+    those of the write of the Secret (create/POST for a reserve, delete/DELETE
+    for a release), not the served request's (both routes are POST, and a
+    release would look like a create); with `no_change` they say what would
+    have been written.
+
 - **2026-12-22**: v0.26.0. Refused sign-ins, class `request`, as agreed with
   the authentication service. Every record valid in v0.25.0 stays valid (the
   corpus of `testdata/v0.25.0`, `TestDifferential_V0250`, and the older ones);

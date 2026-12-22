@@ -150,6 +150,13 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 			perAction = append(perAction, k)
 		}
 	}
+	// A writer with its own closed list of actions (v0.27.0): any other action
+	// is outside the set.
+	if acts := schemaWriterActions[w]; len(acts) > 0 {
+		if a, ok := present[KeyAction]; ok && a.Type() == attribute.STRING && !slices.Contains(acts, a.AsString()) {
+			out = append(out, Violation{Key: KeyAction, Reason: ReasonBadEnum})
+		}
+	}
 	for _, k := range perAction {
 		if r, bad := checkActionValue(schemaKeys[schemaIndex[k]].Writers[w].ActionValues, present[k], present[KeyAction]); bad {
 			out = append(out, Violation{Key: k, Reason: r})
@@ -202,6 +209,9 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 	}
 
 	switch n := targets(w, present); {
+	case n == 0 && schemaTarget.Writers[w] == TargetNone:
+		// A writer whose records name no object and no endpoint (v0.27.0): no
+		// target is no gap, and no marker for it is accepted either.
 	case n == 0 && marked[schemaTarget.Marker]:
 		out = append(out, Violation{Key: RuleTarget, Reason: ReasonIncomplete})
 	case n == 0 && w == WriterRequest && isRepeated(present):
@@ -232,7 +242,10 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 		// one (v0.25.0): the exception is those two actions'.
 		selfChange := false
 		if act, ok := present[KeyAction]; ok && act.Type() == attribute.STRING {
-			selfChange = act.AsString() == ActionMembershipJoin || act.AsString() == ActionMembershipLeave
+			selfChange = act.AsString() == ActionMembershipJoin || act.AsString() == ActionMembershipLeave ||
+				// An identity provider's account action is about an account, also
+				// the actor's own (v0.27.0).
+				w == WriterIdentityProvider && slices.Contains(idpAccountActions, act.AsString())
 		}
 		if u, ok := present[KeyUserName]; ok && !selfChange && a.Type() == attribute.STRING && a.AsString() == u.AsString() {
 			out = append(out, Violation{Key: KeyAffectedUser, Reason: ReasonAffectedUserIsActor})
@@ -249,6 +262,8 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 			out = append(out, Violation{Key: spec.Name, Reason: ReasonOutOfRange})
 		}
 	}
+	// The lists of the identity_provider writer (v0.27.0).
+	out = append(out, listProblems(present)...)
 	// The sign-in methods are a list without repetition (v0.26.0): a value
 	// twice is reported duplicate.
 	if m, ok := present[KeyAuthenticationMethods]; ok && hasType(TypeStringSlice, m) {
@@ -541,6 +556,15 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return subresourceIs(present, "exec", "attach") && strings.HasSuffix(k, ".pfwd") || subresourceIs(present, "portforward") && strings.HasSuffix(k, ".cast"), true
 	case CondPAMContainerTarget:
 		return subresourceIs(present, "exec", "attach", "log"), true
+	case CondUsernameReservation:
+		return actionIs(present, usernameReservationActions...), true
+	case CondReservedForRequired:
+		return actionIs(present, usernameReservationActions...) &&
+			(strOf(present, KeyOutcome) == OutcomeSuccess || strings.HasPrefix(strOf(present, KeyDenialReason), "name_")), true
+	case CondNoChangeAllowed:
+		return actionIs(present, usernameReservationActions...) && strOf(present, KeyOutcome) == OutcomeSuccess, true
+	case CondNoChange:
+		return has(KeyNoChange), true
 	case CondGrantExchangeApproved:
 		return actionIs(present, ActionGrantExchange) && strOf(present, KeyOutcome) == OutcomeSuccess, true
 	case CondAudienceExchangeIssued:
@@ -562,7 +586,7 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		r, ok := present.Get(KeyDenialReason)
 		return ok && r.Type() == attribute.STRING && r.AsString() == DenialReasonAudienceNotAllowed, true
 	}
-	return false, false
+	return evalIdentityProviderCondition(c, present)
 }
 
 const (
@@ -675,7 +699,7 @@ func missingMarkers(ws []Writer, attrs []attribute.KeyValue) []string {
 	}
 	// The target is a gap when no writer in ws finds one of its target keys.
 	// A summary of repeated attempts names no target and is no gap (v0.26.0).
-	if !slices.ContainsFunc(ws, func(w Writer) bool { return targets(w, present) > 0 }) && !isRepeated(present) {
+	if !slices.ContainsFunc(ws, func(w Writer) bool { return targets(w, present) > 0 || schemaTarget.Writers[w] == TargetNone }) && !isRepeated(present) {
 		out = append(out, schemaTarget.Marker)
 	}
 	return out

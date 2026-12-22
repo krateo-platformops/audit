@@ -195,6 +195,10 @@ type TargetMode string
 const (
 	TargetExactlyOne TargetMode = "exactly_one"
 	TargetAtLeastOne TargetMode = "at_least_one"
+	// TargetNone: the writer's records name no object and no endpoint
+	// (v0.27.0, the identity_provider writer): none of the rule's keys is
+	// required of them, and a record with none is no gap.
+	TargetNone TargetMode = "none"
 )
 
 // TargetRule is the record-level rule that every record names its target: a

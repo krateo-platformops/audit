@@ -20,6 +20,14 @@ func unregistered(s *schema, registry []actionLiteral) []string {
 			}
 		}
 	}
+	// A writer's own closed list of actions (v0.27.0).
+	for _, w := range s.Writers {
+		for _, a := range w.Actions {
+			if !slices.ContainsFunc(registry, func(l actionLiteral) bool { return l.Writer == w.ID && l.Literal == a }) {
+				out = append(out, "writer "+w.ID+" list, action "+a)
+			}
+		}
+	}
 	slices.Sort(out)
 	return out
 }

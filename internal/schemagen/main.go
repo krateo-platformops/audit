@@ -160,6 +160,11 @@ type writer struct {
 	// that names no writer does not count it among the writers a record of
 	// another action may belong to.
 	ActionScoped bool `yaml:"action_scoped"`
+	// Actions are the krateo.action literals the writer's records may carry
+	// (v0.27.0), for a writer whose closed list is not held through a
+	// per-action set of a key (as pam's is, through record_phase). Check
+	// reports any other action as bad-enum on krateo.action.
+	Actions []string `yaml:"actions"`
 }
 
 type condition struct {
@@ -300,7 +305,7 @@ var (
 	// assertedPrefixes are where the asserted keys live, and only they: a
 	// header the gateway saw, and the provenance a client sent the writer.
 	assertedPrefixes = []string{"krateo.audit.asserted.", "krateo.audit.client."}
-	modes            = map[string]string{"exactly_one": "TargetExactlyOne", "at_least_one": "TargetAtLeastOne"}
+	modes            = map[string]string{"exactly_one": "TargetExactlyOne", "at_least_one": "TargetAtLeastOne", "none": "TargetNone"}
 	goIdent          = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 	markerName       = regexp.MustCompile(`^[a-z][a-z_]*$`)
 	valueName        = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
@@ -336,6 +341,13 @@ func (s *schema) validate() error {
 			return fmt.Errorf("writer %q: duplicate", w.ID)
 		}
 		writerIDs[w.ID] = true
+		seenActions := map[string]bool{}
+		for _, a := range w.Actions {
+			if !actionName.MatchString(a) || seenActions[a] {
+				return fmt.Errorf("writer %q: action %q is not a krateo.action literal, or is listed twice", w.ID, a)
+			}
+			seenActions[a] = true
+		}
 	}
 	formatIDs := map[string]bool{}
 	for _, f := range s.Formats {
@@ -1002,7 +1014,7 @@ const (
 const (
 {{- range .Conditions}}
 	{{doc (printf "%s:" .Go) .Description}}
-	{{.Go}} Condition = {{q .ID}}
+	{{.Go}} Condition = {{q .ID}}{{nosec .Go}}
 {{- end}}
 )
 
@@ -1058,6 +1070,14 @@ var schemaStrictEmit = map[Writer]bool{
 var schemaActionScoped = map[Writer]bool{
 {{- range .Writers}}{{if .ActionScoped}}
 	{{.Go}}: true,
+{{- end}}{{end}}
+}
+
+// schemaWriterActions holds the krateo.action literals a writer declares in
+// its own list (v0.27.0), beside the actions of its per-action sets.
+var schemaWriterActions = map[Writer][]string{
+{{- range .Writers}}{{if .Actions}}
+	{{.Go}}: {{strs .Actions}},
 {{- end}}{{end}}
 }
 

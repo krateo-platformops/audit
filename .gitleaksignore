@@ -1,0 +1,3 @@
+# A made-up identifier in a test row (an actor id written as a literal beside the
+# key that carries it), fixed forward in the next commit. It never was a credential.
+0499e123c9701ba3af64c1702873711548674cb3:cmd/auditschema/columns_test.go:generic-api-key:519

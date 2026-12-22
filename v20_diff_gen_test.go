@@ -60,7 +60,14 @@ const diffClientKey = "krateo.request.client_address"
 // reason; their names are written out so this file compiles against v0.24.0.
 var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.group.member_count",
 	// v0.26.0: the refused sign-ins' keys.
-	"krateo.audit.authentication.methods", "krateo.audit.policy_code", "krateo.audit.repeated.count", "krateo.audit.repeated.first_time_unix_nano", "krateo.audit.repeated.last_time_unix_nano"}
+	"krateo.audit.authentication.methods", "krateo.audit.policy_code", "krateo.audit.repeated.count", "krateo.audit.repeated.first_time_unix_nano", "krateo.audit.repeated.last_time_unix_nano",
+	// v0.27.0: authn's reserved names.
+	"krateo.audit.reserved_for.claim", "krateo.audit.no_change",
+	// v0.27.0: the identity_provider writer's keys.
+	"krateo.audit.source_event.id", "krateo.audit.source_event.type", "krateo.audit.identity_provider.realm",
+	"krateo.audit.identity_provider.actor_realm", "krateo.audit.identity_provider.client_id", "krateo.audit.identity_provider.broker",
+	"krateo.audit.identity_provider.error_code", "krateo.audit.identity_provider.resource_type", "krateo.audit.identity_provider.resource_path",
+	"user.id", "krateo.audit.credential.type", "krateo.audit.changed_fields", "krateo.audit.required_actions"}
 
 // diffUsesNewAction reports whether the record is one of the two exchanges,
 // whose success the release makes stricter (the audience, the approver).

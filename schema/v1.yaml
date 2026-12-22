@@ -19,6 +19,13 @@
 #                  krateo.audit.record_phase declares the phase per action,
 #                  so Check reports any other action there. See the pam
 #                  keys section.
+#   identity_provider (I) an event an identity provider recorded itself,
+#                  fetched by a reader from the provider's own event store
+#                  (v0.27.0): a sign-in, an account change, an administrator's
+#                  action. Strict, as pam. It names no object and no endpoint
+#                  (target mode none), and its krateo.action is one of the
+#                  closed list the writer declares (idp.*). Its time is the
+#                  provider's (Event.Time), not the time the reader read it.
 #
 # Requirement levels, per writer class:
 #   required          the key is on every record of that writer
@@ -142,6 +149,41 @@ writers:
       are never in the record: only an opaque object key and a hash. A
       strict writer (v0.19.0): Emit never writes a value this schema refuses
       for it, and builds the log body from the record.
+  # v0.27.0.
+  - id: identity_provider
+    code: I
+    go: WriterIdentityProvider
+    strict_emit: true
+    action_scoped: true
+    actions:
+      - idp.signin
+      - idp.signout
+      - idp.account.credential_set
+      - idp.account.credential_removed
+      - idp.account.reset_requested
+      - idp.account.email_changed
+      - idp.account.email_verified
+      - idp.account.profile_changed
+      - idp.account.setup_link_used
+      - idp.admin.create
+      - idp.admin.update
+      - idp.admin.delete
+      - idp.admin.action
+    description: >-
+      An event an identity provider recorded itself, fetched by a reader from
+      the provider's own event store (v0.27.0): a sign-in or a sign-out, a
+      change to an account (a credential set or removed, a reset asked for, an
+      e-mail changed or verified, a profile changed, a set-up link used) and
+      an administrator's action on the provider. The reader was asked for
+      nothing, sent nothing and decided nothing, so there is no verb, no HTTP
+      method, no status code, no trace, no delegation and no Kubernetes
+      object: those keys are not applicable here, which is no gap and has no
+      marker. The record's time is the time the provider gave the event
+      (Event.Time), not the time the reader read it; the observed time is when
+      it was read. Names in a record are the reader's lookup of the id at the
+      time it fetched, never what the event held (see user.name). Nothing in
+      a name or a text here is specific to one provider. A strict writer, as
+      pam: Emit never writes a value this schema refuses for it.
 
 # Conditions the checker evaluates on the record alone.
 conditions:
@@ -371,6 +413,62 @@ conditions:
       authn.login.oauth, authn.login.serviceaccount or authn.stepup.oidc
       (audit.MethodsActions), the caller is known (caller_known) and the
       record is one attempt (individual).
+  # v0.27.0.
+  - id: idp_signin
+    go: CondIDPSignin
+    description: >-
+      krateo.action is idp.signin.
+  - id: idp_account
+    go: CondIDPAccount
+    description: >-
+      krateo.action is one of the account actions of an identity provider: idp.account.credential_set, credential_removed, reset_requested, email_changed, email_verified, profile_changed or setup_link_used (audit.IdentityProviderAccountActions).
+  - id: idp_credential
+    go: CondIDPCredential
+    description: >-
+      krateo.action is idp.account.credential_set or idp.account.credential_removed.
+  - id: idp_credential_succeeded
+    go: CondIDPCredentialSucceeded
+    description: >-
+      krateo.action is idp.account.credential_set or idp.account.credential_removed and krateo.audit.outcome is success.
+  - id: idp_account_succeeded
+    go: CondIDPAccountSucceeded
+    description: >-
+      krateo.action is one of the account actions of an identity provider (idp_account) and krateo.audit.outcome is success.
+  - id: idp_profile_changed
+    go: CondIDPProfileChanged
+    description: >-
+      krateo.action is idp.account.profile_changed.
+  - id: idp_setup_link
+    go: CondIDPSetupLink
+    description: >-
+      krateo.action is idp.account.setup_link_used.
+  - id: idp_admin
+    go: CondIDPAdmin
+    description: >-
+      krateo.action is one of the administrator actions of an identity provider: idp.admin.create, update, delete or action (audit.IdentityProviderAdminActions).
+  - id: idp_no_actor
+    go: CondIDPNoActor
+    description: >-
+      krateo.action is idp.account.reset_requested: anybody can ask for a reset, so the record has no actor.
+  - id: not_succeeded
+    go: CondNotSucceeded
+    description: >-
+      krateo.audit.outcome is present and is not success (denied, failure or unknown).
+  - id: idp_actor_required
+    go: CondIDPActorRequired
+    description: >-
+      krateo.audit.outcome is success and krateo.action is an identity-provider
+      action other than idp.account.reset_requested: an action that succeeded
+      was done by somebody, so the provider's id of that actor must be on the
+      record. On a denied or failed attempt the actor may be unknown.
+  - id: idp_actor_known
+    go: CondIDPActorKnown
+    description: >-
+      user.id is present: the provider named the actor.
+  - id: idp_actor_unclassified
+    go: CondIDPActorUnclassified
+    description: >-
+      user.id is present and krateo.audit.actor_class is not: the reader could not establish the actor's class (an actor of a realm it may not look into), so the application the person used must say who it was.
   - id: grant_unread
     go: CondGrantUnread
     description: >-
@@ -379,6 +477,28 @@ conditions:
       grant, so the record has no grant to name. delegation_refused and
       subject_invalid are not in it: those refusals follow a token that was
       read in full, so the grant it names may be on the record.
+  # v0.27.0 (authn's reserved names).
+  - id: username_reservation
+    go: CondUsernameReservation
+    description: >-
+      krateo.action is authn.username.reserve or authn.username.release
+      (audit.UsernameReservationActions).
+  - id: reserved_for_required
+    go: CondReservedForRequired
+    description: >-
+      krateo.action is authn.username.reserve or authn.username.release and
+      the outcome is success, or krateo.audit.denial_reason starts with name_:
+      the record must name the account the name is reserved for.
+  - id: no_change_allowed
+    go: CondNoChangeAllowed
+    description: >-
+      krateo.action is authn.username.reserve or authn.username.release and
+      the outcome is success: krateo.audit.no_change may be written.
+  - id: no_change
+    go: CondNoChange
+    description: >-
+      krateo.audit.no_change is present: the action succeeded and nothing was
+      written, so the record carries no status code and no object uid.
   # v0.19.0.
   - id: pam_timed
     go: CondPAMTimed
@@ -600,6 +720,62 @@ formats:
       no leading zeros) that is also what Go's netip.Addr.String gives back,
       so an IPv6 address is in its lowercase short form, and an IPv4-mapped
       IPv6 address (`::ffff:a.b.c.d`) is written as the plain IPv4 address.
+  # v0.27.0.
+  - id: ip_address_or_network
+    go: IPAddressOrNetwork
+    description: >-
+      either one bare address in its canonical textual form
+      (canonical_ip_address), or a network in CIDR notation in its canonical
+      form: an address as canonical_ip_address writes it, a `/`, and a prefix
+      length in decimal with no leading zero, the address having no host bits
+      set (Go's netip.Prefix with Masked equal to itself, and String giving
+      the value back). `203.0.113.0/24` and `2001:db8:1::/48` are valid,
+      `203.0.113.7/24` (host bits), `203.0.113.0/024`, `::ffff:10.0.0.0/104`
+      (an IPv4-mapped network) and a zone are not. It is attached to no
+      writer's key in v0.27.0 (krateo.request.source_ips takes any text from
+      the writers that already had it, so a record of v0.26.0 keeps its
+      result); a writer or a reader that wants to check an entry of that key
+      uses ValidFormat with it.
+  - id: upper_token
+    go: UpperToken
+    pattern: '^[A-Z][A-Z0-9_]{0,63}$'
+    description: >-
+      1 to 64 of `[A-Z0-9_]`, starting with a letter: an identity provider's
+      own name for a kind of event or of resource (LOGIN_ERROR, USER), so
+      that nothing is lost in translation.
+  - id: error_code
+    go: ErrorCode
+    pattern: '^[a-z][a-z0-9_]{0,63}$'
+    description: >-
+      1 to 64 of `[a-z0-9_]`, starting with a lowercase letter: an identity
+      provider's own code for why something failed (invalid_user_credentials).
+  - id: realm_name
+    go: RealmName
+    pattern: '^[^\x00-\x1f\x7f-\x9f\x{200b}-\x{200f}\x{2028}-\x{202e}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{feff}?]{1,128}$'
+    description: >-
+      1 to 128 characters, none a control or format character (as
+      printable_text, so no line break) and no `?`: the name of a realm or
+      directory of an identity provider.
+  - id: resource_path
+    go: ResourcePath
+    description: >-
+      1 to 1024 characters, none a control or format character (as
+      printable_text, so no line break) and none `?` or `#`: the path of a
+      resource of an identity provider, without a query or a fragment. A
+      segment may be a name an administrator chose, as the provider gives it.
+  - id: field_name
+    go: FieldName
+    pattern: '^[^\x00-\x20\x7f-\x9f\x{200b}-\x{200f}\x{2028}-\x{202e}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{feff}=:@]{1,128}$'
+    description: >-
+      1 to 128 characters, none a space, a control or a format character, and
+      none `=`, `:` or `@`: the NAME of a field of an account, never a value. A
+      `name=value` or `name:value` pair, and an e-mail address, cannot pass.
+  - id: required_action
+    go: RequiredAction
+    pattern: '^[A-Za-z][A-Za-z0-9_.-]{0,63}$'
+    description: >-
+      1 to 64 of `[A-Za-z0-9_.-]`, starting with a letter: the provider's own
+      name of an action a person is asked to take (UPDATE_PASSWORD).
   - id: dns_label
     go: DNSLabel
     pattern: '^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$'
@@ -669,6 +845,11 @@ target:
     # pam records the path it served (url.path) beside the object the
     # request names, so it may carry both.
     pam: at_least_one
+    # An event the identity provider recorded names no object and no
+    # endpoint (v0.27.0): its target is the account or the provider's own
+    # resource (identity_provider.resource_path), and the record has no
+    # target keys, no gap and no marker.
+    identity_provider: none
 
 # The Kubernetes targets that carry a credential: a key marked
 # `credential_free` is never written on a record whose object_ref names one.
@@ -752,7 +933,7 @@ authorization_metadata:
 # Markers no key owns: a gap of the record as a whole.
 standalone_markers:
   - id: refused_value
-    only: [pam]
+    only: [pam, identity_provider]
     description: >-
       a strict writer (v0.19.0: pam) refused a value of its own record because
       it did not fit the key's format, enum or bounds, and omitted it; the
@@ -835,6 +1016,10 @@ populations:
   # v0.25.0: the group service, a person's or an agent's action on the
   # identity provider's groups. A scope of its own, beside the same module's
   # controller scope, as authn's (authn/audit/controller) are.
+  # v0.27.0: the identity provider's events, read by identity-lifecycle's reader.
+  - scope: github.com/krateo-platformops/identity-lifecycle/audit/idp
+    writer: identity_provider
+    who: identity-lifecycle's reader of the identity provider's events (idp.*)
   - scope: github.com/krateo-platformops/identity-lifecycle/audit/action
     writer: action
     who: identity-lifecycle's group service (group.create, group.describe, group.delete, membership.join, membership.leave)
@@ -861,7 +1046,7 @@ keys:
       The discriminator the collector partitions on. Also set as the LogRecord
       EventName; the attribute stays until the collector partitions on
       EventName and krateo_audit has an EventName column.
-    writers: {request: required, gateway: required, action: required, controller: required, pam: required}
+    writers: {request: required, gateway: required, action: required, controller: required, pam: required, identity_provider: required}
 
   - name: krateo.audit.schema_version
     go: SchemaVersion
@@ -869,7 +1054,7 @@ keys:
     semconv: none
     values: ["1"]
     description: The schema version the record was written to. Tells migrated rows apart.
-    writers: {request: required, gateway: required, action: required, controller: required, pam: required}
+    writers: {request: required, gateway: required, action: required, controller: required, pam: required, identity_provider: required}
 
   # --- who -----------------------------------------------------------------
   - name: user.name
@@ -890,6 +1075,14 @@ keys:
       ambiguous_account, code_rejected or id_token_rejected, v0.26.0): there
       is no actor, so the key is forbidden on that record (unexpected), and
       its absence is no gap and is not marked.
+      On a record of the identity_provider writer (v0.27.0) the name is the
+      reader's LOOKUP of user.id at the time it fetched the event, never taken
+      from the event: a provider keeps in the event what was typed at the
+      sign-in, even on a success, and that is never written. It is the name
+      at the time of fetching, not at the time of the event; when the account
+      no longer exists only user.id remains, and nothing marks that. The key
+      is optional there, and forbidden on idp.account.reset_requested, which
+      has no actor.
     marker: actor
     writers:
       request: {level: conditional, when: "the record does not say the caller was unknown (v0.26.0: a sign-in refused before any account was identified has no caller, and so no user.name, no gap and no marker; nor has a token exchange refused for its subject token, where the name is optional: caller_optional)", check: caller_required, markable: true, only_when: caller_known}
@@ -897,6 +1090,7 @@ keys:
       action: {level: required, markable: true}
       controller: {level: required, markable: true}
       pam: {level: required, markable: true, format: printable_text}
+      identity_provider: {level: optional, not_when: idp_no_actor, format: printable_text}
 
   - name: user.roles
     go: UserRoles
@@ -914,6 +1108,7 @@ keys:
       action: {level: conditional, when: the token carries groups}
       controller: optional
       pam: {level: conditional, when: the token carries groups, format: printable_text}
+      identity_provider: not_applicable
 
   - name: krateo.audit.actor_class
     # The four credential classes are authn's `principal` claim values, one to
@@ -948,12 +1143,21 @@ keys:
       and never marked when absent, on a request record whose caller was never
       identified (v0.26.0, krateo.audit.denial_reason bad_credentials,
       unknown_account, ambiguous_account, code_rejected or id_token_rejected).
+      The identity_provider writer (v0.27.0) writes it when an actor is known
+      (user.id) and the reader could establish its class; human, or the class
+      of a program. There is no class unknown: when the reader cannot
+      establish it (an actor of a realm it may not look into) it omits the
+      key and marks it actor_class, as every writer does, and then
+      krateo.audit.identity_provider.client_id is required, so that the actor
+      can still be recognised. Forbidden on idp.account.reset_requested,
+      which has no actor.
     writers:
       request: {level: conditional, when: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", check: caller_required, markable: true, values: [human, agent, controller, service, public], only_when: caller_known}
       gateway: {level: conditional, when: the token carries a known principal claim, markable: true, values: [human, agent, controller, service]}
       action: {level: required, values: [human, agent, controller, service]}
       controller: {level: required, values: [human, agent, controller, service]}
       pam: {level: conditional, when: the token carries a known principal claim, markable: true, values: [human, agent, controller, service]}
+      identity_provider: {level: conditional, when: "an actor is known (user.id) and the reader could establish its class; otherwise it omits the key and marks it", check: idp_actor_known, markable: true, not_when: idp_no_actor, values: [human, agent, controller, service]}
 
   - name: krateo.audit.on_behalf_of.user.name
     go: OnBehalfOf
@@ -974,6 +1178,7 @@ keys:
       action: {level: conditional, when: the token carries a signed act chain, check: delegated}
       controller: optional
       pam: {level: conditional, when: "the token carries a signed act chain, or was refused as delegated", check: pam_delegated, only_when: denied, format: printable_text}
+      identity_provider: not_applicable
 
   - name: krateo.audit.delegation
     go: Delegation
@@ -995,6 +1200,7 @@ keys:
       action: {level: conditional, when: the token carries a signed act chain, check: delegated}
       controller: optional
       pam: {level: conditional, when: "the token carries a signed act chain, or was refused as delegated", check: pam_delegated, only_when: denied, format: printable_text}
+      identity_provider: not_applicable
 
   # The release after v0.19.0: the grant exchange. A grant is an approval
   # object that authorises privileged access. The approver is who approved it.
@@ -1023,6 +1229,7 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.impersonated_user.name
     go: ImpersonatedUser
@@ -1036,6 +1243,7 @@ keys:
       action: {level: conditional, when: the writer impersonated, check: impersonated}
       controller: {level: conditional, when: the writer impersonated, check: impersonated}
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.impersonated_user.roles
     go: ImpersonatedRoles
@@ -1049,6 +1257,7 @@ keys:
       action: {level: conditional, when: the writer impersonated with groups}
       controller: {level: conditional, when: the writer impersonated with groups}
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.affected_user.name
     go: AffectedUser
@@ -1067,12 +1276,20 @@ keys:
       derived from what was typed (a hash, a length, a prefix). With any other
       reason it is forbidden (unexpected): an unknown or ambiguous account has
       no stored name, and what was typed is not written.
+      The identity_provider writer (v0.27.0) may write it on its account
+      actions (idp.account.*): the name of the account the action was about,
+      also when it is the actor's own (the rule above does not apply there).
+      As for user.name it is the reader's LOOKUP of the account's id at the
+      time it fetched, never taken from the event (what was typed is never
+      written); when the account no longer exists only the id remains, and
+      nothing marks that.
     writers:
       request: {level: optional, only_when: account_named}
       gateway: not_applicable
       action: optional
       controller: {level: conditional, when: the object is about a user}
       pam: not_applicable
+      identity_provider: {level: optional, only_when: idp_account, format: printable_text}
 
   # v0.25.0: the identity provider's own, unchanging id of the person a
   # membership action was done to. A name can be renamed and reused; this
@@ -1105,12 +1322,18 @@ keys:
       bad_credentials, the id of the account that exists, optional because an
       account may have none; never derived from what was typed; forbidden with
       any other reason. Identity data: kept out of spans and ordinary logs.
+      The identity_provider writer (v0.27.0): the provider's id of the account
+      an account action (idp.account.*) was about, also when it is the
+      actor's own, required when the action succeeded. A failure may have no
+      account (a reset asked for with a name nobody has: no id, and never
+      what was typed). Forbidden on idp.signin, idp.signout and idp.admin.*.
     writers:
       request: {level: optional, only_when: account_named}
       gateway: not_applicable
       action: {level: conditional, when: the action is membership.join or membership.leave and the person is known, check: person_known, only_when: membership_change}
       controller: {level: optional, only_when: membership_change}
       pam: not_applicable
+      identity_provider: {level: conditional, when: "an account action that succeeded: whose account it is, also when it is the actor's own", check: idp_account_succeeded, only_when: idp_account}
 
   # v0.25.0: how many people a group deletion concerns.
   - name: krateo.audit.group.member_count
@@ -1136,6 +1359,7 @@ keys:
       action: {level: conditional, when: the action is group.delete and the record is not a refusal, check: group_delete_counted}
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   # v0.15.0 (audit#37; authn's input of 2026-11-13). Written by authn's
   # request writer only, on its sign-ins: the four logins (basic, LDAP, OAuth,
@@ -1174,6 +1398,59 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
+
+  # --- v0.27.0 (authn's reserved names) ----------------------------------
+  - name: krateo.audit.reserved_for.claim
+    go: ReservedForClaim
+    type: string
+    semconv: none
+    identity: true
+    format: identity_claim
+    description: >-
+      The account a username is reserved for, in the form of
+      krateo.audit.identity.claim: authn's claim of that identity,
+      ["<strategy>","<issuer>","<subject>"]. On authn.username.reserve it is
+      the account the name was reserved for. On authn.username.release it is
+      the account the release was ASKED FOR, not the account that held the
+      name: releasing a name that somebody else holds, or one nobody
+      reserved, succeeds and touches nothing, so the key never says who held
+      the name. The actor is the service that called authn, not this account.
+      Required on these two actions on success and when the denial reason
+      starts with name_; optional with username_reserve_not_allowed,
+      invalid_request, no_mapping and on a failure; refused on any other
+      action.
+    only_when: username_reservation
+    writers:
+      request: {level: conditional, when: "the action is authn.username.reserve or authn.username.release and the outcome is success, or the denial reason starts with name_", check: reserved_for_required}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.no_change
+    go: NoChange
+    type: bool
+    semconv: none
+    values: ["true"]
+    description: >-
+      true when the action succeeded and nothing was written: the same
+      account reserves a name it already holds, or there was nothing to
+      release. An explicit statement, because a missing status code or object
+      uid would read as a gap. Only the value true, only on
+      authn.username.reserve and authn.username.release with the outcome
+      success. With it krateo.audit.object_ref.uid and http.response.status_code
+      are refused; without it, on a success, both are expected as on any
+      write. The verb and the method say what would have been written.
+    only_when: no_change_allowed
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
 
   # --- what ----------------------------------------------------------------
   - name: krateo.action
@@ -1201,6 +1478,7 @@ keys:
       action: {level: required, markable: true}
       controller: {level: required, markable: true}
       pam: {level: required, format: printable_text}
+      identity_provider: {level: required, format: printable_text}
 
   - name: krateo.audit.verb
     go: Verb
@@ -1213,14 +1491,19 @@ keys:
       Kubernetes target; for anything else the lowercase method (the
       apiserver's non-resource rule). For a record with no request to another
       authority (a sign-in, a credential exchange) it is the lowercase method
-      of the request the writer served. Omitted and marked when the method is
-      not recognised.
+      of the request the writer served, except on authn.username.reserve and
+      authn.username.release (v0.27.0): both routes are POST, so a release
+      would read as a create, and the verb there is that of the write of the
+      Secret (create for a reserve, delete for a release), and with
+      krateo.audit.no_change what would have been written. Omitted and marked
+      when the method is not recognised.
     writers:
       request: {level: required, markable: true}
       gateway: {level: required, markable: true}
       action: {level: required, markable: true}
       controller: {level: required, markable: true}
       pam: {level: required, not_when: pam_verb_contradicts_record}
+      identity_provider: not_applicable
 
   - name: http.request.method
     go: HTTPMethod
@@ -1235,7 +1518,9 @@ keys:
       of the request the writer served (krateo.request.uri records what it
       received), except on a record that has no request to another authority:
       a sign-in or a credential exchange, whose method is the method of the
-      request the writer served. A writer that knows no verb omits it and marks it. _OTHER
+      request the writer served, except on authn.username.reserve and
+      authn.username.release (v0.27.0), whose method is that of the write of
+      the Secret (POST for a reserve, DELETE for a release). A writer that knows no verb omits it and marks it. _OTHER
       for a method semconv does not name (lowercase included), with the
       method as given in http.request.method_original. Never on a
       kept_existing_value record (v0.14.0): the writer declined the write and
@@ -1247,6 +1532,7 @@ keys:
       action: {level: conditional, when: the action was an HTTP request}
       controller: {level: conditional, when: the action was an HTTP request}
       pam: {level: required, not_when: pam_method_contradicts_record}
+      identity_provider: not_applicable
 
   - name: http.request.method_original
     go: HTTPMethodOriginal
@@ -1266,6 +1552,7 @@ keys:
       action: {level: conditional, when: http.request.method is _OTHER, check: method_other}
       controller: {level: conditional, when: http.request.method is _OTHER, check: method_other}
       pam: {level: conditional, when: http.request.method is _OTHER, check: method_other, format: printable_text}
+      identity_provider: not_applicable
 
   - name: krateo.audit.dry_run
     go: DryRun
@@ -1284,6 +1571,7 @@ keys:
       action: {level: conditional, when: the record is a write, check: write}
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.outcome
     go: Outcome
@@ -1306,6 +1594,7 @@ keys:
       action: {level: required, not_when: outcome_phase_conflict}
       controller: {level: required, not_when: outcome_phase_conflict}
       pam: {level: required, not_when: outcome_phase_conflict}
+      identity_provider: {level: required, not_when: outcome_phase_conflict}
 
   - name: krateo.audit.denial_reason
     go: DenialReason
@@ -1563,6 +1852,16 @@ keys:
       #   and the record carries password in
       #   krateo.audit.authentication.methods. insufficient_assurance, which
       #   exists already, may also be written on authn.login.*.
+      # authn's reserved names (v0.27.0): POST /usernames/reserve and
+      # /usernames/release (krateo.action authn.username.reserve and
+      # authn.username.release), the same caller checks as /usernames/check.
+      #   username_reserve_not_allowed: the mapping has not opted in to
+      #   reserving names; the caller is known, the record names the Secret.
+      #   name_in_use: a RELEASE is refused because the person has already
+      #   signed in with that name, so it is in use and no longer just
+      #   reserved. (A name held by another account is name_claimed, as
+      #   before.) The record carries the account the release was asked for
+      #   in krateo.audit.reserved_for.claim.
       # CALLER UNKNOWN: with bad_credentials, unknown_account,
       # ambiguous_account, code_rejected and id_token_rejected no one was
       # identified. user.name, user.roles, krateo.audit.actor_class,
@@ -1576,7 +1875,7 @@ keys:
       # krateo.audit.actor_class or not, and a missing one is no gap and needs
       # no marker (the condition caller_optional); on any other action a
       # missing name is a gap as before.
-      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy, grant_not_found, grant_expired, grant_revoked, grant_not_active, grant_not_approved, requester_mismatch, credential_grant_mismatch, bad_credentials, unknown_account, ambiguous_account, code_rejected, id_token_rejected, account_disabled, policy_refused, sign_in_method_not_allowed, reserved_group], not_when: sign_in_reason_off_action}
+      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy, grant_not_found, grant_expired, grant_revoked, grant_not_active, grant_not_approved, requester_mismatch, credential_grant_mismatch, bad_credentials, unknown_account, ambiguous_account, code_rejected, id_token_rejected, account_disabled, policy_refused, sign_in_method_not_allowed, reserved_group, username_reserve_not_allowed, name_in_use], not_when: sign_in_reason_off_action}
       gateway: not_applicable
       # The group service's refusals (v0.25.0), the action writer's. A refusal
       # is ONE record: record_phase result, outcome denied, no intent.
@@ -1735,6 +2034,7 @@ keys:
       # grant's or a claim; delegation_not_allowed is authn's rule), so none
       # is reused.
       pam: {level: conditional, when: the record is denied, check: denied, not_when: pam_reason_contradicts_path, actions: {pam.request: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused, path_not_canonical, protocol_not_allowed, subresource_not_allowed, upgrade_not_allowed], pam.stream: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused, path_not_canonical, protocol_not_allowed, subresource_not_allowed, upgrade_not_allowed], pam.replay: [audience_mismatch, audience_missing, subject_invalid, grant_claim_invalid, grant_not_active, grant_not_approved, requester_mismatch, credential_invalid, credential_mismatch, credential_grant_mismatch, delegation_refused]}}
+      identity_provider: not_applicable
 
   - name: krateo.audit.check_result
     go: CheckResult
@@ -1779,6 +2079,7 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   # v0.26.0 (authn#254): refused sign-ins.
   - name: krateo.audit.policy_code
@@ -1799,6 +2100,7 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   # v0.26.0 (authn#254): the summary of repeated attempts. A writer that
   # refuses the same failed sign-in many times in a short time (a password
@@ -1837,6 +2139,7 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.repeated.first_time_unix_nano
     go: RepeatedFirstTime
@@ -1853,6 +2156,7 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.repeated.last_time_unix_nano
     go: RepeatedLastTime
@@ -1870,13 +2174,13 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   # v0.26.0 (authn#255): how a person proved who they are at a sign-in.
   - name: krateo.audit.authentication.methods
     go: AuthenticationMethods
     type: string[]
     semconv: none
-    only_when: methods_allowed
     description: >-
       The ways a person proved who they are at this sign-in: a list of
       password, otp, security_key, external_idp and external_second_factor,
@@ -1897,12 +2201,16 @@ keys:
       (including sign_in_method_not_allowed, which carries password); forbidden
       while the caller is unknown and on a summary of repeated attempts. A
       service account's login leaves it out: the action says it already.
+      From v0.27.0 the identity_provider writer may write it on idp.signin
+      only (the provider's own record of how the person signed in, as the
+      reader formed it from the event).
     writers:
-      request: {level: optional, format: authentication_method}
+      request: {level: optional, format: authentication_method, only_when: methods_allowed}
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
+      identity_provider: {level: optional, format: authentication_method, only_when: idp_signin}
 
   - name: krateo.audit.authorization_key
     go: AuthorizationKey
@@ -1925,6 +2233,7 @@ keys:
       action: not_applicable
       controller: {level: conditional, when: the denial reason is kept_existing_value, check: kept_existing_value}
       pam: not_applicable
+      identity_provider: not_applicable
 
   # v0.23.0: the CRM system a record's action talked to.
   - name: krateo.audit.crm.provider
@@ -1950,6 +2259,7 @@ keys:
       action: not_applicable
       controller: {level: optional}
       pam: not_applicable
+      identity_provider: not_applicable
 
   # v0.21.0 (identity-lifecycle#100): the group a record's action added the
   # affected user to, or removed them from. Generic: any writer that grants or
@@ -1996,6 +2306,7 @@ keys:
       action: {level: conditional, when: the action is a group action and the group could be named, check: group_known}
       controller: {level: optional, only_when: membership_change}
       pam: not_applicable
+      identity_provider: not_applicable
 
   # v0.15.0 (authn#155, the rulings on audit#37 of 2026-11-13, as amended
   # after authn's input). The issued token's audience decides where the
@@ -2043,6 +2354,7 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: {level: conditional, when: "the token the request presented was issued for an audience, on a record that succeeded", check: issued_or_audience_refused}
+      identity_provider: not_applicable
 
   - name: http.response.status_code
     go: HTTPStatusCode
@@ -2054,11 +2366,12 @@ keys:
       authority answered.
     not_when: denied
     writers:
-      request: {level: conditional, when: the authority answered}
+      request: {level: conditional, when: the authority answered, not_when: no_change}
       gateway: {level: conditional, when: the backend answered}
       action: {level: conditional, when: the authority answered}
       controller: {level: conditional, when: the action was an HTTP request that was answered}
       pam: {level: conditional, when: the apiserver answered, check: pam_answered, minimum: 100, maximum: 599, not_when: pam_status_contradicts_outcome}
+      identity_provider: not_applicable
 
   - name: krateo.audit.preview
     go: Preview
@@ -2078,6 +2391,7 @@ keys:
       action: {level: conditional, when: the target is a Kubernetes object (false when cluster-scoped), check: k8s_target, markable: true}
       controller: {level: conditional, when: the target is a Kubernetes object (false when cluster-scoped), check: k8s_target, markable: true}
       pam: not_applicable
+      identity_provider: not_applicable
 
   # --- which target: a Kubernetes object ------------------------------------
   - name: krateo.audit.object_ref.api_group
@@ -2091,6 +2405,7 @@ keys:
       action: {level: conditional, when: Kubernetes target outside the core group}
       controller: {level: conditional, when: Kubernetes target outside the core group}
       pam: {level: conditional, when: Kubernetes target outside the core group, format: k8s_object_name, not_when: pam_path_not_read}
+      identity_provider: not_applicable
 
   - name: krateo.audit.object_ref.api_version
     go: ObjectAPIVersion
@@ -2103,6 +2418,7 @@ keys:
       action: {level: conditional, when: Kubernetes target, check: k8s_target}
       controller: {level: conditional, when: Kubernetes target, check: k8s_target}
       pam: {level: conditional, when: Kubernetes target, check: k8s_target, format: dns_label, not_when: pam_path_not_read}
+      identity_provider: not_applicable
 
   - name: krateo.audit.object_ref.resource
     go: ObjectResource
@@ -2115,6 +2431,7 @@ keys:
       action: {level: conditional, when: Kubernetes target, check: k8s_target}
       controller: {level: conditional, when: Kubernetes target, check: k8s_target}
       pam: {level: conditional, when: Kubernetes target, check: k8s_target, format: dns_label, not_when: pam_path_not_read}
+      identity_provider: not_applicable
 
   - name: krateo.audit.object_ref.subresource
     go: ObjectSubresource
@@ -2136,6 +2453,7 @@ keys:
       action: {level: conditional, when: a subresource was addressed}
       controller: {level: conditional, when: a subresource was addressed}
       pam: {level: conditional, when: the record is a pam.stream that is not a watch, check: pam_stream_target, markable: true, only_when: pam_subresource_fits, format: dns_label, not_when: pam_path_not_read}
+      identity_provider: not_applicable
 
   - name: krateo.audit.object_ref.name
     go: ObjectName
@@ -2148,6 +2466,7 @@ keys:
       action: {level: conditional, when: the target is a named object}
       controller: {level: conditional, when: the target is a named object}
       pam: {level: conditional, when: the target is a named object, format: k8s_name_segment, not_when: pam_path_not_read}
+      identity_provider: not_applicable
 
   - name: krateo.audit.object_ref.container
     go: ObjectContainer
@@ -2161,7 +2480,7 @@ keys:
       when none was named: the apiserver then picks the pod's default
       container. pam's only (v0.19.0).
     only_when: pam_container_target
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the caller named a container}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the caller named a container}, identity_provider: not_applicable}
 
   - name: k8s.namespace.name
     go: Namespace
@@ -2174,13 +2493,14 @@ keys:
       action: {level: conditional, when: the target is namespaced}
       controller: {level: conditional, when: the target is namespaced}
       pam: {level: conditional, when: the target is namespaced, format: k8s_namespace, not_when: pam_path_not_read}
+      identity_provider: not_applicable
 
   - name: krateo.audit.object_ref.kind
     go: ObjectKind
     type: string
     semconv: none
     description: The object's kind. Not part of objectRef; never a substitute for resource.
-    writers: {request: optional, gateway: not_established, action: optional, controller: optional, pam: not_applicable}
+    writers: {request: optional, gateway: not_established, action: optional, controller: optional, pam: not_applicable, identity_provider: not_applicable}
 
   - name: krateo.audit.object_ref.uid
     go: ObjectUID
@@ -2192,11 +2512,12 @@ keys:
       object_ref.uid is the join key to the reconciles it caused, whose
       controller rows carry it as krateo.audit.cause_ref.uid.
     writers:
-      request: {level: conditional, when: "a successful, non-dry-run write"}
+      request: {level: conditional, when: "a successful, non-dry-run write, unless krateo.audit.no_change says nothing was written", not_when: no_change}
       gateway: not_established
       action: {level: conditional, when: "a successful, non-dry-run write"}
       controller: {level: conditional, when: the object is known}
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.object_ref.resource_version
     go: ObjectResourceVersion
@@ -2209,6 +2530,7 @@ keys:
       action: {level: conditional, when: "a successful, non-dry-run write that is not a DELETE"}
       controller: optional
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.object_ref.generation
     go: ObjectGeneration
@@ -2221,6 +2543,7 @@ keys:
       action: {level: conditional, when: "a successful, non-dry-run write that is not a DELETE"}
       controller: {level: conditional, when: the controller acted on a generation}
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.object_ref.content_sha256
     go: ObjectContentSHA256
@@ -2237,7 +2560,7 @@ keys:
       guessed offline.
     only_when: content_write
     credential_free: true
-    writers: {request: optional, gateway: not_established, action: optional, controller: optional, pam: not_applicable}
+    writers: {request: optional, gateway: not_established, action: optional, controller: optional, pam: not_applicable, identity_provider: not_applicable}
 
   # --- what a controller reconciled -------------------------------------------
   # A controller row has two objects: object_ref.* is the object it WROTE (the
@@ -2256,6 +2579,7 @@ keys:
       action: not_applicable
       controller: {level: conditional, when: the reconciled object is outside the core group}
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.cause_ref.api_version
     go: CauseAPIVersion
@@ -2268,6 +2592,7 @@ keys:
       action: not_applicable
       controller: {level: conditional, when: the record names a reconciled object, check: caused}
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.cause_ref.resource
     go: CauseResource
@@ -2280,6 +2605,7 @@ keys:
       action: not_applicable
       controller: {level: conditional, when: the record names a reconciled object, check: caused}
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.cause_ref.namespace
     go: CauseNamespace
@@ -2292,6 +2618,7 @@ keys:
       action: not_applicable
       controller: {level: conditional, when: the reconciled object is namespaced}
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.cause_ref.name
     go: CauseName
@@ -2304,6 +2631,7 @@ keys:
       action: not_applicable
       controller: {level: conditional, when: the record names a reconciled object, check: caused}
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.cause_ref.uid
     go: CauseUID
@@ -2319,6 +2647,7 @@ keys:
       action: not_applicable
       controller: {level: conditional, when: the record names a reconciled object, check: caused}
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.cause_ref.generation
     go: CauseGeneration
@@ -2334,6 +2663,7 @@ keys:
       action: not_applicable
       controller: {level: conditional, when: the reconciled object has a generation (every custom resource has one)}
       pam: not_applicable
+      identity_provider: not_applicable
 
   # --- which target: an external endpoint -----------------------------------
   - name: server.address
@@ -2347,6 +2677,7 @@ keys:
       action: {level: conditional, when: the target is not a Kubernetes object}
       controller: {level: conditional, when: the controller wrote to an external endpoint}
       pam: not_applicable
+      identity_provider: not_applicable
 
   # --- which target: a non-resource path (v0.12.0) ---------------------------
   - name: url.path
@@ -2368,7 +2699,7 @@ keys:
       api or apis segment defeats it. The checker refuses records that
       contradict themselves; it cannot know what really happened, and a writer
       that records a false path is outside what a schema can catch.
-    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: required, format: printable_text, not_when: pam_path_contradicts_record}}
+    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: required, format: printable_text, not_when: pam_path_contradicts_record}, identity_provider: not_applicable}
 
   # --- which endpointRef (v0.12.0, snowplow#1283) ----------------------------
   - name: krateo.audit.endpoint_ref.namespace
@@ -2383,7 +2714,7 @@ keys:
       dialled an external endpoint (server.address). It names the Endpoint
       reference, never credential data. Optional: whether the stage named an
       endpointRef is not visible on the record.
-    writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: not_applicable}
+    writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: not_applicable, identity_provider: not_applicable}
 
   - name: krateo.audit.endpoint_ref.name
     go: EndpointRefName
@@ -2399,7 +2730,7 @@ keys:
       refuses it (format endpoint_ref_name) and Emit never writes it. A
       refusal of such a reference (per_user_credential_ref) names none.
       Optional, as for the namespace.
-    writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: not_applicable}
+    writers: {request: optional, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: not_applicable, identity_provider: not_applicable}
 
   # --- the request received -------------------------------------------------
   - name: krateo.request.uri
@@ -2417,6 +2748,7 @@ keys:
       action: {level: conditional, when: the action was a received request}
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.request.source_ips
     go: SourceIPs
@@ -2431,12 +2763,25 @@ keys:
       saw, which may be a proxy or a load balancer, not the client. The
       earlier entries are claims made by whoever forwarded the request. For
       the address of the client, see krateo.request.client_address.
+      From the collector otel-collector-daemonset 0.1.59 (v0.27.0) a
+      visitor's address is shortened, except for sign-ins, refusals and
+      administrators' actions: an entry may then be a NETWORK, such as
+      203.0.113.0/24 or 2001:db8:1::/48, and not an exact address. A network
+      says that the request came from somewhere in it, never from which
+      address: it is not the client's address and must not be read as one. An
+      entry is an address or a network in canonical form (format
+      ip_address_or_network, no host bits set); the schema attaches no format
+      to the key for the request, gateway and action writers, so any text
+      they already wrote stays valid, and a reader tells an entry that holds
+      a network by the `/`. krateo.request.client_address stays ONE exact
+      address: a network is refused there (canonical_ip_address).
     writers:
       request: {level: conditional, when: "the record is one attempt, not a summary of repeated attempts", check: individual, not_when: repeated}
       gateway: required
       action: {level: conditional, when: the action was a received request}
       controller: not_applicable
       pam: {level: required, markable: true, format: ip_address}
+      identity_provider: not_applicable
 
   # v0.24.0: the client's address, when a trusted edge established it.
   - name: krateo.request.client_address
@@ -2458,12 +2803,17 @@ keys:
       identity of a person's account and never a policy key, but an address
       can be personal data, so it is handled as identity data, kept out of
       spans and ordinary logs, like krateo.request.source_ips. Optional.
+      The identity_provider writer (v0.27.0) writes the address the provider
+      itself saw for the person, when it recorded one: ONE exact address,
+      never a network (a network is a value of krateo.request.source_ips
+      only).
     writers:
       request: {level: optional, not_when: repeated}
       gateway: optional
       action: optional
       controller: not_applicable
       pam: optional
+      identity_provider: optional
 
   - name: user_agent.original
     go: UserAgent
@@ -2476,6 +2826,7 @@ keys:
       action: {level: conditional, when: the header was sent}
       controller: not_applicable
       pam: {level: conditional, when: the header was sent, format: printable_text}
+      identity_provider: not_applicable
 
   - name: krateo.request.received_time_unix_nano
     go: RequestReceivedTime
@@ -2484,7 +2835,7 @@ keys:
     marker: received_time
     marker_only: [pam]
     description: When the request was received (Kubernetes requestReceivedTimestamp), Unix nanoseconds.
-    writers: {request: {level: optional, not_when: repeated}, gateway: optional, action: optional, controller: not_applicable, pam: {level: required, markable: true, minimum: 1}}
+    writers: {request: {level: optional, not_when: repeated}, gateway: optional, action: optional, controller: not_applicable, pam: {level: required, markable: true, minimum: 1}, identity_provider: not_applicable}
 
   - name: session.id
     go: SessionID
@@ -2510,6 +2861,7 @@ keys:
       action: {level: conditional, when: inbound baggage carries a session_id-formatted value}
       controller: not_applicable
       pam: {level: conditional, when: inbound baggage carries a session_id-formatted value}
+      identity_provider: not_applicable
 
   - name: krateo.restaction.namespace
     go: RESTActionNamespace
@@ -2522,6 +2874,7 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.restaction.name
     go: RESTActionName
@@ -2534,6 +2887,7 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.restaction.stage
     go: RESTActionStage
@@ -2546,6 +2900,7 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   # --- record annotations ---------------------------------------------------
   - name: krateo.audit.incomplete
@@ -2562,6 +2917,7 @@ keys:
       action: {level: conditional, when: the record has a gap}
       controller: {level: conditional, when: the record has a gap}
       pam: {level: conditional, when: the record has a gap}
+      identity_provider: {level: conditional, when: the record has a gap}
 
   - name: krateo.audit.no_trace_context
     go: NoTraceContext
@@ -2575,6 +2931,7 @@ keys:
       action: {level: conditional, when: no span on the context}
       controller: {level: conditional, when: no span on the context}
       pam: {level: conditional, when: no span on the context}
+      identity_provider: not_applicable
 
   # --- gateway only ---------------------------------------------------------
   - name: krateo.audit.gateway.route
@@ -2582,7 +2939,7 @@ keys:
     type: string
     semconv: none
     description: The gateway route the request matched (gateway configuration).
-    writers: {request: not_applicable, gateway: required, action: not_applicable, controller: not_applicable, pam: not_applicable}
+    writers: {request: not_applicable, gateway: required, action: not_applicable, controller: not_applicable, pam: not_applicable, identity_provider: not_applicable}
 
   - name: krateo.audit.gateway.mcp_tool
     go: GatewayMCPTool
@@ -2595,6 +2952,7 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.asserted.agent_host
     go: AssertedAgentHost
@@ -2610,6 +2968,7 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   # --- client-asserted provenance (snowplow#1333) ----------------------------
   # What the portal asserted about a write in its X-Krateo-Provenance header,
@@ -2632,6 +2991,7 @@ keys:
       action: {level: conditional, when: the record carries client provenance, check: client_provenance}
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.client.agent_session_id
     go: ClientAgentSessionID
@@ -2645,7 +3005,7 @@ keys:
       it in Agentiko's own store; no prompt text is carried.
     only_when: write
     not_when: client_rejected
-    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
+    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable, identity_provider: not_applicable}
 
   - name: krateo.audit.client.confirmation_id
     go: ClientConfirmationID
@@ -2658,7 +3018,7 @@ keys:
       of one confirmed set carries the same id.
     only_when: write
     not_when: client_rejected
-    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
+    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable, identity_provider: not_applicable}
 
   - name: krateo.audit.client.confirmed_set.count
     go: ClientConfirmedSetCount
@@ -2675,6 +3035,7 @@ keys:
       action: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.client.confirmed_set.irreversible
     go: ClientConfirmedSetIrreversible
@@ -2690,6 +3051,7 @@ keys:
       action: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.client.confirmed_set.sha256
     go: ClientConfirmedSetSHA256
@@ -2708,6 +3070,7 @@ keys:
       action: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.client.confirmed_set.op
     go: ClientConfirmedSetOp
@@ -2725,6 +3088,7 @@ keys:
       action: {level: conditional, when: the record names a confirmed set, check: confirmed_set}
       controller: not_applicable
       pam: not_applicable
+      identity_provider: not_applicable
 
   - name: krateo.audit.client.requested_at
     go: ClientRequestedAt
@@ -2737,7 +3101,7 @@ keys:
       the browser's clock. Never the event time.
     only_when: write
     not_when: client_rejected
-    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
+    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable, identity_provider: not_applicable}
 
   - name: krateo.audit.client.rejected
     go: ClientRejected
@@ -2751,7 +3115,7 @@ keys:
       closed schema. The write itself still ran. The record then carries no
       other client key.
     only_when: write
-    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable}
+    writers: {request: {level: optional, not_when: repeated}, gateway: not_applicable, action: optional, controller: not_applicable, pam: not_applicable, identity_provider: not_applicable}
 
   # --- pam only (v0.19.0) ----------------------------------------------------
   # What the privileged-access proxy records beyond the keys every request
@@ -2783,6 +3147,7 @@ keys:
       action: {level: conditional, when: the record carries a record_phase, check: phase_present}
       controller: {level: conditional, when: the record carries a record_phase, check: phase_present}
       pam: required
+      identity_provider: not_applicable
 
   - name: krateo.audit.record_phase
     go: RecordPhase
@@ -2814,6 +3179,7 @@ keys:
       action: {level: conditional, when: the action is one of the group actions, check: group_action, actions: {group.create: [intent, result], group.describe: [intent, result], group.delete: [intent, result], membership.join: [intent, result], membership.leave: [intent, result]}}
       controller: {level: optional, values: [intent, result]}
       pam: {level: required, actions: {pam.request: [request], pam.stream: [open, close], pam.replay: [request]}, not_when: pam_denied_close}
+      identity_provider: not_applicable
 
   - name: krateo.audit.duration_ms
     go: DurationMS
@@ -2826,7 +3192,7 @@ keys:
       Written on the request and the close record, never on the open record,
       which has not ended. pam's only (v0.19.0).
     only_when: pam_timed
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the record is a request or a close, check: pam_timed}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the record is a request or a close, check: pam_timed}, identity_provider: not_applicable}
 
   - name: krateo.audit.pam.session_id
     go: PAMSessionID
@@ -2845,7 +3211,7 @@ keys:
       it reads nothing, as a replay is a new request that is authorised on
       its own. pam's only (v0.19.0).
     only_when: pam_session
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the record is a recorded stream's or a served replay's, check: pam_session_required, markable: true}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the record is a recorded stream's or a served replay's, check: pam_session_required, markable: true}, identity_provider: not_applicable}
 
   - name: krateo.audit.pam.grant_id
     go: PAMGrantID
@@ -2869,7 +3235,7 @@ keys:
       access needs authn's step-up token and the client certificate is held
       in a Secret only the proxy reads. Absent when the identity did not come
       from a grant. pam's only (v0.19.0; on a denied record, v0.23.0).
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the apiserver answered (the grant authorised it); on a denied record the key is optional and names the grant the token named, check: pam_answered, markable: true}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the apiserver answered (the grant authorised it); on a denied record the key is optional and names the grant the token named, check: pam_answered, markable: true}, identity_provider: not_applicable}
 
   - name: krateo.audit.content.object_key
     go: ContentObjectKey
@@ -2890,7 +3256,7 @@ keys:
       writer that stored a recording and cannot name it omits the key and
       names content_object_key in krateo.audit.incomplete.
       pam's only (v0.19.0).
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: "a recording was stored (content.capture complete or terminated_at_cap), or the record is a replay", check: pam_object_stored, markable: true, only_when: pam_object_stored}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: "a recording was stored (content.capture complete or terminated_at_cap), or the record is a replay", check: pam_object_stored, markable: true, only_when: pam_object_stored}, identity_provider: not_applicable}
 
   - name: krateo.audit.content.sha256
     go: ContentSHA256
@@ -2908,7 +3274,7 @@ keys:
       recorded stream, and absent when nothing was stored. A writer that
       stored a recording and cannot give its hash omits the key and names
       content_hash in krateo.audit.incomplete. pam's only (v0.19.0).
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: a recording was stored (content.capture complete or terminated_at_cap), check: pam_capture_stored, markable: true, only_when: pam_capture_stored, not_when: pam_null_digest}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: a recording was stored (content.capture complete or terminated_at_cap), check: pam_capture_stored, markable: true, only_when: pam_capture_stored, not_when: pam_null_digest}, identity_provider: not_applicable}
 
   - name: krateo.audit.content.bytes.stdin
     go: ContentBytesStdin
@@ -2917,7 +3283,7 @@ keys:
     minimum: 0
     description: The bytes the caller sent on the stream's stdin, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).
     only_when: pam_stdio_stream
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the recording of an exec or attach stream was stored, check: pam_stdio_stored}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the recording of an exec or attach stream was stored, check: pam_stdio_stored}, identity_provider: not_applicable}
 
   - name: krateo.audit.content.bytes.stdout
     go: ContentBytesStdout
@@ -2926,7 +3292,7 @@ keys:
     minimum: 0
     description: The bytes the stream sent on stdout, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).
     only_when: pam_stdio_stream
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the recording of an exec or attach stream was stored, check: pam_stdio_stored}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the recording of an exec or attach stream was stored, check: pam_stdio_stored}, identity_provider: not_applicable}
 
   - name: krateo.audit.content.bytes.stderr
     go: ContentBytesStderr
@@ -2935,7 +3301,7 @@ keys:
     minimum: 0
     description: The bytes the stream sent on stderr, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).
     only_when: pam_stdio_stream
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the recording of an exec or attach stream was stored, check: pam_stdio_stored}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the recording of an exec or attach stream was stored, check: pam_stdio_stored}, identity_provider: not_applicable}
 
   - name: krateo.audit.content.bytes.forward
     go: ContentBytesForward
@@ -2944,7 +3310,7 @@ keys:
     minimum: 0
     description: The bytes a port-forward stream carried, as recorded. On the close record of a pam.stream. pam's only (v0.19.0).
     only_when: pam_forward_stream
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the recording of a port-forward stream was stored, check: pam_forward_stored}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the recording of a port-forward stream was stored, check: pam_forward_stored}, identity_provider: not_applicable}
 
   - name: krateo.audit.content.capture
     go: ContentCapture
@@ -2959,7 +3325,235 @@ keys:
       recording could not be stored. On the close record of a pam.stream.
       pam's only (v0.19.0).
     only_when: pam_recorded_stream
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the record closes a recorded stream, check: pam_recorded_stream}}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the record closes a recorded stream, check: pam_recorded_stream}, identity_provider: not_applicable}
+
+  # --- identity_provider only (v0.27.0) -------------------------------------
+  - name: krateo.audit.source_event.id
+    go: SourceEventID
+    type: string
+    semconv: none
+    description: >-
+      The identity provider's own id of the event, as it holds it (the primary key
+      of its event store: a UUID with one provider; the format stays opaque_id for
+      another). Two records with the same krateo.audit.identity_provider.realm and
+      the same id are the SAME event, a reader that fetched it twice: a duplicate
+      is not refused here (the library has no memory) and readers count distinct
+      ids. identity_provider's only (v0.27.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: required, format: opaque_id}
+
+  - name: krateo.audit.source_event.type
+    go: SourceEventType
+    type: string
+    semconv: none
+    description: >-
+      The provider's own type of the event, such as LOGIN_ERROR, exactly as it
+      names it (1 to 64 of A-Z, 0-9 and _, starting with a letter: format
+      upper_token), so that nothing is lost in the translation to krateo.action.
+      identity_provider's only (v0.27.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: required, format: upper_token}
+
+  - name: krateo.audit.identity_provider.realm
+    go: IdentityProviderRealm
+    type: string
+    semconv: none
+    description: >-
+      The realm or directory of the identity provider the event belongs to, 1 to
+      128 printable characters and no ? (format realm_name). identity_provider's
+      only (v0.27.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: required, format: realm_name}
+
+  - name: krateo.audit.identity_provider.actor_realm
+    go: IdentityProviderActorRealm
+    type: string
+    semconv: none
+    description: >-
+      The realm the ACTOR belongs to, when it is not the realm of the event (an
+      administrator of the management realm acting on another realm). Absent when
+      both are the same (format realm_name). identity_provider's only (v0.27.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: optional, format: realm_name}
+
+  - name: krateo.audit.identity_provider.client_id
+    go: IdentityProviderClientID
+    type: string
+    semconv: none
+    description: >-
+      The application the person used, as the provider names it, when the event
+      names one. Required when an actor is known and its class could not be
+      established (the record is marked actor_class): the application is then what
+      still tells who it was. identity_provider's only (v0.27.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: conditional, when: "an actor is known but its class could not be established; otherwise, when the event names one", check: idp_actor_unclassified, format: printable_text}
+
+  - name: krateo.audit.identity_provider.broker
+    go: IdentityProviderBroker
+    type: string
+    semconv: none
+    description: >-
+      The alias of the outside identity provider that vouched for the person, when
+      the sign-in was brokered. identity_provider's only (v0.27.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: conditional, when: the sign-in was brokered, format: printable_text}
+
+  - name: krateo.audit.identity_provider.error_code
+    go: IdentityProviderErrorCode
+    type: string
+    semconv: none
+    description: >-
+      The provider's own code for why an event was refused or failed (1 to 64 of
+      a-z, 0-9 and _, starting with a letter: format error_code), exactly as the
+      provider gives it. Required when krateo.audit.outcome is not success, and
+      forbidden on a success. identity_provider's only (v0.27.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: conditional, when: the outcome is not success, check: not_succeeded, only_when: not_succeeded, format: error_code}
+
+  - name: krateo.audit.identity_provider.resource_type
+    go: IdentityProviderResourceType
+    type: string
+    semconv: none
+    description: >-
+      The kind of resource an administrator acted on, as the provider names it
+      (USER, GROUP, CLIENT; format upper_token). Required on idp.admin.*,
+      forbidden elsewhere. identity_provider's only (v0.27.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: conditional, when: the action is an administrator action, check: idp_admin, only_when: idp_admin, format: upper_token}
+
+  - name: krateo.audit.identity_provider.resource_path
+    go: IdentityProviderResourcePath
+    type: string
+    semconv: none
+    description: >-
+      The path of the resource an administrator acted on, as the provider gives
+      it, without a query or a fragment: at most 1024 printable characters, no ?,
+      no # and no line break (format resource_path). A segment may be a name an
+      administrator chose (roles/<name>, an alias). Required on idp.admin.*,
+      forbidden elsewhere. identity_provider's only (v0.27.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: conditional, when: the action is an administrator action, check: idp_admin, only_when: idp_admin, format: resource_path}
+
+  - name: user.id
+    go: UserID
+    type: string
+    semconv: development
+    identity: true
+    description: >-
+      The identity provider's own, unchanging id of the ACTOR. Required when the action succeeded (somebody did it), optional on a denied or failed attempt, where the actor may be unknown, with no marker: a record that lacks it is simply missing it.
+      For an account of the platform's own identity provider, it is the same value
+      as the third element of authn's krateo.audit.identity.claim, so that the two
+      can be matched; they are never matched by name. Identity data: kept out of
+      spans and ordinary logs. Forbidden on idp.account.reset_requested, which has
+      no actor. identity_provider's only (v0.27.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: conditional, when: "the action succeeded (and is not a reset request, which has no actor)", check: idp_actor_required, not_when: idp_no_actor, format: printable_text}
+
+  - name: krateo.audit.credential.type
+    go: CredentialType
+    type: string
+    semconv: none
+    values: [password, otp, webauthn, webauthn-passwordless, recovery-authn-codes, other]
+    description: >-
+      What kind of credential an account action set or removed: password, otp,
+      webauthn, webauthn-passwordless, recovery-authn-codes or other (a closed
+      set: anything the reader does not know is other). Required when
+      idp.account.credential_set or idp.account.credential_removed succeeded,
+      optional when it did not, and forbidden on any other action.
+      identity_provider's only (v0.27.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: conditional, when: a credential action succeeded, check: idp_credential_succeeded, only_when: idp_credential}
+
+  - name: krateo.audit.changed_fields
+    go: ChangedFields
+    type: string[]
+    semconv: none
+    description: >-
+      The NAMES of the fields of an account that a profile change touched, never a
+      value: sorted, with no repeated name, at most 32, each of format field_name
+      (no =, no :, no @, no space), so a name=value pair or an e-mail address
+      cannot pass; the reader forms the names, and an e-mail address appears as
+      the name email. Required on idp.account.profile_changed, forbidden
+      elsewhere. identity_provider's only (v0.27.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: conditional, when: the action is idp.account.profile_changed, check: idp_profile_changed, only_when: idp_profile_changed, format: field_name}
+
+  - name: krateo.audit.required_actions
+    go: RequiredActions
+    type: string[]
+    semconv: none
+    description: >-
+      The actions a person is asked to take, from the provider's own names
+      (UPDATE_PASSWORD; format required_action), sorted with no repeated name, at
+      most 32. Only on idp.account.setup_link_used. identity_provider's only
+      (v0.27.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: optional, only_when: idp_setup_link, format: required_action}
 
   # --- v0.3 names, written side by side during W1, removed when W1 closes ----
   - name: outcome
@@ -2968,7 +3562,7 @@ keys:
     semconv: none
     values: [success, failure, denied, unknown]
     replaced_by: krateo.audit.outcome
-    writers: {pam: not_applicable}
+    writers: {pam: not_applicable, identity_provider: not_applicable}
     description: The v0.3 name of krateo.audit.outcome.
 
   - name: enduser.id
@@ -2977,7 +3571,7 @@ keys:
     semconv: deprecated
     identity: true
     replaced_by: user.name
-    writers: {pam: not_applicable}
+    writers: {pam: not_applicable, identity_provider: not_applicable}
     dual_write: false
     description: >-
       The v0.3 copy of user.name; deprecated in semconv. Written only by a
@@ -2989,7 +3583,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.api_group
-    writers: {pam: not_applicable}
+    writers: {pam: not_applicable, identity_provider: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.api_group.
 
   - name: k8s.resource.version
@@ -2997,7 +3591,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.api_version
-    writers: {pam: not_applicable}
+    writers: {pam: not_applicable, identity_provider: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.api_version.
 
   - name: k8s.resource.resource
@@ -3005,7 +3599,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.resource
-    writers: {pam: not_applicable}
+    writers: {pam: not_applicable, identity_provider: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.resource.
 
   - name: k8s.resource.subresource
@@ -3013,7 +3607,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.subresource
-    writers: {pam: not_applicable}
+    writers: {pam: not_applicable, identity_provider: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.subresource.
 
   - name: k8s.resource.kind
@@ -3021,7 +3615,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.kind
-    writers: {pam: not_applicable}
+    writers: {pam: not_applicable, identity_provider: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.kind.
 
   - name: k8s.resource.name
@@ -3029,7 +3623,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.name
-    writers: {pam: not_applicable}
+    writers: {pam: not_applicable, identity_provider: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.name.
 
   - name: k8s.object.uid
@@ -3037,7 +3631,7 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.uid
-    writers: {pam: not_applicable}
+    writers: {pam: not_applicable, identity_provider: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.uid.
 
   - name: k8s.object.generation
@@ -3045,7 +3639,7 @@ keys:
     type: int
     semconv: none
     replaced_by: krateo.audit.object_ref.generation
-    writers: {pam: not_applicable}
+    writers: {pam: not_applicable, identity_provider: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.generation.
 
   - name: k8s.object.resource_version
@@ -3053,5 +3647,5 @@ keys:
     type: string
     semconv: none
     replaced_by: krateo.audit.object_ref.resource_version
-    writers: {pam: not_applicable}
+    writers: {pam: not_applicable, identity_provider: not_applicable}
     description: The v0.3 name of krateo.audit.object_ref.resource_version.
