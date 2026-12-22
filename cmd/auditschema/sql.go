@@ -111,6 +111,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondIDPAdmin:               "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAdminActions()) + ")",
 	audit.CondIDPNoActor:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPResetRequested) + ")",
 	audit.CondNotSucceeded:           "(" + attr(audit.KeyOutcome) + " != '' AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondIDPActorRequired:       "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderActions()) + " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionIDPResetRequested) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondIDPActorKnown:          "(" + attr(audit.KeyUserID) + " != '')",
 	audit.CondIDPActorUnclassified:   "(" + attr(audit.KeyUserID) + " != '' AND " + attr(audit.KeyActorClass) + " = '')",
 	audit.CondGrantExchangeApprover: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantExchange) + " AND (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +

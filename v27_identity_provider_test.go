@@ -168,6 +168,7 @@ func TestV27A_WhatEachActionRequires(t *testing.T) {
 				KeyChangedFields:                a == ActionIDPProfileChanged,
 				KeyIdentityProviderResourceType: slices.Contains(idpAdminActions, a),
 				KeyIdentityProviderResourcePath: slices.Contains(idpAdminActions, a),
+				KeyUserID:                       o == OutcomeSuccess && a != ActionIDPResetRequested,
 				// an actor of known id has a class, which is required or marked
 				KeyActorClass: a != ActionIDPResetRequested,
 			} {
@@ -731,6 +732,7 @@ func TestV27A_TheConditionsAreOnTheActionsAndTheOutcome(t *testing.T) {
 				CondIDPAdmin:               slices.Contains(idpAdminActions, a),
 				CondIDPNoActor:             a == ActionIDPResetRequested,
 				CondNotSucceeded:           o != "" && o != OutcomeSuccess,
+				CondIDPActorRequired:       a != ActionIDPResetRequested && o == OutcomeSuccess,
 				CondIDPActorKnown:          a != ActionIDPResetRequested,
 				CondIDPActorUnclassified:   false,
 			} {

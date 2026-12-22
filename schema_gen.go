@@ -760,8 +760,10 @@ const (
 	// forbidden elsewhere. identity_provider's only (v0.27.0).
 	KeyIdentityProviderResourcePath = "krateo.audit.identity_provider.resource_path"
 	// KeyUserID is "user.id". The identity provider's own, unchanging id of the
-	// ACTOR, when it is known. For an account of the platform's own identity
-	// provider, it is the same value as the third element of authn's
+	// ACTOR. Required when the action succeeded (somebody did it), optional on a
+	// denied or failed attempt, where the actor may be unknown, with no marker: a
+	// record that lacks it is simply missing it. For an account of the platform's
+	// own identity provider, it is the same value as the third element of authn's
 	// krateo.audit.identity.claim, so that the two can be matched; they are never
 	// matched by name. Identity data: kept out of spans and ordinary logs.
 	// Forbidden on idp.account.reset_requested, which has no actor.
@@ -1876,6 +1878,12 @@ const (
 	// CondNotSucceeded: krateo.audit.outcome is present and is not success
 	// (denied, failure or unknown).
 	CondNotSucceeded Condition = "not_succeeded"
+	// CondIDPActorRequired: krateo.audit.outcome is success and krateo.action is
+	// an identity-provider action other than idp.account.reset_requested: an
+	// action that succeeded was done by somebody, so the provider's id of that
+	// actor must be on the record. On a denied or failed attempt the actor may be
+	// unknown.
+	CondIDPActorRequired Condition = "idp_actor_required"
 	// CondIDPActorKnown: user.id is present: the provider named the actor.
 	CondIDPActorKnown Condition = "idp_actor_known"
 	// CondIDPActorUnclassified: user.id is present and krateo.audit.actor_class is
@@ -2053,7 +2061,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM, WriterIdentityProvider}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -2096,6 +2104,7 @@ var schemaPopulations = []Population{
 	{Scope: "github.com/krateo-platformops/composition-dynamic-controller/audit", Writer: WriterController, Who: "the composition-dynamic-controller's helm writes to a Composition's children (one record per child installed, upgraded, pruned or kept)", Historical: false},
 	{Scope: "github.com/krateo-platformops/core-provider/audit", Writer: WriterController, Who: "core-provider's *.krateo.io spec writes (authn mapping, spoke mirror Compositions, hub delete) and its RBAC and credential-Secret writes", Historical: false},
 	{Scope: "github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit", Writer: WriterPAM, Who: "pam-hop", Historical: false},
+	{Scope: "github.com/krateo-platformops/identity-lifecycle/audit/idp", Writer: WriterIdentityProvider, Who: "identity-lifecycle's reader of the identity provider's events (idp.*)", Historical: false},
 	{Scope: "github.com/krateo-platformops/identity-lifecycle/audit/action", Writer: WriterAction, Who: "identity-lifecycle's group service (group.create, group.describe, group.delete, membership.join, membership.leave)", Historical: false},
 	{Scope: "github.com/krateo-platformops/oasgen-provider/audit", Writer: WriterController, Who: "oasgen-provider's RBAC (rbac.apply, rbac.delete) and admission-policy (admissionpolicy.apply) writes", Historical: false},
 }
@@ -4917,14 +4926,14 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The identity provider's own, unchanging id of the ACTOR, when it is known. For an account of the platform's own identity provider, it is the same value as the third element of authn's krateo.audit.identity.claim, so that the two can be matched; they are never matched by name. Identity data: kept out of spans and ordinary logs. Forbidden on idp.account.reset_requested, which has no actor. identity_provider's only (v0.27.0).",
+		Description:    "The identity provider's own, unchanging id of the ACTOR. Required when the action succeeded (somebody did it), optional on a denied or failed attempt, where the actor may be unknown, with no marker: a record that lacks it is simply missing it. For an account of the platform's own identity provider, it is the same value as the third element of authn's krateo.audit.identity.claim, so that the two can be matched; they are never matched by name. Identity data: kept out of spans and ordinary logs. Forbidden on idp.account.reset_requested, which has no actor. identity_provider's only (v0.27.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
 			WriterPAM:              {Level: LevelNotApplicable},
-			WriterIdentityProvider: {Level: LevelOptional, NotWhen: CondIDPNoActor, Format: "printable_text"},
+			WriterIdentityProvider: {Level: LevelConditional, When: "the action succeeded (and is not a reset request, which has no actor)", Check: CondIDPActorRequired, NotWhen: CondIDPNoActor, Format: "printable_text"},
 		},
 	},
 	{

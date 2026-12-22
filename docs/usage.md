@@ -1345,6 +1345,34 @@ Emitter writes in three cases, listed last.
   marks the record `writer`; the request and gateway writers' still do. (3)
   An Event with a phase and no id gets a minted one on those two writers.
 
+## Adopting v0.27.0
+
+The `identity_provider` writer is for a reader of an identity provider's own
+events: each event becomes one record of `krateo.action` `idp.*`, written with
+`audit.WithWriter(audit.WriterIdentityProvider)`. Two things differ from the
+other writers.
+
+A reader MUST use `EmitChecked`. The record's time is the time the provider
+gave the event (`Event.Time`), never the time of the call, so a record without
+a valid time is not written at all, and `Emit` says nothing about a record it
+did not write. The reader's position may move past an event only after
+`EmitChecked` returned without an error AND the batch was flushed
+successfully.
+
+| `EmitChecked` returns | Written? | What the reader does |
+|---|---|---|
+| `ErrTimeRequired` | no | Permanent: the event has no time. Count it and pass over it. |
+| `ErrTimeInFuture` | no | May solve itself (the clock of the provider is ahead of ours by more than `MaxTimeSkew`, 5 minutes). Try again on later passes; give up after an hour. |
+| `*EmitError` | yes, without the refused keys | Never send the event again: the record is already there. The error names keys and reasons, never values. |
+| `ErrTimeNotForWriter` | yes, with the time of the call | A bug in the caller: `Event.Time` is for this writer only. |
+| a flush error (the exporter's, not this package's) | unknown | Repeat; the position stays. This package does not de-duplicate: a repeated event is recognised by `krateo.audit.source_event.id`, which the consumer reads. |
+| nil | yes | Move on. A missing required key is a gap, not an error: `audit.Check` reports it. |
+
+Lists (`changed_fields`, `required_actions`) must be sorted, without repeats and
+at most 32 long; `Emit` never sorts them for you. `user.id` is required when the
+action succeeded (except `idp.account.reset_requested`, which has no actor) and
+optional when it was denied or failed.
+
 ## Testing a writer
 
 Drive each emit site through the real SDK and assert the record conforms for

@@ -150,6 +150,8 @@ func evalIdentityProviderCondition(c Condition, present *record.Record) (holds, 
 	case CondNotSucceeded:
 		o := strOf(present, KeyOutcome)
 		return o != "" && o != OutcomeSuccess, true
+	case CondIDPActorRequired:
+		return idpActionIs(present, idpActions) && !actionIs(present, ActionIDPResetRequested) && outcomeIs(present, OutcomeSuccess), true
 	case CondIDPActorKnown:
 		return has(KeyUserID), true
 	case CondIDPActorUnclassified:

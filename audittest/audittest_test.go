@@ -180,6 +180,27 @@ func TestWriters_ConformAndEveryRequiredKeyIsDetected(t *testing.T) {
 	}
 }
 
+// v0.27.0 (C2), through the public helpers: authn's refused exchange for a
+// subject token that is not valid has no caller, which is correct. Removing
+// krateo.action from it also removes the exemption that depends on it, so
+// Check then reports user.name and actor_class too; AssertRequiredKeysDetected
+// used to fail on this very record because it took those findings for
+// findings about other keys. relatedTo now counts a key whose condition holds
+// differently without the removed key. It failed with the earlier relatedTo
+// (by reading it: only the removed key and its replacements were related); CI
+// is where this was run.
+func TestRefusedExchangeWithNoCaller_RequiredKeysAreDetected(t *testing.T) {
+	rec := audittest.NewRecorder(t)
+	e := audit.New(rec.Logger("test/audit"), audit.WithWriter(audit.WriterRequest))
+	e.Emit(sessionCtx(t), audit.Event{
+		Action: audit.ActionTokenExchange, Verb: "post", HTTPMethod: "POST", Outcome: audit.OutcomeDenied,
+		DenialReason: audit.DenialReasonSubjectTokenInvalid,
+		RequestURI:   "/exchange", SourceIPs: []string{"192.0.2.10"}})
+	r := rec.Only(t)
+	audittest.AssertConformant(t, audit.WriterRequest, r)
+	audittest.AssertRequiredKeysDetected(t, audit.WriterRequest, r)
+}
+
 // The falsifier covers cause_ref where it is required: once a record names a
 // cause, removing its uid, version, resource or name alone is caught.
 func TestAssertRequiredKeysDetected_CoversCauseRef(t *testing.T) {

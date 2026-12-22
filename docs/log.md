@@ -11,6 +11,12 @@ timestamp: 2026-12-22T00:00:00Z
 
 - **2026-12-23**: v0.27.0 (in preparation). Everything is additive: every record
   valid in v0.26.0 stays valid with the same result.
+  - **`user.id` is required on success (part A).** On the identity_provider
+    writer the actor's id is required when the outcome is success, except on
+    `idp.account.reset_requested` (no actor), and stays optional on a denied or
+    failed attempt; no marker. New condition `idp_actor_required`. The writer's
+    population is `identity-lifecycle/audit/idp`. `docs/usage.md` has the
+    reader's table of what `EmitChecked` returns.
   - **A new writer, `identity_provider` (part A).** An event an identity provider
     recorded itself and a reader fetched from the provider's own event store
     (`audit.WriterIdentityProvider`, code `I`). Strict (as pam: Emit never writes

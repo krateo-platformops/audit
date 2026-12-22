@@ -454,6 +454,13 @@ conditions:
     go: CondNotSucceeded
     description: >-
       krateo.audit.outcome is present and is not success (denied, failure or unknown).
+  - id: idp_actor_required
+    go: CondIDPActorRequired
+    description: >-
+      krateo.audit.outcome is success and krateo.action is an identity-provider
+      action other than idp.account.reset_requested: an action that succeeded
+      was done by somebody, so the provider's id of that actor must be on the
+      record. On a denied or failed attempt the actor may be unknown.
   - id: idp_actor_known
     go: CondIDPActorKnown
     description: >-
@@ -1009,6 +1016,10 @@ populations:
   # v0.25.0: the group service, a person's or an agent's action on the
   # identity provider's groups. A scope of its own, beside the same module's
   # controller scope, as authn's (authn/audit/controller) are.
+  # v0.27.0: the identity provider's events, read by identity-lifecycle's reader.
+  - scope: github.com/krateo-platformops/identity-lifecycle/audit/idp
+    writer: identity_provider
+    who: identity-lifecycle's reader of the identity provider's events (idp.*)
   - scope: github.com/krateo-platformops/identity-lifecycle/audit/action
     writer: action
     who: identity-lifecycle's group service (group.create, group.describe, group.delete, membership.join, membership.leave)
@@ -3474,7 +3485,7 @@ keys:
     semconv: development
     identity: true
     description: >-
-      The identity provider's own, unchanging id of the ACTOR, when it is known.
+      The identity provider's own, unchanging id of the ACTOR. Required when the action succeeded (somebody did it), optional on a denied or failed attempt, where the actor may be unknown, with no marker: a record that lacks it is simply missing it.
       For an account of the platform's own identity provider, it is the same value
       as the third element of authn's krateo.audit.identity.claim, so that the two
       can be matched; they are never matched by name. Identity data: kept out of
@@ -3486,7 +3497,7 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
-      identity_provider: {level: optional, not_when: idp_no_actor, format: printable_text}
+      identity_provider: {level: conditional, when: "the action succeeded (and is not a reset request, which has no actor)", check: idp_actor_required, not_when: idp_no_actor, format: printable_text}
 
   - name: krateo.audit.credential.type
     go: CredentialType

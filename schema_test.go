@@ -121,7 +121,7 @@ func TestSchema_Rulings(t *testing.T) {
 		r := get(KeyUserName).Writers[w]
 		if w == WriterIdentityProvider {
 			// v0.27.0: the reader's lookup of user.id, optional, no marker of its own.
-			if r.Level != LevelOptional || r.Markable || r.NotWhen != CondIDPNoActor {
+			if r.Level != LevelOptional || r.Markable || r.NotWhen != CondIDPNoActor { // (user.name, not user.id)
 				t.Errorf("user.name for %s = %+v, want optional, not markable, not on a record with no actor", w, r)
 			}
 			continue
