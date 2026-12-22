@@ -222,8 +222,8 @@ const (
 	// before krateo.audit.repeated.first_time_unix_nano: a value below it is
 	// out-of-range.
 	KeyRepeatedLastTime = "krateo.audit.repeated.last_time_unix_nano"
-	// KeyAuthenticationMethods is "krateo.audit.authentication.methods". The ways a
-	// person proved who they are at this sign-in: a list of password, otp,
+	// KeyAuthenticationMethods is "krateo.audit.authentication.methods". The ways
+	// a person proved who they are at this sign-in: a list of password, otp,
 	// security_key, external_idp and external_second_factor, each at most once (a
 	// repeated value is reported duplicate). Optional: absent means not stated,
 	// which is no gap and has no marker. It is never derived from the assurance
@@ -236,12 +236,12 @@ const (
 	// identity provider vouches for it; which one is not known. external_idp and
 	// external_second_factor may stand together, and each together with otp or
 	// security_key. A proven second factor is otp, security_key or
-	// external_second_factor; external_idp or password alone is not one. Allowed on
-	// authn.login.* and authn.stepup.oidc, on a success and on a refusal whose
+	// external_second_factor; external_idp or password alone is not one. Allowed
+	// on authn.login.* and authn.stepup.oidc, on a success and on a refusal whose
 	// caller is known (including sign_in_method_not_allowed, which carries
-	// password); forbidden while the caller is unknown and on a summary of repeated
-	// attempts. A service account's login leaves it out: the action says it
-	// already.
+	// password); forbidden while the caller is unknown and on a summary of
+	// repeated attempts. A service account's login leaves it out: the action says
+	// it already.
 	KeyAuthenticationMethods = "krateo.audit.authentication.methods"
 	// KeyAuthorizationKey is "krateo.audit.authorization_key". The
 	// authorization-bearing annotation or label a controller declined to overwrite
@@ -1158,21 +1158,21 @@ var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA25
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
 var formatPatterns = map[string]*regexp.Regexp{
-	FormatSHA256Hex:      regexp.MustCompile("^[0-9a-f]{64}$"),
-	FormatUUID:           regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
-	FormatOpaqueID:       regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$"),
-	FormatSessionID:      regexp.MustCompile("^[A-Za-z0-9._-]{1,128}$"),
-	FormatUUIDRFC4122:    regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"),
-	FormatPAMObjectKey:   regexp.MustCompile("^sessions/(?:(?:0{3}[1-9]|0{2}[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})/(?:(?:0[13578]|1[02])/(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)/(?:0[1-9]|[12][0-9]|30)|02/(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:0[48]|[2468][048]|[13579][26])00)/02/29)/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(cast|pfwd)$"),
-	FormatK8sObjectName:  regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9.]{0,251}[a-z0-9])$"),
-	FormatPrintableText:  regexp.MustCompile("^[^\\x00-\\x1f\\x7f-\\x9f\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2060}-\\x{2064}\\x{2066}-\\x{2069}\\x{feff}]{1,1000}$"),
-	FormatProviderToken:  regexp.MustCompile("^[a-z][a-z0-9-]{0,62}$"),
-	FormatPolicyCode:     regexp.MustCompile("^[a-z0-9-]{1,63}$"),
+	FormatSHA256Hex:            regexp.MustCompile("^[0-9a-f]{64}$"),
+	FormatUUID:                 regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
+	FormatOpaqueID:             regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$"),
+	FormatSessionID:            regexp.MustCompile("^[A-Za-z0-9._-]{1,128}$"),
+	FormatUUIDRFC4122:          regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"),
+	FormatPAMObjectKey:         regexp.MustCompile("^sessions/(?:(?:0{3}[1-9]|0{2}[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})/(?:(?:0[13578]|1[02])/(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)/(?:0[1-9]|[12][0-9]|30)|02/(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:0[48]|[2468][048]|[13579][26])00)/02/29)/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(cast|pfwd)$"),
+	FormatK8sObjectName:        regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9.]{0,251}[a-z0-9])$"),
+	FormatPrintableText:        regexp.MustCompile("^[^\\x00-\\x1f\\x7f-\\x9f\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2060}-\\x{2064}\\x{2066}-\\x{2069}\\x{feff}]{1,1000}$"),
+	FormatProviderToken:        regexp.MustCompile("^[a-z][a-z0-9-]{0,62}$"),
+	FormatPolicyCode:           regexp.MustCompile("^[a-z0-9-]{1,63}$"),
 	FormatAuthenticationMethod: regexp.MustCompile("^(password|otp|security_key|external_idp|external_second_factor)$"),
-	FormatK8sNameSegment: regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:@=+,~-]{0,252}$"),
-	FormatDNSLabel:       regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
-	FormatK8sNamespace:   regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
-	FormatURLPath:        regexp.MustCompile("^/[^?#\\s]{0,1000}$"),
+	FormatK8sNameSegment:       regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:@=+,~-]{0,252}$"),
+	FormatDNSLabel:             regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
+	FormatK8sNamespace:         regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9]{0,61}[a-z0-9])$"),
+	FormatURLPath:              regexp.MustCompile("^/[^?#\\s]{0,1000}$"),
 }
 
 // ValidDelegationLink reports whether s is of format delegation_link, as Check enforces it:
@@ -1345,31 +1345,31 @@ func ValidTokenAudience(s string) bool { return ValidFormat(FormatTokenAudience,
 
 // formatValidators is each format's generated validator.
 var formatValidators = map[string]func(string) bool{
-	FormatDelegationLink:     ValidDelegationLink,
-	FormatMarkerList:         ValidMarkerList,
-	FormatSHA256Hex:          ValidSHA256Hex,
-	FormatContentHash:        ValidContentHash,
-	FormatUUID:               ValidUUID,
-	FormatOpaqueID:           ValidOpaqueID,
-	FormatSessionID:          ValidSessionID,
-	FormatUUIDRFC4122:        ValidUUIDRFC4122,
-	FormatPAMObjectKey:       ValidPAMObjectKey,
-	FormatK8sObjectName:      ValidK8sObjectName,
-	FormatPrintableText:      ValidPrintableText,
-	FormatGroupPath:          ValidGroupPath,
-	FormatProviderToken:      ValidProviderToken,
-	FormatPolicyCode:         ValidPolicyCode,
+	FormatDelegationLink:       ValidDelegationLink,
+	FormatMarkerList:           ValidMarkerList,
+	FormatSHA256Hex:            ValidSHA256Hex,
+	FormatContentHash:          ValidContentHash,
+	FormatUUID:                 ValidUUID,
+	FormatOpaqueID:             ValidOpaqueID,
+	FormatSessionID:            ValidSessionID,
+	FormatUUIDRFC4122:          ValidUUIDRFC4122,
+	FormatPAMObjectKey:         ValidPAMObjectKey,
+	FormatK8sObjectName:        ValidK8sObjectName,
+	FormatPrintableText:        ValidPrintableText,
+	FormatGroupPath:            ValidGroupPath,
+	FormatProviderToken:        ValidProviderToken,
+	FormatPolicyCode:           ValidPolicyCode,
 	FormatAuthenticationMethod: ValidAuthenticationMethod,
-	FormatK8sNameSegment:     ValidK8sNameSegment,
-	FormatIPAddress:          ValidIPAddress,
-	FormatCanonicalIPAddress: ValidCanonicalIPAddress,
-	FormatDNSLabel:           ValidDNSLabel,
-	FormatK8sNamespace:       ValidK8sNamespace,
-	FormatEndpointRefName:    ValidEndpointRefName,
-	FormatURLPath:            ValidURLPath,
-	FormatRFC3339:            ValidRFC3339,
-	FormatIdentityClaim:      ValidIdentityClaim,
-	FormatTokenAudience:      ValidTokenAudience,
+	FormatK8sNameSegment:       ValidK8sNameSegment,
+	FormatIPAddress:            ValidIPAddress,
+	FormatCanonicalIPAddress:   ValidCanonicalIPAddress,
+	FormatDNSLabel:             ValidDNSLabel,
+	FormatK8sNamespace:         ValidK8sNamespace,
+	FormatEndpointRefName:      ValidEndpointRefName,
+	FormatURLPath:              ValidURLPath,
+	FormatRFC3339:              ValidRFC3339,
+	FormatIdentityClaim:        ValidIdentityClaim,
+	FormatTokenAudience:        ValidTokenAudience,
 }
 
 // The writer classes.
@@ -2466,7 +2466,7 @@ var schemaKeys = []KeySpec{
 		Type:           TypeStringSlice,
 		Semconv:        "none",
 		Values:         nil,
-		Format:         "authentication_method",
+		Format:         "",
 		Marker:         "",
 		Identity:       false,
 		Asserted:       false,
@@ -2480,7 +2480,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The ways a person proved who they are at this sign-in: a list of password, otp, security_key, external_idp and external_second_factor, each at most once (a repeated value is reported duplicate). Optional: absent means not stated, which is no gap and has no marker. It is never derived from the assurance level. password: the account's password was checked. otp: a one-time code was checked. security_key: a WebAuthn credential was used, whatever it is, a hardware key, one on the device or one synchronised in software; the value says nothing about hardware. external_idp: the person signed in through the customer's own identity system; it says nothing about a factor. external_second_factor: that system also confirmed a second factor and our identity provider vouches for it; which one is not known. external_idp and external_second_factor may stand together, and each together with otp or security_key. A proven second factor is otp, security_key or external_second_factor; external_idp or password alone is not one. Allowed on authn.login.* and authn.stepup.oidc, on a success and on a refusal whose caller is known (including sign_in_method_not_allowed, which carries password); forbidden while the caller is unknown and on a summary of repeated attempts. A service account's login leaves it out: the action says it already.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional},
+			WriterRequest:    {Level: LevelOptional, Format: "authentication_method"},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelNotApplicable},
 			WriterController: {Level: LevelNotApplicable},
