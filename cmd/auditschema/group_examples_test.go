@@ -11,6 +11,10 @@ import (
 	"github.com/krateo-platformops/audit"
 )
 
+// groupScope is the instrumentation scope of the group service's records, whose
+// writer is the action writer (schema "Where each writer's records land").
+const groupScope = "github.com/krateo-platformops/identity-lifecycle/audit/action"
+
 // examples/group-records holds the records a reader of the group service's
 // audit trail meets (v0.25.0), as OTLP JSON: each file conforms for the action
 // writer, no two of its records share a key, and its records of one change
@@ -34,6 +38,11 @@ func TestGroupExamplesConform(t *testing.T) {
 			keys := map[string]bool{}
 			ids := map[string]bool{}
 			for i, r := range recs {
+				// the scope the group service writes under: the one place a
+				// reader learns which records are the action writer's
+				if r.scopeName != groupScope {
+					t.Errorf("record %d: scope %q, want %q", i, r.scopeName, groupScope)
+				}
 				if v := audit.CheckRecord(audit.WriterAction, r.eventName, r.attrs); len(v) != 0 {
 					t.Errorf("record %d: %v", i, v)
 				}

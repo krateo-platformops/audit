@@ -10,7 +10,9 @@ timestamp: 2026-12-22T00:00:00Z
 # Examples
 
 - [group-records](../examples/group-records): the records of the group
-  service (v0.25.0) as OTLP JSON, one file per case a reader meets: a pair, a
+  service (v0.25.0) as OTLP JSON, written under the scope
+  `github.com/krateo-platformops/identity-lifecycle/audit/action` (writer class
+  `action`), one file per case a reader meets: a pair, a
   lone intent, an unknown result, a refusal, a deletion with three people and
   a person adding themselves. Each conforms for the action writer
   (`auditschema check -writer action`).

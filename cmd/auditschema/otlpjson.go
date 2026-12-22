@@ -16,6 +16,9 @@ import (
 type record struct {
 	eventName string
 	attrs     []attribute.KeyValue
+	// scopeName is the instrumentation scope of the request's scopeLogs the
+	// record came from; empty for a bare record or an array.
+	scopeName string
 }
 
 // The OTLP/JSON shapes (opentelemetry-proto, JSON encoding: lowerCamelCase
@@ -23,6 +26,9 @@ type record struct {
 type jsonRequest struct {
 	ResourceLogs []struct {
 		ScopeLogs []struct {
+			Scope struct {
+				Name string `json:"name"`
+			} `json:"scope"`
 			LogRecords []jsonLogRecord `json:"logRecords"`
 		} `json:"scopeLogs"`
 	} `json:"resourceLogs"`
@@ -66,6 +72,7 @@ func decodeRecords(r io.Reader) ([]record, error) {
 	}
 	raw = bytes.TrimSpace(raw)
 	var lrs []jsonLogRecord
+	var scopes []string // the scope of each of lrs, when the input names them
 	switch {
 	case len(raw) > 0 && raw[0] == '[':
 		if err := json.Unmarshal(raw, &lrs); err != nil {
@@ -84,6 +91,9 @@ func decodeRecords(r io.Reader) ([]record, error) {
 			for _, rl := range req.ResourceLogs {
 				for _, sl := range rl.ScopeLogs {
 					lrs = append(lrs, sl.LogRecords...)
+					for range sl.LogRecords {
+						scopes = append(scopes, sl.Scope.Name)
+					}
 				}
 			}
 		} else {
@@ -104,7 +114,11 @@ func decodeRecords(r io.Reader) ([]record, error) {
 			}
 			attrs = append(attrs, attribute.KeyValue{Key: attribute.Key(kv.Key), Value: v})
 		}
-		out = append(out, record{eventName: lr.EventName, attrs: attrs})
+		var scope string
+		if i < len(scopes) {
+			scope = scopes[i]
+		}
+		out = append(out, record{eventName: lr.EventName, attrs: attrs, scopeName: scope})
 	}
 	return out, nil
 }

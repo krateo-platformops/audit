@@ -1252,6 +1252,14 @@ today: a record without the new key is byte for byte what v0.23.0 wrote.
 Additive: every record valid in v0.24.0 stays valid. What changes is what an
 Emitter writes in three cases, listed last.
 
+**Before the group service is switched on:** Install the portal version that reads the action scope before the group service is switched on; an older one doesn't show its changes on the Audit page.
+
+- **The scope.** The group service's records are written under the
+  instrumentation scope
+  `github.com/krateo-platformops/identity-lifecycle/audit/action`, the action
+  writer's. A reader that selects audit records by scope has to include it;
+  nothing in a record's attributes says which scope it came from.
+
 - **Group actions (action writer).** `audit.GroupActions()`: `group.create`,
   `group.describe`, `group.delete`, `membership.join`, `membership.leave`.
   Every one carries `krateo.audit.record_phase`, `krateo.audit.request_id`,

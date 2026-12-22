@@ -10,8 +10,11 @@ timestamp: 2026-12-22T00:00:00Z
 # group-records
 
 One JSON file per case a reader of the group service's audit trail meets
-(v0.25.0). Each file is a JSON array of LogRecords, the shape
-`auditschema check` reads, and conforms for the action writer:
+(v0.25.0). Each file is an OTLP export request (`resourceLogs`, as the
+collector receives it) whose `scopeLogs` names the scope the group service
+writes under, **`github.com/krateo-platformops/identity-lifecycle/audit/action`**,
+and so the writer class **`action`**; a reader that selects records by scope has
+to include it. The records of every file conform for the action writer:
 
 ```sh
 go run ./cmd/auditschema check -writer action < examples/group-records/pair.json

@@ -13,6 +13,10 @@ timestamp: 2026-12-22T00:00:00Z
   two phases of a change. Every record valid in v0.24.0 stays valid (the
   corpus of `testdata/v0.24.0`, `TestDifferential_V0240`); the changes in
   what an Emitter writes are listed last.
+  - **Before the group service is switched on:** Install the portal version that reads the action scope before the group service is switched on; an older one doesn't show its changes on the Audit page. The records are written
+    under the instrumentation scope
+    `github.com/krateo-platformops/identity-lifecycle/audit/action`, the
+    action writer's; a reader that selects records by scope must include it.
   - Actions of the action writer (`audit.GroupActions`): `group.create`,
     `group.describe`, `group.delete` (new, `ActionGroupCreate`,
     `ActionGroupDescribe`, `ActionGroupDelete`), and `membership.join` and
@@ -76,7 +80,10 @@ timestamp: 2026-12-22T00:00:00Z
     exporter's acknowledgement and to recognise a record delivered twice. Each
     part is length-prefixed, so no two records of a change share a key.
   - Examples for readers: `examples/group-records/*.json` (a pair, a lone
-    intent, an unknown, a refusal, a deletion with three people, a self-join).
+    intent, an unknown, a refusal, a deletion with three people, a self-join),
+    as OTLP export requests that name the scope
+    `github.com/krateo-platformops/identity-lifecycle/audit/action` (writer
+    class `action`); `TestGroupExamplesConform` checks it in every file.
   - Changed output of an Emitter: a controller's `membership.leave`
     with no `AffectedUserUID` is now marked `affected_user_uid` (the record
     stays valid); a `membership.join` without it is not marked, because the
