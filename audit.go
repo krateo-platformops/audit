@@ -170,7 +170,10 @@ type Event struct {
 	// krateo.audit.authentication.methods (v0.26.0, authn#255): password, otp,
 	// security_key, external_idp, external_second_factor, each at most once.
 	// Written only when every value is of format authentication_method and none
-	// repeats; empty means not stated (no gap, no marker). Leave it out while the
+	// repeats; empty means not stated (no gap, no marker). One invalid or
+	// repeated value drops the WHOLE list, and the record then says "not
+	// stated": the writer checks each value with ValidAuthenticationMethod
+	// before it sends. Leave it out while the
 	// caller is unknown, on a summary and on an action that is not a login or a
 	// step-up (MethodsActions): Check reports it there.
 	AuthenticationMethods []string
