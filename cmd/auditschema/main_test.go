@@ -193,12 +193,19 @@ func TestSQL_IsGeneratedFromTheSchema(t *testing.T) {
 			t.Errorf("key and marker arrays differ in length:\n%s\n%s", m[1], m[2])
 		}
 	}
+	// A key only a writer with no population writes has no column: the
+	// identity_provider writer (v0.27.0) has no scope yet, so no rules query.
+	populated := func(k audit.KeySpec) bool {
+		return slices.ContainsFunc(audit.Writers(), func(w audit.Writer) bool {
+			return len(scopesOf(w, false)) > 0 && k.Writers[w].Level > audit.LevelNotEstablished
+		})
+	}
 	// Every enum and every key of the closed set appears.
 	for _, k := range audit.Keys() {
 		if !strings.Contains(sql, "'"+k.Name+"'") {
 			t.Errorf("key %s is not in the SQL", k.Name)
 		}
-		if len(k.Values) > 0 && !strings.Contains(sql, alias("bad", k.Name)) {
+		if len(k.Values) > 0 && populated(k) && !strings.Contains(sql, alias("bad", k.Name)) {
 			t.Errorf("enum %s has no bad_ column", k.Name)
 		}
 	}
@@ -216,7 +223,7 @@ func TestSQL_IsGeneratedFromTheSchema(t *testing.T) {
 				want++
 			}
 		}
-		if want == 0 {
+		if want == 0 && populated(k) {
 			t.Errorf("%s: no rules query can carry its column, so this arm tests nothing for it", k.Name)
 		}
 		// Whole aliases only: one key's alias may prefix another's

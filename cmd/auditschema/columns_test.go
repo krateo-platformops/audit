@@ -442,6 +442,33 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		rows = append(rows, pamRows(rich)...)
 	}
 	s := attribute.String
+	if w == audit.WriterRequest {
+		// v0.27.0: authn's reserved names. The rich row is a refusal of another
+		// action, so no condition of the reservation holds on it: these rows make
+		// each hold, with the claim and the statement that nothing changed present
+		// and missing, and the claim and the statement on an action that is not
+		// a reservation's.
+		reserve := dropKeys(setKey(rich, s(audit.KeyAction, audit.ActionAuthnUsernameReserve), s(audit.KeyOutcome, audit.OutcomeSuccess)),
+			func(k string) bool { return k == audit.KeyDenialReason })
+		release := setKey(reserve, s(audit.KeyAction, audit.ActionAuthnUsernameRelease))
+		refused := setKey(release, s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonNameInUse))
+		noClaim := func(attrs []attribute.KeyValue) []attribute.KeyValue {
+			return dropKeys(attrs, func(k string) bool { return k == audit.KeyReservedForClaim })
+		}
+		noChange := func(attrs []attribute.KeyValue) []attribute.KeyValue {
+			return dropKeys(attrs, func(k string) bool { return k == audit.KeyNoChange })
+		}
+		rows = append(rows,
+			fixtureRow{"a reserve that succeeded", reserve},
+			fixtureRow{"a reserve that succeeded, no claim", noClaim(reserve)},
+			fixtureRow{"a reserve that succeeded, no change stated", noChange(reserve)},
+			fixtureRow{"a release that succeeded, no claim", noClaim(release)},
+			fixtureRow{"a release refused, name in use", refused},
+			fixtureRow{"a release refused, name in use, no claim", noClaim(refused)},
+			fixtureRow{"a refusal that is not about the name, no claim", noClaim(setKey(refused, s(audit.KeyDenialReason, audit.DenialReasonUsernameReserveNotAllowed)))},
+			fixtureRow{"a claim and no change on another action", setKey(rich, s(audit.KeyAction, "example.action"), s(audit.KeyOutcome, audit.OutcomeSuccess))},
+		)
+	}
 	if w == audit.WriterController {
 		// v0.23.0: the CRM provider is allowed on the CRM actions only. The rich
 		// row is a membership change, so the key is dropped from it above.

@@ -74,13 +74,13 @@ func TestParse_RefusesABrokenSchema(t *testing.T) {
 	// Each arm: the text replaced, its replacement, and the refusal it must
 	// get, so an arm cannot pass on another rule's refusal.
 	for name, m := range map[string][3]string{
-		"unknown level":        {"request: required, gateway: required, action: required, controller: required, pam: required}", "request: mandatory, gateway: required, action: required, controller: required, pam: required}", `unknown level "mandatory"`},
+		"unknown level":        {"request: required, gateway: required, action: required, controller: required, pam: required, identity_provider: required}", "request: mandatory, gateway: required, action: required, controller: required, pam: required, identity_provider: required}", `unknown level "mandatory"`},
 		"unknown field":        {"    semconv: deprecated\n", "    semconv: deprecated\n    colour: red\n", "colour"},
 		"unknown type":         {"type: bool\n", "type: boolean\n", `unknown type "boolean"`},
 		"unknown condition":    {"check: k8s_target}", "check: k8s_targ}", "needs a conditional level and a declared condition"},
-		"when without cond":    {"controller: optional\n      pam: {level: conditional, when: the token carries groups, format: printable_text}\n\n  - name: krateo.audit.actor_class", "controller: {level: optional, when: never}\n      pam: {level: conditional, when: the token carries groups, format: printable_text}\n\n  - name: krateo.audit.actor_class", "`when` goes with, and only with, conditional"},
+		"when without cond":    {"controller: optional\n      pam: {level: conditional, when: the token carries groups, format: printable_text}\n      identity_provider: not_applicable\n\n  - name: krateo.audit.actor_class", "controller: {level: optional, when: never}\n      pam: {level: conditional, when: the token carries groups, format: printable_text}\n      identity_provider: not_applicable\n\n  - name: krateo.audit.actor_class", "`when` goes with, and only with, conditional"},
 		"markable, no marker":  {"action: {level: conditional, when: the token carries groups}", "action: {level: conditional, when: the token carries groups, markable: true}", "markable needs a marker"},
-		"missing writer":       {"    writers: {request: {level: optional, not_when: repeated}, gateway: optional, action: optional, controller: not_applicable, pam: {level: required, markable: true, minimum: 1}}", "    writers: {request: {level: optional, not_when: repeated}, gateway: optional, action: optional, pam: {level: required, markable: true, minimum: 1}}", `no requirement for writer "controller"`},
+		"missing writer":       {"    writers: {request: {level: optional, not_when: repeated}, gateway: optional, action: optional, controller: not_applicable, pam: {level: required, markable: true, minimum: 1}, identity_provider: not_applicable}", "    writers: {request: {level: optional, not_when: repeated}, gateway: optional, action: optional, pam: {level: required, markable: true, minimum: 1}, identity_provider: not_applicable}", `no requirement for writer "controller"`},
 		"asserted outside":     {"    asserted: true\n", "    asserted: false\n", "asserted keys, and only they"},
 		"identity asserted":    {"    asserted: true\n", "    asserted: true\n    identity: true\n", "an asserted key is never identity"},
 		"dangling replacement": {"replaced_by: krateo.audit.outcome", "replaced_by: krateo.audit.result", "is not a current key"},
@@ -108,7 +108,7 @@ func TestParse_RefusesABrokenSchema(t *testing.T) {
 		"per-writer values on a writer that cannot write": {"      gateway: not_applicable\n      # The group service's refusals", "      gateway: {level: not_applicable, values: [x]}\n      # The group service's refusals", `writer "gateway": every writer that may write`},
 		"per-writer and key-level values":                 {"    only_when: denied\n", "    only_when: denied\n    values: [x]\n", "per-writer values and key-level values exclude each other"},
 		// Every other writer not_applicable: only the type rule can refuse it.
-		"per-writer values on a non-string": {"delegation_refused]}}\n\n  - name: krateo.audit.check_result", "delegation_refused]}}\n\n  - name: x.int\n    go: XInt\n    type: int\n    semconv: none\n    description: d\n    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: {level: optional, values: [one]}, pam: not_applicable}\n\n  - name: krateo.audit.check_result", `key "x.int": per-writer values need a string key, not int`},
+		"per-writer values on a non-string": {"delegation_refused]}}\n      identity_provider: not_applicable\n\n  - name: krateo.audit.check_result", "delegation_refused]}}\n      identity_provider: not_applicable\n\n  - name: x.int\n    go: XInt\n    type: int\n    semconv: none\n    description: d\n    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: {level: optional, values: [one]}, pam: not_applicable, identity_provider: not_applicable}\n\n  - name: krateo.audit.check_result", `key "x.int": per-writer values need a string key, not int`},
 		"malformed per-writer value":        {"values: [kept_resource_policy, kept_existing_value]}", "values: [Kept-Resource-Policy]}", `value "Kept-Resource-Policy" is malformed`},
 		"duplicate per-writer value":        {"values: [kept_resource_policy, kept_existing_value]}", "values: [kept_resource_policy, kept_resource_policy, kept_existing_value]}", `value "kept_resource_policy" is malformed (lower_snake_case) or duplicate`},
 		// a_b1 and a_b_1 are both well formed, and both make DenialReasonAB1.
@@ -383,17 +383,17 @@ func TestParse_ReplacedKeyWriterOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(raw)
-	const old = "    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable}\n"
+	const old = "    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable, identity_provider: not_applicable}\n"
 	if !strings.Contains(src, old) {
 		t.Fatal("precondition: k8s.resource.resource carries its pam override")
 	}
 	for name, m := range map[string]struct{ with, err string }{
-		"not_established holds": {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_established}\n", ""},
-		"two writers hold":      {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable, gateway: not_applicable}\n", ""},
-		"a required override":   {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: required}\n", "may only override a writer to not_applicable or not_established"},
-		"an optional override":  {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: optional}\n", "may only override a writer to not_applicable or not_established"},
-		"a markable override":   {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, markable: true}}\n", "may only override a writer to not_applicable or not_established"},
-		"an only_when override": {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, only_when: denied}}\n", "may only override a writer to not_applicable or not_established"},
+		"not_established holds": {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_established, identity_provider: not_applicable}\n", ""},
+		"two writers hold":      {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable, gateway: not_applicable, identity_provider: not_applicable}\n", ""},
+		"a required override":   {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: required, identity_provider: not_applicable}\n", "may only override a writer to not_applicable or not_established"},
+		"an optional override":  {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: optional, identity_provider: not_applicable}\n", "may only override a writer to not_applicable or not_established"},
+		"a markable override":   {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, markable: true}, identity_provider: not_applicable}\n", "may only override a writer to not_applicable or not_established"},
+		"an only_when override": {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, only_when: denied}, identity_provider: not_applicable}\n", "may only override a writer to not_applicable or not_established"},
 		"an unknown writer":     {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pamm: not_applicable}\n", `names unknown writer "pamm"`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -479,11 +479,11 @@ func TestParse_StrictWriterFormatBoundsMarkersAndScopes(t *testing.T) {
 		"a writer bound on a string key":               {"pam: {level: conditional, when: the header was sent, format: printable_text}", "pam: {level: conditional, when: the header was sent, format: printable_text, minimum: 1}", "bound an int key"},
 		"a minimum above the maximum":                  {"minimum: 100, maximum: 599", "minimum: 600, maximum: 599", "is above maximum"},
 		"a marker_only writer that does not exist":     {"    marker_only: [pam]\n    description: >-\n      The addressed subresource", "    marker_only: [pamm]\n    description: >-\n      The addressed subresource", `marker_only names unknown writer "pamm"`},
-		"a standalone only writer that is unknown":     {"    only: [pam]\n    description: >-\n      a strict writer", "    only: [pamm]\n    description: >-\n      a strict writer", `only names unknown writer "pamm"`},
+		"a standalone only writer that is unknown":     {"    only: [pam, identity_provider]\n    description: >-\n      a strict writer", "    only: [pamm]\n    description: >-\n      a strict writer", `only names unknown writer "pamm"`},
 		"a scope outside the organisations":            {"  - scope: github.com/krateo-platformops/snowplow/audit\n", "  - scope: github.com/someone-else/snowplow/audit\n", "a scope is a module path under one of"},
 		"a historical scope inside the rule":           {"    historical: true\n", "", "a scope is a module path under one of"},
-		"a replaced key override with a writer format": {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable}\n", "    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, format: dns_label}}\n", "may only override a writer to not_applicable or not_established"},
-		"a replaced key override with a bound":         {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable}\n", "    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, minimum: 1}}\n", "may only override a writer to not_applicable or not_established"},
+		"a replaced key override with a writer format": {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable, identity_provider: not_applicable}\n", "    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, format: dns_label}, identity_provider: not_applicable}\n", "may only override a writer to not_applicable or not_established"},
+		"a replaced key override with a bound":         {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable, identity_provider: not_applicable}\n", "    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, minimum: 1}, identity_provider: not_applicable}\n", "may only override a writer to not_applicable or not_established"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			bad := strings.Replace(src, m.from, m.to, 1)
@@ -505,12 +505,12 @@ func TestParse_StrictWriterFormatBoundsMarkersAndScopes(t *testing.T) {
 	for _, w := range s.Writers {
 		if w.StrictEmit {
 			strict++
-			if w.ID != "pam" {
+			if w.ID != "pam" && w.ID != "identity_provider" {
 				t.Errorf("writer %s is strict", w.ID)
 			}
 		}
 	}
-	if strict != 1 || len(s.ScopeOrgs) == 0 {
+	if strict != 2 || len(s.ScopeOrgs) == 0 {
 		t.Errorf("strict writers %d, scope orgs %v", strict, s.ScopeOrgs)
 	}
 }

@@ -604,13 +604,6 @@ func actionReaders(s *schema) string {
 			rules = append(rules, "`"+k.Name+"` on `"+strings.Join(actions, "`, `")+"`")
 		}
 	}
-	// A writer's own closed list of actions (v0.27.0): Check reports any other
-	// action of that writer as bad-enum.
-	for _, w := range s.Writers {
-		if len(w.Actions) > 0 {
-			rules = append(rules, "the closed list of the `"+w.ID+"` writer's own actions: `"+strings.Join(w.Actions, "`, `")+"`")
-		}
-	}
 	switch len(rules) {
 	case 0:
 		return "No rule reads it."
@@ -618,6 +611,21 @@ func actionReaders(s *schema) string {
 		return "The only rule that reads it is a per-action closed set (above): " + rules[0] + "."
 	}
 	return "The only rules that read it are the per-action closed sets (above): " + strings.Join(rules, "; ") + "."
+}
+
+// writerActionLists is the sentence on the closed lists of actions that a
+// writer declares of its own (v0.27.0), or "" when no writer does.
+func writerActionLists(s *schema) string {
+	var parts []string
+	for _, w := range s.Writers {
+		if len(w.Actions) > 0 {
+			parts = append(parts, "the `"+w.ID+"` writer's `"+strings.Join(w.Actions, "`, `")+"`")
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "A writer may also declare a closed list of the actions it writes, and `Check` then reports any other action of that writer as bad-enum: " + strings.Join(parts, "; ") + ".\n"
 }
 
 // actionLiteralsDoc renders the registry section of docs/schema.md.
@@ -630,7 +638,7 @@ func actionLiteralsDoc(s *schema) string {
 its values: ` + "`Check`" + ` accepts any non-empty literal, except on a writer
 with a closed list of actions of its own (v0.27.0).
 ` + actionReaders(s) + `
-The literals below are registered so that writers spell the same action the
+` + writerActionLists(s) + `The literals below are registered so that writers spell the same action the
 same way and readers can query by it. A writer registers a literal by adding
 it here, in ` + "`internal/schemagen/doc.go`" + `; every action a per-action set
 declares must be registered.

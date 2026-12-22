@@ -92,7 +92,7 @@ func checkMarkers(t *testing.T, i int, ev Event, cfg Writer, opts []Option, old 
 		ws = []Writer{cfg}
 	}
 	if cfg == "" && slices.Contains(declaredActions(WriterPAM), ev.Action) {
-		ws = schemaWriters
+		ws = markingSet()
 	}
 	want := missingMarkers(ws, bare)
 	// The marker the writer-less Emitter adds for pam fields is not a gap.

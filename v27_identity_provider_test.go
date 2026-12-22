@@ -189,7 +189,8 @@ func TestV27A_WhatEachActionRequires(t *testing.T) {
 func TestV27A_AnActorWhoseClassIsNotKnown(t *testing.T) {
 	rec := idpRecord(ActionIDPSignin, OutcomeSuccess)
 	marked := with(without(rec, KeyActorClass), attribute.String(KeyIncomplete, "actor_class"))
-	if got := Check(WriterIdentityProvider, marked); len(got) != 0 {
+	// a marked gap is reported as incomplete, as on every writer, and nothing else
+	if got := Check(WriterIdentityProvider, marked); !slices.Equal(got, []Violation{vio(KeyActorClass, ReasonIncomplete)}) {
 		t.Errorf("a marked class with the application: %v", got)
 	}
 	if got := Check(WriterIdentityProvider, without(marked, KeyIdentityProviderClientID)); !slices.Contains(got, vio(KeyIdentityProviderClientID, ReasonMissing)) {
