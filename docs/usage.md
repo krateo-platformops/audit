@@ -1277,6 +1277,9 @@ Emitter writes in three cases, listed last.
   action writer) and `AffectedUser` the name (optional). A person acting on
   their own membership may name themselves: the rule that the affected user
   is never the actor holds for every other action.
+- **Refusing a group.delete as too large** (`group_too_large`) is one `result`,
+  `denied`, naming the group; the count is optional on any refusal (write it
+  when known) and required on the intent and on a result that is not denied.
 - **Refusals before the group or the person is known** (`not_administrator`,
   `human_required`, `group_names_not_full`, `step_up_required`,
   `origin_not_allowed`; `audit.GroupRefusedBeforeKnown()`) leave out the

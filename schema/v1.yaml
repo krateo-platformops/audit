@@ -285,9 +285,9 @@ conditions:
   - id: group_delete_counted
     go: CondGroupDeleteCounted
     description: >-
-      krateo.action is group.delete and the record is not a refusal made
-      before the group could be named (the same five denial reasons as
-      group_known): the number of people in the group is known.
+      krateo.action is group.delete and krateo.audit.outcome is not denied
+      (an intent has no outcome): the record is not a refusal, so the number
+      of people in the group is known.
   - id: phase_present
     go: CondPhasePresent
     description: krateo.audit.record_phase is present.
@@ -1010,14 +1010,15 @@ keys:
       The group's deletion with people in it writes one membership.leave
       intent per person beside the group.delete intent, all with one
       krateo.audit.request_id, and a count that the intents and the result
-      state again. Required, except on a refusal made before the group could
-      be named (krateo.audit.denial_reason not_administrator, human_required,
-      group_names_not_full, step_up_required or origin_not_allowed). A count,
-      never a list of people.
+      state again. Required on the intent and on a result that is not denied;
+      on a refusal (outcome denied) it is optional, written when known
+      (group_in_use, group_changed and group_too_large refusals know it, a
+      refusal before the group could be named does not). A count, never a
+      list of people.
     writers:
       request: not_applicable
       gateway: not_applicable
-      action: {level: conditional, when: the action is group.delete and the group could be named, check: group_delete_counted}
+      action: {level: conditional, when: the action is group.delete and the record is not a refusal, check: group_delete_counted}
       controller: not_applicable
       pam: not_applicable
 
@@ -1421,6 +1422,8 @@ keys:
       #   here would be undone.
       #   group_in_use: the group still has people and the request did not
       #   ask to remove them.
+      #   group_too_large: the group has more people than can be deleted in
+      #   one step (a group.delete refusal).
       #   group_changed: the group has more people than the request confirmed.
       #   group_names_not_full: a group was named by a bare name, not by its
       #   full path (the caller is told full names are needed).
@@ -1432,7 +1435,7 @@ keys:
       #   another cause; the meaning here is the action writer's own.
       #   origin_not_allowed: the request came from an origin the service
       #   does not admit.
-      action: {level: optional, values: [group_protected, group_declared, group_in_use, group_changed, group_names_not_full, not_administrator, human_required, step_up_required, origin_not_allowed]}
+      action: {level: optional, values: [group_protected, group_declared, group_in_use, group_too_large, group_changed, group_names_not_full, not_administrator, human_required, step_up_required, origin_not_allowed]}
       # kept_resource_policy: helm declined a delete because the object carries
       # helm.sh/resource-policy: keep (verb delete, outcome denied).
       # kept_existing_value (v0.14.0): the writer declined to overwrite an

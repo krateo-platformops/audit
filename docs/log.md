@@ -56,9 +56,11 @@ timestamp: 2026-12-22T00:00:00Z
     stays optional and on join and leave only. The group is a full path.
   - `krateo.audit.group.member_count` (`Event.GroupMemberCount`, an int, at
     least 0): the number of people in a group being deleted, on both
-    `group.delete` records; required except on the five refusals.
+    `group.delete` records; required on the intent and on a result that is not
+    denied, optional on a refusal (written when known).
   - Denial reasons of the action writer: `group_protected`, `group_declared`,
-    `group_in_use`, `group_changed`, `group_names_not_full`,
+    `group_in_use`, `group_too_large` (more people than one step can delete),
+    `group_changed`, `group_names_not_full`,
     `not_administrator`, `human_required`, `step_up_required`,
     `origin_not_allowed`. `step_up_required` already was the request writer's
     value, with another cause; the others are new. A refusal is one record:

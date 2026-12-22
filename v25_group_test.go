@@ -275,11 +275,22 @@ func TestGroup_MemberCountOnGroupDelete(t *testing.T) {
 			t.Errorf("count on %s: %v", a, got)
 		}
 	}
-	// a refusal that knew the group (group_in_use, group_changed) carries the count
-	for _, r := range []string{DenialReasonGroupInUse, DenialReasonGroupChanged} {
-		rec := without(refused(groupRec(ActionGroupDelete, RecordPhaseResult, ""), r), KeyGroupMemberCount)
-		if got := Check(WriterAction, rec); !has(got, vio(KeyGroupMemberCount, ReasonMissing)) {
-			t.Errorf("%s without the count: %v", r, got)
+	// a refusal may carry the count (written when known) and need not
+	for _, r := range []string{DenialReasonGroupInUse, DenialReasonGroupChanged, DenialReasonGroupTooLarge, DenialReasonHumanRequired} {
+		withC, withoutC := refused(groupRec(ActionGroupDelete, RecordPhaseResult, ""), r), without(refused(groupRec(ActionGroupDelete, RecordPhaseResult, ""), r), KeyGroupMemberCount)
+		if early := slices.Contains(GroupRefusedBeforeKnown(), r); !early {
+			if got := Check(WriterAction, withC); len(got) != 0 {
+				t.Errorf("%s with the count: %v", r, got)
+			}
+			if got := Check(WriterAction, withoutC); len(got) != 0 {
+				t.Errorf("%s without the count: %v", r, got)
+			}
+		}
+	}
+	// a result that is not denied still needs it
+	for _, o := range []string{OutcomeSuccess, OutcomeFailure, OutcomeUnknown} {
+		if got := Check(WriterAction, without(groupRec(ActionGroupDelete, RecordPhaseResult, o), KeyGroupMemberCount)); !has(got, vio(KeyGroupMemberCount, ReasonMissing)) {
+			t.Errorf("result %s without the count: %v", o, got)
 		}
 	}
 }
@@ -316,7 +327,7 @@ func mustStr(attrs []attribute.KeyValue, k string) string {
 }
 
 func TestGroup_DenialReasons(t *testing.T) {
-	want := []string{"group_protected", "group_declared", "group_in_use", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"}
+	want := []string{"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"}
 	d, _ := LookupKey(KeyDenialReason)
 	if got := d.Writers[WriterAction].Values; !slices.Equal(got, want) {
 		t.Fatalf("the action writer's reasons %v", got)

@@ -92,10 +92,11 @@ const (
 	// intent and the result): the number the deletion concerns. The group's
 	// deletion with people in it writes one membership.leave intent per person
 	// beside the group.delete intent, all with one krateo.audit.request_id, and a
-	// count that the intents and the result state again. Required, except on a
-	// refusal made before the group could be named (krateo.audit.denial_reason
-	// not_administrator, human_required, group_names_not_full, step_up_required or
-	// origin_not_allowed). A count, never a list of people.
+	// count that the intents and the result state again. Required on the intent
+	// and on a result that is not denied; on a refusal (outcome denied) it is
+	// optional, written when known (group_in_use, group_changed and
+	// group_too_large refusals know it, a refusal before the group could be named
+	// does not). A count, never a list of people.
 	KeyGroupMemberCount = "krateo.audit.group.member_count"
 	// KeyIdentityClaim is "krateo.audit.identity.claim". The verified identity's
 	// claim, as authn compares it in its name guard: exactly
@@ -806,6 +807,9 @@ const (
 	// DenialReasonGroupInUse is "group_in_use", a krateo.audit.denial_reason value
 	// of writer action.
 	DenialReasonGroupInUse = "group_in_use"
+	// DenialReasonGroupTooLarge is "group_too_large", a krateo.audit.denial_reason
+	// value of writer action.
+	DenialReasonGroupTooLarge = "group_too_large"
 	// DenialReasonGroupChanged is "group_changed", a krateo.audit.denial_reason
 	// value of writer action.
 	DenialReasonGroupChanged = "group_changed"
@@ -1373,9 +1377,9 @@ const (
 	// krateo.audit.denial_reason is not not_administrator, human_required,
 	// group_names_not_full, step_up_required or origin_not_allowed.
 	CondPersonKnown Condition = "person_known"
-	// CondGroupDeleteCounted: krateo.action is group.delete and the record is not
-	// a refusal made before the group could be named (the same five denial reasons
-	// as group_known): the number of people in the group is known.
+	// CondGroupDeleteCounted: krateo.action is group.delete and
+	// krateo.audit.outcome is not denied (an intent has no outcome): the record is
+	// not a refusal, so the number of people in the group is known.
 	CondGroupDeleteCounted Condition = "group_delete_counted"
 	// CondPhasePresent: krateo.audit.record_phase is present.
 	CondPhasePresent Condition = "phase_present"
@@ -1953,11 +1957,11 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            minOf(0),
 		LessThan:       "",
-		Description:    "The number of people in the group when it is deleted, on both group.delete records (the intent and the result): the number the deletion concerns. The group's deletion with people in it writes one membership.leave intent per person beside the group.delete intent, all with one krateo.audit.request_id, and a count that the intents and the result state again. Required, except on a refusal made before the group could be named (krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required or origin_not_allowed). A count, never a list of people.",
+		Description:    "The number of people in the group when it is deleted, on both group.delete records (the intent and the result): the number the deletion concerns. The group's deletion with people in it writes one membership.leave intent per person beside the group.delete intent, all with one krateo.audit.request_id, and a count that the intents and the result state again. Required on the intent and on a result that is not denied; on a refusal (outcome denied) it is optional, written when known (group_in_use, group_changed and group_too_large refusals know it, a refusal before the group could be named does not). A count, never a list of people.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelConditional, When: "the action is group.delete and the group could be named", Check: CondGroupDeleteCounted},
+			WriterAction:     {Level: LevelConditional, When: "the action is group.delete and the record is not a refusal", Check: CondGroupDeleteCounted},
 			WriterController: {Level: LevelNotApplicable},
 			WriterPAM:        {Level: LevelNotApplicable},
 		},
@@ -2165,7 +2169,7 @@ var schemaKeys = []KeySpec{
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelOptional, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", "grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch"}},
 			WriterGateway:    {Level: LevelNotApplicable},
-			WriterAction:     {Level: LevelOptional, Values: []string{"group_protected", "group_declared", "group_in_use", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"}},
+			WriterAction:     {Level: LevelOptional, Values: []string{"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"}},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
 			WriterPAM:        {Level: LevelConditional, When: "the record is denied", Check: CondDenied, NotWhen: CondPAMReasonContradictsPath, ActionValues: map[string][]string{"pam.replay": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused"}, "pam.request": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}, "pam.stream": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}}},
 		},

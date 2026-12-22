@@ -464,8 +464,10 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"a refused leave without the id", drop(denied(leave, audit.DenialReasonNotAdministrator), audit.KeyAffectedUserUID)},
 			fixtureRow{"a group.delete with its count", del},
 			fixtureRow{"a group.delete without the count", drop(del, audit.KeyGroupMemberCount)},
+			fixtureRow{"a successful group.delete without the count", drop(dropKeys(setKey(del, s(audit.KeyOutcome, audit.OutcomeSuccess)), func(k string) bool { return k == audit.KeyDenialReason }), audit.KeyGroupMemberCount)},
 			fixtureRow{"a refused group.delete without the count", drop(denied(del, audit.DenialReasonHumanRequired), audit.KeyGroupMemberCount)},
 			fixtureRow{"a refused group.delete naming the group, without the count", drop(denied(del, audit.DenialReasonGroupInUse), audit.KeyGroupMemberCount)},
+			fixtureRow{"a group.delete too large, with the count", denied(del, audit.DenialReasonGroupTooLarge)},
 		)
 	}
 	if w == audit.WriterRequest {

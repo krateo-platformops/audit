@@ -46,7 +46,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondGroupDelete:            "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupDelete) + ")",
 	audit.CondGroupKnown:             "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.GroupRefusedBeforeKnown()) + ")",
 	audit.CondPersonKnown:            "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.GroupRefusedBeforeKnown()) + ")",
-	audit.CondGroupDeleteCounted:     "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupDelete) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.GroupRefusedBeforeKnown()) + ")",
+	audit.CondGroupDeleteCounted:     "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupDelete) + " AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeDenied) + ")",
 	audit.CondPhasePresent:           "(" + attr(audit.KeyRecordPhase) + " != '')",
 	audit.CondOutcomePhaseConflict:   "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseIntent) + " OR (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeUnknown) + " AND " + attr(audit.KeyRecordPhase) + " != " + lit(audit.RecordPhaseResult) + "))",
 	audit.CondCRMAction:              "(" + attr(audit.KeyAction) + " IN " + inList(audit.CRMActions()) + ")",

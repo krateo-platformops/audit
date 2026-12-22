@@ -157,7 +157,7 @@ func TestSchema_CauseRefAndDenialReason(t *testing.T) {
 			"grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch"}, // the grant exchange (authn#226)
 		WriterController: {"kept_resource_policy", "kept_existing_value"},
 		// v0.25.0: the group service's refusals.
-		WriterAction: {"group_protected", "group_declared", "group_in_use", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"},                                                                                                                                                                     // v0.14.0: kept_existing_value
+		WriterAction: {"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"},                                                                                                                                                  // v0.14.0: kept_existing_value
 		WriterPAM:    {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}, // v0.19.0: pam-hop's own refusals; only audience_mismatch is the request writer's
 	}
 	for _, w := range Writers() {
