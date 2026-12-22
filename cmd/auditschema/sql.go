@@ -110,6 +110,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondIDPSetupLink:           "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPSetupLinkUsed) + ")",
 	audit.CondIDPAdmin:               "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAdminActions()) + ")",
 	audit.CondIDPNoActor:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPResetRequested) + ")",
+	audit.CondFailedOrUnknown:        "(" + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeFailure) + ", " + lit(audit.OutcomeUnknown) + "))",
 	audit.CondNotSucceeded:           "(" + attr(audit.KeyOutcome) + " != '' AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondIDPActorRequired:       "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderActions()) + " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionIDPResetRequested) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondIDPActorKnown:          "(" + attr(audit.KeyUserID) + " != '')",

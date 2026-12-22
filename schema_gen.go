@@ -371,6 +371,23 @@ const (
 	// authority answered (Kubernetes responseStatus.code). Never on a denied
 	// record: denied means the writer itself refused, so no authority answered.
 	KeyHTTPStatusCode = "http.response.status_code"
+	// KeyErrorType is "error.type". Why the change did not complete: one of a
+	// closed list, never free text and never a message of the authority.
+	// delegated_refused: the component the change was delegated to refused it.
+	// delegated_failed: that component accepted it and failed. vendor_refused: the
+	// vendor's own service refused it. vendor_failed: the vendor's service
+	// accepted it and failed. transport: the connection never came about, so
+	// nothing happened. no_answer: the request was sent and no answer came, so the
+	// change may or may not have happened. validation: the change was refused
+	// before it was sent, because what it asked for is not valid. _OTHER: any
+	// other cause. Optional, for the controller writer only, and only on a record
+	// whose krateo.audit.outcome is failure or unknown: with success or denied
+	// (denied is the writer's own refusal, krateo.audit.denial_reason says why)
+	// the key is unexpected, and Emit never writes it there. Emit leaves out a
+	// value that is not on the list, and the record then conforms without it. The
+	// record's outcome unknown goes with no_answer, but the schema does not force
+	// the pair.
+	KeyErrorType = "error.type"
 	// KeyPreview is "krateo.audit.preview". true when the target is a namespaced
 	// Kubernetes object whose Namespace carries the label
 	// krateo.io/purpose=preview-sandbox, read by the writer from apiserver state.
@@ -1878,6 +1895,11 @@ const (
 	// CondNotSucceeded: krateo.audit.outcome is present and is not success
 	// (denied, failure or unknown).
 	CondNotSucceeded Condition = "not_succeeded"
+	// CondFailedOrUnknown: krateo.audit.outcome is failure or unknown: the change
+	// was attempted and did not complete, or was sent and no answer came. Never
+	// success (nothing failed) and never denied (the writer itself refused, so
+	// nothing was attempted).
+	CondFailedOrUnknown Condition = "failed_or_unknown"
 	// CondIDPActorRequired: krateo.audit.outcome is success and krateo.action is
 	// an identity-provider action other than idp.account.reset_requested: an
 	// action that succeeded was done by somebody, so the provider's id of that
@@ -2061,7 +2083,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM, WriterIdentityProvider}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -3070,6 +3092,33 @@ var schemaKeys = []KeySpec{
 			WriterAction:           {Level: LevelConditional, When: "the authority answered"},
 			WriterController:       {Level: LevelConditional, When: "the action was an HTTP request that was answered"},
 			WriterPAM:              {Level: LevelConditional, When: "the apiserver answered", Check: CondPAMAnswered, NotWhen: CondPAMStatusContradicts, Min: minOf(100), Max: minOf(599)},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyErrorType,
+		Type:           TypeString,
+		Semconv:        "stable",
+		Values:         []string{"delegated_refused", "delegated_failed", "vendor_refused", "vendor_failed", "transport", "no_answer", "validation", "_OTHER"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondFailedOrUnknown,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "Why the change did not complete: one of a closed list, never free text and never a message of the authority. delegated_refused: the component the change was delegated to refused it. delegated_failed: that component accepted it and failed. vendor_refused: the vendor's own service refused it. vendor_failed: the vendor's service accepted it and failed. transport: the connection never came about, so nothing happened. no_answer: the request was sent and no answer came, so the change may or may not have happened. validation: the change was refused before it was sent, because what it asked for is not valid. _OTHER: any other cause. Optional, for the controller writer only, and only on a record whose krateo.audit.outcome is failure or unknown: with success or denied (denied is the writer's own refusal, krateo.audit.denial_reason says why) the key is unexpected, and Emit never writes it there. Emit leaves out a value that is not on the list, and the record then conforms without it. The record's outcome unknown goes with no_answer, but the schema does not force the pair.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},

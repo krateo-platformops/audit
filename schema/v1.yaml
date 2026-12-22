@@ -454,6 +454,14 @@ conditions:
     go: CondNotSucceeded
     description: >-
       krateo.audit.outcome is present and is not success (denied, failure or unknown).
+  # v0.28.0.
+  - id: failed_or_unknown
+    go: CondFailedOrUnknown
+    description: >-
+      krateo.audit.outcome is failure or unknown: the change was attempted and
+      did not complete, or was sent and no answer came. Never success (nothing
+      failed) and never denied (the writer itself refused, so nothing was
+      attempted).
   - id: idp_actor_required
     go: CondIDPActorRequired
     description: >-
@@ -2371,6 +2379,38 @@ keys:
       action: {level: conditional, when: the authority answered}
       controller: {level: conditional, when: the action was an HTTP request that was answered}
       pam: {level: conditional, when: the apiserver answered, check: pam_answered, minimum: 100, maximum: 599, not_when: pam_status_contradicts_outcome}
+      identity_provider: not_applicable
+
+  # v0.28.0: why a change did not complete, for the controller writer.
+  - name: error.type
+    go: ErrorType
+    type: string
+    semconv: stable
+    values: [delegated_refused, delegated_failed, vendor_refused, vendor_failed, transport, no_answer, validation, _OTHER]
+    only_when: failed_or_unknown
+    description: >-
+      Why the change did not complete: one of a closed list, never free text
+      and never a message of the authority. delegated_refused: the component
+      the change was delegated to refused it. delegated_failed: that component
+      accepted it and failed. vendor_refused: the vendor's own service refused
+      it. vendor_failed: the vendor's service accepted it and failed.
+      transport: the connection never came about, so nothing happened.
+      no_answer: the request was sent and no answer came, so the change may or
+      may not have happened. validation: the change was refused before it was
+      sent, because what it asked for is not valid. _OTHER: any other cause.
+      Optional, for the controller writer only, and only on a record whose
+      krateo.audit.outcome is failure or unknown: with success or denied
+      (denied is the writer's own refusal, krateo.audit.denial_reason says
+      why) the key is unexpected, and Emit never writes it there. Emit leaves
+      out a value that is not on the list, and the record then conforms
+      without it. The record's outcome unknown goes with no_answer, but the
+      schema does not force the pair.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: optional
+      pam: not_applicable
       identity_provider: not_applicable
 
   - name: krateo.audit.preview

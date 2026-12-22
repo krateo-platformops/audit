@@ -1379,6 +1379,33 @@ at most 32 long; `Emit` never sorts them for you. `user.id` is required when the
 action succeeded (except `idp.account.reset_requested`, which has no actor) and
 optional when it was denied or failed.
 
+## Adopting v0.28.0
+
+Everything is additive: every record valid in v0.27.0 stays valid with the same
+result. The controller writer may say why a change did not complete with
+`Event.ErrorType`, written as `error.type` (the OpenTelemetry key, stable).
+
+| Value | Means |
+|---|---|
+| `delegated_refused` | the component the change was delegated to refused it |
+| `delegated_failed` | that component accepted it and failed |
+| `vendor_refused` | the vendor's own service refused it |
+| `vendor_failed` | the vendor's service accepted it and failed |
+| `transport` | the connection never came about, so nothing happened |
+| `no_answer` | the request was sent and no answer came, so the change may or may not have happened |
+| `validation` | the change was refused before it was sent, because what it asked for is not valid |
+| `_OTHER` | any other cause |
+
+The key is optional. It goes only with `Outcome` `failure` or `unknown` (an
+`unknown` outcome with `no_answer` is the natural pair, but the schema does not
+force it), never with `success` or `denied`: a refusal by the writer itself is
+`denied` and says why in `DenialReason`. Emit leaves the key out when the value
+is not on the list (`audit.ValidErrorType`), when the outcome is another one and
+on any writer but the controller's, and Check then says nothing: a record
+without it conforms. `audit.Check` reports the key on a `success` or `denied`
+record as `unexpected`, on another writer as `not-for-writer`, and a value off
+the list as `bad-enum`.
+
 ## Testing a writer
 
 Drive each emit site through the real SDK and assert the record conforms for

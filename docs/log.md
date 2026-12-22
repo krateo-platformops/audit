@@ -9,6 +9,20 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-23**: v0.28.0 (in preparation, not tagged). Everything is additive:
+  every record valid in v0.27.0 stays valid with the same result.
+  - **`error.type` (`Event.ErrorType`), the controller writer's only.** Why a
+    change did not complete, one of `delegated_refused`, `delegated_failed`,
+    `vendor_refused`, `vendor_failed`, `transport` (the connection never came
+    about, so nothing happened), `no_answer` (sent, no answer, so the change may
+    have happened), `validation` and `_OTHER` (`audit.ErrorTypes()`). Semconv
+    stable, optional, and only with outcome `failure` or `unknown` (the new
+    condition `failed_or_unknown`): on a `success` or `denied` record Check
+    reports it as `unexpected`, on another writer as `not-for-writer`, off the
+    list as `bad-enum`. Emit leaves out a value off the list, any value with
+    another outcome and any value on another writer, so Check then says
+    nothing. Tests go through Emit and Check; `docs/schema.md` is regenerated.
+
 - **2026-12-23**: v0.27.0 (in preparation). Everything is additive: every record
   valid in v0.26.0 stays valid with the same result, with one exception:
   `authn.username.reserve` and `authn.username.release`, which v0.26.0 accepted
