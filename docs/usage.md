@@ -1347,6 +1347,12 @@ Emitter writes in three cases, listed last.
 
 ## Adopting v0.27.0
 
+Every record valid in v0.26.0 stays valid, except those of `authn.username.reserve` and `authn.username.release`: v0.26.0 accepted them as unknown actions without
+`krateo.audit.reserved_for.claim`, and now that key is required on a success and
+on a `name_` refusal. Set `Event.ReservedForClaim` (authn's claim of the account
+the name is for) and, when nothing was written, `Event.NoChange` (Emit then
+leaves out the status code and the object uid).
+
 The `identity_provider` writer is for a reader of an identity provider's own
 events: each event becomes one record of `krateo.action` `idp.*`, written with
 `audit.WithWriter(audit.WriterIdentityProvider)`. Two things differ from the

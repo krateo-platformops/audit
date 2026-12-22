@@ -10,7 +10,17 @@ timestamp: 2026-12-22T00:00:00Z
 # Log
 
 - **2026-12-23**: v0.27.0 (in preparation). Everything is additive: every record
-  valid in v0.26.0 stays valid with the same result.
+  valid in v0.26.0 stays valid with the same result, with one exception:
+  `authn.username.reserve` and `authn.username.release`, which v0.26.0 accepted
+  as unknown actions without the new key, now need
+  `krateo.audit.reserved_for.claim` on a success and on a `name_` refusal.
+  - **Emit can write the two keys of the reserved names (rc.2).** `Event` has
+    `ReservedForClaim` and `NoChange`; rc.1 had the keys in the schema and in
+    Check but no field to write them. Emit writes the claim only on the two
+    actions and only when it is of format identity_claim, and `no_change` only
+    for a success on those actions, then leaves out the status code and the
+    object uid. A new test fails when a key some writer may write is
+    referenced by no code of the emit path.
   - **`user.id` is required on success (part A).** On the identity_provider
     writer the actor's id is required when the outcome is success, except on
     `idp.account.reset_requested` (no actor), and stays optional on a denied or

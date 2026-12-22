@@ -231,6 +231,23 @@ type Event struct {
 	// when it is of format identity_claim (ValidIdentityClaim), and Check
 	// refuses it beside ClassPublic.
 	IdentityClaim string
+	// ReservedForClaim is the account a username is reserved or released for
+	// (krateo.audit.reserved_for.claim, v0.27.0), in the form of IdentityClaim:
+	// authn's storage.EncodeClaim(strategy, issuer, subject). Only on
+	// ActionAuthnUsernameReserve and ActionAuthnUsernameRelease (UsernameReservationActions),
+	// and only when it is of format identity_claim (ValidIdentityClaim): on any
+	// other action, or when malformed, it is omitted, as Emit never writes a
+	// value its own Check refuses. Required there on a success and when the
+	// denial reason starts with name_; Check then reports it missing.
+	ReservedForClaim string
+	// NoChange states that the action succeeded and nothing was written
+	// (krateo.audit.no_change, v0.27.0): the same account reserves a name it
+	// already holds, or there was nothing to release. true writes the key, false
+	// writes nothing. Only with Outcome success on ActionAuthnUsernameReserve or
+	// ActionAuthnUsernameRelease, otherwise it is ignored. With it Emit leaves
+	// StatusCode and ObjectUID out even if they are set (Check refuses them
+	// beside it), and neither is a gap.
+	NoChange bool
 	// TokenAudience is the audience of the token a /delegate exchange issued,
 	// or the requested audience it refused with
 	// DenialReasonAudienceNotAllowed (krateo.audit.token.audience, v0.15.0),
@@ -934,7 +951,12 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	method, original := httpMethod(ev.HTTPMethod)
 	add(KeyHTTPMethod, method)
 	add(KeyHTTPMethodOriginal, original)
-	num(KeyHTTPStatusCode, int64(ev.StatusCode))
+	// A reservation that wrote nothing states so, and then has no status code and no
+	// object uid: Emit never writes what Check refuses beside krateo.audit.no_change.
+	noChange := ev.NoChange && ev.Outcome == OutcomeSuccess && slices.Contains(usernameReservationActions, ev.Action)
+	if !noChange {
+		num(KeyHTTPStatusCode, int64(ev.StatusCode))
+	}
 	add(KeyOutcome, ev.Outcome)
 	add(KeyDenialReason, ev.DenialReason)
 	add(KeyCheckResult, ev.CheckResult)
@@ -956,6 +978,12 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	if ValidTokenAudience(ev.TokenAudience) {
 		add(KeyTokenAudience, ev.TokenAudience)
 	}
+	if slices.Contains(usernameReservationActions, ev.Action) && ValidIdentityClaim(ev.ReservedForClaim) {
+		add(KeyReservedForClaim, ev.ReservedForClaim)
+	}
+	if noChange {
+		attrs = append(attrs, attribute.Bool(KeyNoChange, true))
+	}
 	if ev.Preview != PreviewUnknown {
 		attrs = append(attrs, attribute.Bool(KeyPreview, ev.Preview == PreviewTrue))
 	}
@@ -967,7 +995,9 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyObjectSubresource, ev.Subresource)
 	add(KeyObjectKind, ev.Kind)
 	add(KeyObjectName, ev.ObjectName)
-	add(KeyObjectUID, ev.ObjectUID)
+	if !noChange {
+		add(KeyObjectUID, ev.ObjectUID)
+	}
 	num(KeyObjectGeneration, ev.ObjectGeneration)
 	add(KeyObjectResourceVersion, ev.ObjectResourceVersion)
 	add(KeyObjectContentSHA256, ev.ContentSHA256)
