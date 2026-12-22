@@ -1282,10 +1282,13 @@ Emitter writes in three cases, listed last.
   when known) and required on the intent and on a result that is not denied.
 - **Refusals before the group or the person is known** (`not_administrator`,
   `human_required`, `group_names_not_full`, `step_up_required`,
-  `origin_not_allowed`; `audit.GroupRefusedBeforeKnown()`) need not carry the
+  `origin_not_allowed`; `audit.ReasonsExcusingGroup()`) need not carry the
   group, the person's id or the count, and may carry them when they are
-  known. Every other reason names the group and, on a membership action, the
-  person.
+  known. `group_protected` names the group and may come before the person is
+  looked up: there the group is required and the person's id is optional,
+  written when known (`audit.ReasonsExcusingPerson()` is the five and
+  `group_protected`). Every other reason names the group and, on a membership
+  action, the person.
 - **Record key.** `audit.RecordKey(requestID, phase, action, affectedUserUID)`
   (or `Event.RecordKey()`, or `audit.RecordKeyOf(attrs)` on a record read
   back) is the key of one record of a change: use it for the exporter's
@@ -1295,8 +1298,9 @@ Emitter writes in three cases, listed last.
   that writes the two phases (its retention deletes included) writes both,
   with one id; one that writes none is unchanged.
 - **What an Emitter now does differently.** (1) A controller's
-  `membership.join` or `membership.leave` with no `AffectedUserUID` is marked
-  `affected_user_uid`; the record is valid either way. (2) For the action and
+  `membership.leave` with no `AffectedUserUID` is marked `affected_user_uid`;
+  a `membership.join` without it is not (the person is looked up later); the
+  record is valid either way. (2) For the action and
   controller writers a `RequestID` or `RecordPhase` on an Event no longer
   marks the record `writer`; the request and gateway writers' still do. (3)
   An Event with a phase and no id gets a minted one on those two writers.

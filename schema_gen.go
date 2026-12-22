@@ -81,10 +81,13 @@ const (
 	// assigned and never reuses, as the writer read it from the provider, never
 	// derived from a name or an address. Required for the action writer, except on
 	// a refusal made before the person is known (krateo.audit.denial_reason
-	// not_administrator, human_required, group_names_not_full, step_up_required or
-	// origin_not_allowed). Optional for the controller writer, which marks the gap
-	// with affected_user_uid when it does not know it, so a record without it
-	// stays valid. krateo.audit.affected_user.name stays optional beside it.
+	// not_administrator, human_required, group_names_not_full, step_up_required,
+	// origin_not_allowed or group_protected), where it is optional and written
+	// when known. Optional for the controller writer: on membership.leave the
+	// writer marks the gap with affected_user_uid when it does not know the id; on
+	// membership.join it does not (the controller records the creation of the
+	// object, and the person is looked up later), so the id stays optional and
+	// unmarked there. krateo.audit.affected_user.name stays optional beside it.
 	// Identity data: kept out of spans and ordinary logs.
 	KeyAffectedUserUID = "krateo.audit.affected_user.uid"
 	// KeyGroupMemberCount is "krateo.audit.group.member_count". The number of
@@ -1373,9 +1376,11 @@ const (
 	// step_up_required or origin_not_allowed.
 	CondGroupKnown Condition = "group_known"
 	// CondPersonKnown: krateo.action is membership.join or membership.leave and
-	// the record is not a refusal made before the person could be known:
-	// krateo.audit.denial_reason is not not_administrator, human_required,
-	// group_names_not_full, step_up_required or origin_not_allowed.
+	// the person's id is expected: krateo.audit.denial_reason is not one of the
+	// five refusals made before the group could be named (not_administrator,
+	// human_required, group_names_not_full, step_up_required, origin_not_allowed)
+	// and not group_protected, which names the group but may come before the
+	// person is looked up.
 	CondPersonKnown Condition = "person_known"
 	// CondGroupDeleteCounted: krateo.action is group.delete and
 	// krateo.audit.outcome is not denied (an intent has no outcome): the record is
@@ -1931,7 +1936,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The identity provider's unchanging identifier of the person the membership action was done to (membership.join, membership.leave): an opaque string the provider assigned and never reuses, as the writer read it from the provider, never derived from a name or an address. Required for the action writer, except on a refusal made before the person is known (krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required or origin_not_allowed). Optional for the controller writer, which marks the gap with affected_user_uid when it does not know it, so a record without it stays valid. krateo.audit.affected_user.name stays optional beside it. Identity data: kept out of spans and ordinary logs.",
+		Description:    "The identity provider's unchanging identifier of the person the membership action was done to (membership.join, membership.leave): an opaque string the provider assigned and never reuses, as the writer read it from the provider, never derived from a name or an address. Required for the action writer, except on a refusal made before the person is known (krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required, origin_not_allowed or group_protected), where it is optional and written when known. Optional for the controller writer: on membership.leave the writer marks the gap with affected_user_uid when it does not know the id; on membership.join it does not (the controller records the creation of the object, and the person is looked up later), so the id stays optional and unmarked there. krateo.audit.affected_user.name stays optional beside it. Identity data: kept out of spans and ordinary logs.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelNotApplicable},
 			WriterGateway:    {Level: LevelNotApplicable},

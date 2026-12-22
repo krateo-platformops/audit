@@ -177,9 +177,9 @@ func TestGroup_RequestIDGoesWithThePhase(t *testing.T) {
 }
 
 func TestGroup_TheGroupIsRequiredExceptOnAnEarlyRefusal(t *testing.T) {
-	early := GroupRefusedBeforeKnown()
+	early := ReasonsExcusingGroup()
 	if !slices.Equal(early, []string{"not_administrator", "human_required", "group_names_not_full", "step_up_required", "origin_not_allowed"}) {
-		t.Fatalf("GroupRefusedBeforeKnown() = %v", early)
+		t.Fatalf("ReasonsExcusingGroup() = %v", early)
 	}
 	for _, a := range GroupActions() {
 		base := groupRec(a, RecordPhaseResult, OutcomeSuccess)
@@ -209,6 +209,26 @@ func TestGroup_TheGroupIsRequiredExceptOnAnEarlyRefusal(t *testing.T) {
 	}
 }
 
+func TestGroup_ReasonLists(t *testing.T) {
+	if got := len(ReasonsExcusingGroup()); got != 5 {
+		t.Errorf("group list has %d reasons, want 5", got)
+	}
+	person := ReasonsExcusingPerson()
+	if len(person) != 6 || person[5] != DenialReasonGroupProtected {
+		t.Errorf("person list: %v", person)
+	}
+	for i, r := range ReasonsExcusingGroup() {
+		if person[i] != r {
+			t.Errorf("person list does not start with the group list: %v", person)
+		}
+	}
+	// the returned slices are copies
+	ReasonsExcusingGroup()[0], ReasonsExcusingPerson()[0] = "x", "x"
+	if ReasonsExcusingGroup()[0] == "x" || ReasonsExcusingPerson()[0] == "x" {
+		t.Error("a list was changed through its copy")
+	}
+}
+
 func TestGroup_PersonsID(t *testing.T) {
 	for _, a := range []string{ActionMembershipJoin, ActionMembershipLeave} {
 		base := groupRec(a, RecordPhaseResult, OutcomeSuccess)
@@ -219,13 +239,27 @@ func TestGroup_PersonsID(t *testing.T) {
 		if got := Check(WriterAction, without(base, KeyAffectedUser)); len(got) != 0 {
 			t.Errorf("%s, no name: %v", a, got)
 		}
-		for _, r := range GroupRefusedBeforeKnown() {
+		for _, r := range ReasonsExcusingGroup() {
 			if got := Check(WriterAction, without(refused(base, r), KeyAffectedUserUID, KeyMembershipGroup)); len(got) != 0 {
 				t.Errorf("%s refused %s: %v", a, r, got)
 			}
 		}
-		if got := Check(WriterAction, without(refused(base, DenialReasonGroupProtected), KeyAffectedUserUID)); !has(got, vio(KeyAffectedUserUID, ReasonMissing)) {
+		// group_protected: the id is optional (written when known), the group stays required
+		gp := refused(base, DenialReasonGroupProtected)
+		if got := Check(WriterAction, without(gp, KeyAffectedUserUID)); len(got) != 0 {
 			t.Errorf("%s refused group_protected, no uid: %v", a, got)
+		}
+		if got := Check(WriterAction, gp); len(got) != 0 {
+			t.Errorf("%s refused group_protected, with uid: %v", a, got)
+		}
+		if got := Check(WriterAction, without(gp, KeyAffectedUserUID, KeyMembershipGroup)); !has(got, vio(KeyMembershipGroup, ReasonMissing)) {
+			t.Errorf("%s refused group_protected, no group: %v", a, got)
+		}
+		// every other reason that names the group still needs the id
+		for _, r := range []string{DenialReasonGroupInUse, DenialReasonGroupChanged} {
+			if got := Check(WriterAction, without(refused(base, r), KeyAffectedUserUID)); !has(got, vio(KeyAffectedUserUID, ReasonMissing)) {
+				t.Errorf("%s refused %s, no uid: %v", a, r, got)
+			}
 		}
 		for _, bad := range []string{"", "a\nb", strings.Repeat("a", 1001)} {
 			if got := Check(WriterAction, with(base, attribute.String(KeyAffectedUserUID, bad))); len(got) == 0 {
@@ -278,7 +312,7 @@ func TestGroup_MemberCountOnGroupDelete(t *testing.T) {
 	// a refusal may carry the count (written when known) and need not
 	for _, r := range []string{DenialReasonGroupInUse, DenialReasonGroupChanged, DenialReasonGroupTooLarge, DenialReasonHumanRequired} {
 		withC, withoutC := refused(groupRec(ActionGroupDelete, RecordPhaseResult, ""), r), without(refused(groupRec(ActionGroupDelete, RecordPhaseResult, ""), r), KeyGroupMemberCount)
-		if early := slices.Contains(GroupRefusedBeforeKnown(), r); !early {
+		if early := slices.Contains(ReasonsExcusingGroup(), r); !early {
 			if got := Check(WriterAction, withC); len(got) != 0 {
 				t.Errorf("%s with the count: %v", r, got)
 			}
@@ -337,7 +371,7 @@ func TestGroup_DenialReasons(t *testing.T) {
 	}
 	for _, r := range want {
 		rec := refused(groupRec(ActionMembershipJoin, RecordPhaseResult, ""), r)
-		if slices.Contains(GroupRefusedBeforeKnown(), r) {
+		if slices.Contains(ReasonsExcusingGroup(), r) {
 			rec = without(rec, KeyAffectedUserUID, KeyMembershipGroup)
 		}
 		if got := Check(WriterAction, rec); len(got) != 0 {
@@ -492,7 +526,7 @@ func TestGroup_ControllerMarksAMembershipWithoutThePersonsID(t *testing.T) {
 		action, uid string
 		marked      bool
 	}{
-		{ActionMembershipJoin, "", true}, {ActionMembershipLeave, "", true},
+		{ActionMembershipJoin, "", false}, {ActionMembershipLeave, "", true},
 		{ActionMembershipJoin, exampleUID, false}, {"call", "", false},
 	} {
 		e, rec := newEmitter(t, WithWriter(WriterController))
@@ -593,7 +627,7 @@ func TestRecordKey_FromAnEventAndFromARecord(t *testing.T) {
 // An early refusal that does carry the group, the person's id and the count
 // (they were known) is valid: the rules excuse them, they do not forbid them.
 func TestGroup_EarlyRefusalMayCarryWhatIsKnown(t *testing.T) {
-	for _, r := range GroupRefusedBeforeKnown() {
+	for _, r := range ReasonsExcusingGroup() {
 		for _, a := range GroupActions() {
 			rec := refused(groupRec(a, RecordPhaseResult, ""), r) // carries the group, the id, the count
 			if got := Check(WriterAction, rec); len(got) != 0 {

@@ -278,10 +278,12 @@ conditions:
   - id: person_known
     go: CondPersonKnown
     description: >-
-      krateo.action is membership.join or membership.leave and the record is
-      not a refusal made before the person could be known:
-      krateo.audit.denial_reason is not not_administrator, human_required,
-      group_names_not_full, step_up_required or origin_not_allowed.
+      krateo.action is membership.join or membership.leave and the person's id
+      is expected: krateo.audit.denial_reason is not one of the five refusals
+      made before the group could be named (not_administrator,
+      human_required, group_names_not_full, step_up_required,
+      origin_not_allowed) and not group_protected, which names the group but
+      may come before the person is looked up.
   - id: group_delete_counted
     go: CondGroupDeleteCounted
     description: >-
@@ -985,10 +987,13 @@ keys:
       read it from the provider, never derived from a name or an address.
       Required for the action writer, except on a refusal made before the
       person is known (krateo.audit.denial_reason not_administrator,
-      human_required, group_names_not_full, step_up_required or
-      origin_not_allowed). Optional for the controller writer, which marks
-      the gap with affected_user_uid when it does not know it, so a record
-      without it stays valid. krateo.audit.affected_user.name stays
+      human_required, group_names_not_full, step_up_required, origin_not_allowed
+      or group_protected), where it is optional and written when known.
+      Optional for the controller writer: on membership.leave the writer marks
+      the gap with affected_user_uid when it does not know the id; on
+      membership.join it does not (the controller records the creation of the
+      object, and the person is looked up later), so the id stays optional
+      and unmarked there. krateo.audit.affected_user.name stays
       optional beside it. Identity data: kept out of spans and ordinary logs.
     writers:
       request: not_applicable

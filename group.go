@@ -35,23 +35,42 @@ const (
 
 var groupActions = []string{ActionGroupCreate, ActionGroupDescribe, ActionGroupDelete, ActionMembershipJoin, ActionMembershipLeave}
 
-// groupRefusedBeforeKnown are the denial reasons of a refusal made before the
+// reasonsExcusingGroup are the denial reasons of a refusal made before the
 // group, and the person, could be known: the caller was refused first.
-var groupRefusedBeforeKnown = []string{DenialReasonNotAdministrator, DenialReasonHumanRequired, DenialReasonGroupNamesNotFull,
+var reasonsExcusingGroup = []string{DenialReasonNotAdministrator, DenialReasonHumanRequired, DenialReasonGroupNamesNotFull,
 	DenialReasonStepUpRequired, DenialReasonOriginNotAllowed}
 
 // GroupActions returns the five actions of group management (v0.25.0).
 func GroupActions() []string { return append([]string(nil), groupActions...) }
 
-// GroupRefusedBeforeKnown returns the denial reasons of a group action's
-// refusal that came before the group could be named (v0.25.0): such a record
-// need not carry krateo.audit.membership.group, the person's id or the member
-// count. It may carry them when they are known: the rules only excuse them.
-func GroupRefusedBeforeKnown() []string { return append([]string(nil), groupRefusedBeforeKnown...) }
+// ReasonsExcusingGroup returns the denial reasons of a group action's refusal
+// that came before the group could be named (v0.25.0): such a record need not
+// carry krateo.audit.membership.group, and the member count is optional on any
+// refusal. It may carry them when they are known: the rules excuse them, they
+// do not forbid them. Not the list that excuses the person's id
+// (ReasonsExcusingPerson), which is longer.
+func ReasonsExcusingGroup() []string { return append([]string(nil), reasonsExcusingGroup...) }
+
+// reasonsExcusingPerson are the denial reasons on which the person's id is
+// optional (written when known): the refusals before the group could be named,
+// and group_protected, which names the group but may come before the person is
+// looked up.
+var reasonsExcusingPerson = append(append([]string(nil), reasonsExcusingGroup...), DenialReasonGroupProtected)
+
+// ReasonsExcusingPerson returns the denial reasons of a membership action's
+// refusal on which krateo.audit.affected_user.uid is optional (v0.25.0): the
+// five of ReasonsExcusingGroup, and group_protected. The group stays required
+// on group_protected. Not the group's list.
+func ReasonsExcusingPerson() []string { return append([]string(nil), reasonsExcusingPerson...) }
+
+func excusesPerson(present *record.Record) bool {
+	r, ok := present.Get(KeyDenialReason)
+	return ok && r.Type() == attribute.STRING && containsStr(reasonsExcusingPerson, r.AsString())
+}
 
 func refusedBeforeKnown(present *record.Record) bool {
 	r, ok := present.Get(KeyDenialReason)
-	return ok && r.Type() == attribute.STRING && containsStr(groupRefusedBeforeKnown, r.AsString())
+	return ok && r.Type() == attribute.STRING && containsStr(reasonsExcusingGroup, r.AsString())
 }
 
 func containsStr(set []string, s string) bool {

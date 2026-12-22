@@ -45,9 +45,12 @@ timestamp: 2026-12-22T00:00:00Z
     `printable_text`, only on `membership.join` and `membership.leave`.
     Required for the action writer except on a refusal before the person is
     known (`not_administrator`, `human_required`, `group_names_not_full`,
-    `step_up_required`, `origin_not_allowed`: `audit.GroupRefusedBeforeKnown`).
-    Optional for the controller writer, with the marker `affected_user_uid`
-    (the controller's only). `affected_user.name` stays optional.
+    `step_up_required`, `origin_not_allowed`, and `group_protected`:
+    `audit.ReasonsExcusingPerson`), where it is optional and written when
+    known; the group stays required on `group_protected`
+    (`audit.ReasonsExcusingGroup` is the five without it). Optional for the
+    controller writer, with the marker `affected_user_uid` on
+    `membership.leave` only (the controller's only marker). `affected_user.name` stays optional.
   - The person acting on their own membership: `affected_user.name` may equal
     `user.name` on `membership.join` and `membership.leave`. The rule
     (`affected-user-is-actor`) stays for every other action and writer.
@@ -74,9 +77,12 @@ timestamp: 2026-12-22T00:00:00Z
     part is length-prefixed, so no two records of a change share a key.
   - Examples for readers: `examples/group-records/*.json` (a pair, a lone
     intent, an unknown, a refusal, a deletion with three people, a self-join).
-  - Changed output of an Emitter: a controller's `membership.join` or
-    `membership.leave` with no `AffectedUserUID` is now marked
-    `affected_user_uid` (the record stays valid); for the action and
+  - Changed output of an Emitter: a controller's `membership.leave`
+    with no `AffectedUserUID` is now marked `affected_user_uid` (the record
+    stays valid); a `membership.join` without it is not marked, because the
+    controller records the creation of the object and looks the person up
+    later. Against v0.24.0 and earlier the differential therefore shows fewer
+    changed bytes than a marker on both actions would; for the action and
     controller writers a `RequestID` or `RecordPhase` no longer marks the
     record `writer` (the request and gateway writers' still do).
   - A tightening of the messages, not of validity: the action writer's

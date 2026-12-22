@@ -444,7 +444,7 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 	for _, v := range audit.GroupActions() {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, v)})
 	}
-	for _, v := range audit.GroupRefusedBeforeKnown() {
+	for _, v := range audit.ReasonsExcusingPerson() {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyDenialReason, v)},
 			[]attribute.KeyValue{s(audit.KeyAction, audit.ActionGroupDelete), s(audit.KeyDenialReason, v)},
 			[]attribute.KeyValue{s(audit.KeyAction, audit.ActionMembershipJoin), s(audit.KeyDenialReason, v)})

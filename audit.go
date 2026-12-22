@@ -153,8 +153,8 @@ type Event struct {
 	// AffectedUserUID is the identity provider's unchanging id of the person
 	// a membership action was done to -> krateo.audit.affected_user.uid
 	// (v0.25.0). Identity data. Omitted when empty; a controller's
-	// membership.join or membership.leave without it is marked
-	// affected_user_uid.
+	// membership.leave without it is marked affected_user_uid (a
+	// membership.join is not: the person is looked up later).
 	AffectedUserUID string
 	// GroupMemberCount is the number of people in a group when it is deleted
 	// -> krateo.audit.group.member_count (v0.25.0), on both group.delete
@@ -585,10 +585,12 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		markers = insertMarker(markers, MarkerApprover)
 	}
 	if e.writer == WriterController && ev.AffectedUserUID == "" &&
-		(ev.Action == ActionMembershipJoin || ev.Action == ActionMembershipLeave) && MarkerAllowed("affected_user_uid", e.writer) {
-		// A membership change whose person's id the controller did not read:
+		ev.Action == ActionMembershipLeave && MarkerAllowed("affected_user_uid", e.writer) {
+		// A membership.leave whose person's id the controller did not read:
 		// the gap is named (v0.25.0). The key is optional, so a record that
-		// carries neither the id nor the mark is valid.
+		// carries neither the id nor the mark is valid. A membership.join is
+		// not marked: the controller records the creation of the object and
+		// looks the person up later.
 		markers = insertMarker(markers, "affected_user_uid")
 	}
 	if e.writer != WriterPAM && ev.hasPAMFields(e.writer) {
