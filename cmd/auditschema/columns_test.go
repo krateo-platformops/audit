@@ -98,16 +98,30 @@ var fixtureValue = map[string]attribute.Value{
 	// the CRM system a CRM action talked to (v0.23.0).
 	audit.KeyCRMProvider: attribute.StringValue("hubspot"),
 	// the person a membership action was done to, and a deleted group's size (v0.25.0).
-	audit.KeyAffectedUserUID:   attribute.StringValue("00000000-0000-4000-8000-0000000000cc"),
-	audit.KeyGroupMemberCount:  attribute.Int64Value(3),
-	audit.KeyPolicyCode:        attribute.StringValue("password-policy"),
+	audit.KeyAffectedUserUID:       attribute.StringValue("00000000-0000-4000-8000-0000000000cc"),
+	audit.KeyGroupMemberCount:      attribute.Int64Value(3),
+	audit.KeyPolicyCode:            attribute.StringValue("password-policy"),
 	audit.KeyAuthenticationMethods: attribute.StringSliceValue([]string{"password", "otp"}),
-	audit.KeyRepeatedCount:     attribute.Int64Value(4),
-	audit.KeyRepeatedFirstTime: attribute.Int64Value(1700000000000000000),
-	audit.KeyRepeatedLastTime:  attribute.Int64Value(1700000060000000000),
+	audit.KeyRepeatedCount:         attribute.Int64Value(4),
+	audit.KeyRepeatedFirstTime:     attribute.Int64Value(1700000000000000000),
+	audit.KeyRepeatedLastTime:      attribute.Int64Value(1700000060000000000),
 	// authn's reserved names (v0.27.0): the account a name is for, and that nothing was written.
 	audit.KeyReservedForClaim: attribute.StringValue(`["oidc","https://idp.example.com/realms/krateo","00000000-0000-4000-8000-000000000001"]`),
 	audit.KeyNoChange:         attribute.BoolValue(true),
+	// the identity provider's events (v0.27.0).
+	audit.KeySourceEventID:                attribute.StringValue("0a08bb91-090b-411f-95a0-45b6061bccc4"),
+	audit.KeySourceEventType:              attribute.StringValue("EXAMPLE_EVENT"),
+	audit.KeyIdentityProviderRealm:        attribute.StringValue("example-realm"),
+	audit.KeyIdentityProviderActorRealm:   attribute.StringValue("management"),
+	audit.KeyIdentityProviderClientID:     attribute.StringValue("example-portal"),
+	audit.KeyIdentityProviderBroker:       attribute.StringValue("example-broker"),
+	audit.KeyIdentityProviderErrorCode:    attribute.StringValue("example_error"),
+	audit.KeyIdentityProviderResourceType: attribute.StringValue("USER"),
+	audit.KeyIdentityProviderResourcePath: attribute.StringValue("users/5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a"),
+	audit.KeyUserID:                       attribute.StringValue("9b2f7c0e-1d3a-4c55-8e0f-6a1b2c3d4e5f"),
+	audit.KeyCredentialType:               attribute.StringValue("otp"),
+	audit.KeyChangedFields:                attribute.StringSliceValue([]string{"email", "firstName"}),
+	audit.KeyRequiredActions:              attribute.StringSliceValue([]string{"UPDATE_PASSWORD", "VERIFY_EMAIL"}),
 	// the client's address, as a trusted edge established it (v0.24.0).
 	audit.KeyClientAddress: attribute.StringValue("203.0.113.7"),
 	// v0.19.0: the pam writer's keys. The phase is per action (richRow sets
@@ -188,6 +202,9 @@ func richRow(t *testing.T, w audit.Writer) []attribute.KeyValue {
 		// A success, so the audience's condition (a token issued) holds too.
 		cur[audit.KeyOutcome] = attribute.StringValue(audit.OutcomeSuccess)
 		cur[audit.KeyObjectSubresource] = attribute.StringValue("exec") // a recorded stream
+	}
+	if w == audit.WriterIdentityProvider { // a credential set: an account action with the actor's id required
+		cur[audit.KeyAction] = attribute.StringValue(audit.ActionIDPCredentialSet)
 	}
 	if w == audit.WriterController { // a membership change: its condition holds, so the group is allowed and required
 		cur[audit.KeyAction] = attribute.StringValue(audit.ActionMembershipJoin)

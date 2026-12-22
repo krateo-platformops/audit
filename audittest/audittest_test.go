@@ -195,7 +195,8 @@ func TestRefusedExchangeWithNoCaller_RequiredKeysAreDetected(t *testing.T) {
 	e.Emit(sessionCtx(t), audit.Event{
 		Action: audit.ActionTokenExchange, Verb: "post", HTTPMethod: "POST", Outcome: audit.OutcomeDenied,
 		DenialReason: audit.DenialReasonSubjectTokenInvalid,
-		RequestURI:   "/exchange", SourceIPs: []string{"192.0.2.10"}})
+		Namespace:    "example-system", Version: "v1", Resource: "secrets", ObjectName: "example", Preview: audit.PreviewFalse,
+		RequestURI: "/exchange", SourceIPs: []string{"192.0.2.10"}})
 	r := rec.Only(t)
 	audittest.AssertConformant(t, audit.WriterRequest, r)
 	audittest.AssertRequiredKeysDetected(t, audit.WriterRequest, r)

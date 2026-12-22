@@ -170,7 +170,7 @@ func TestSQL_IsGeneratedFromTheSchema(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	// One required-keys and one rules query per writer with a population.
-	for _, w := range []audit.Writer{audit.WriterRequest, audit.WriterGateway, audit.WriterController, audit.WriterPAM} {
+	for _, w := range []audit.Writer{audit.WriterRequest, audit.WriterGateway, audit.WriterController, audit.WriterPAM, audit.WriterIdentityProvider} {
 		for _, h := range []string{"-- Required keys, writer " + string(w) + ".", "-- Conditional keys, enums, closed set, target rule and W1 pairs, writer " + string(w) + "."} {
 			if !strings.Contains(sql, h) {
 				t.Errorf("no query %q", h)
@@ -185,8 +185,8 @@ func TestSQL_IsGeneratedFromTheSchema(t *testing.T) {
 	}
 	// ARRAY JOIN needs the key and marker arrays to be the same length.
 	keys := regexp.MustCompile(`WITH (\[[^\]]*\]) AS required_keys,\n\s+(\[[^\]]*\]) AS required_markers`).FindAllStringSubmatch(sql, -1)
-	if len(keys) != 5 {
-		t.Fatalf("%d required-keys queries, want 5", len(keys))
+	if len(keys) != 6 {
+		t.Fatalf("%d required-keys queries, want 6", len(keys))
 	}
 	for _, m := range keys {
 		if strings.Count(m[1], "', '") != strings.Count(m[2], "', '") {
