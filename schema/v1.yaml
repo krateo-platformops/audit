@@ -1213,8 +1213,8 @@ keys:
       Kubernetes target; for anything else the lowercase method (the
       apiserver's non-resource rule). For a record with no request to another
       authority (a sign-in, a credential exchange) it is the lowercase method
-      of the request the writer served, post for a login. Omitted and marked
-      when the method is not recognised.
+      of the request the writer served. Omitted and marked when the method is
+      not recognised.
     writers:
       request: {level: required, markable: true}
       gateway: {level: required, markable: true}

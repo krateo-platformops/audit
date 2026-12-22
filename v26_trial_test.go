@@ -51,6 +51,10 @@ func TestSignIn_CallerOptional(t *testing.T) {
 			if got := Check(WriterRequest, with(without(known, nameless...), attribute.StringSlice(KeyUserRoles, []string{"devs"}))); has(got, vio(KeyUserRoles, ReasonUnexpected)) {
 				t.Errorf("%s %s with roles and no name: %v", a, r, got)
 			}
+			// the marker of v0.25.0 stays valid: a marker whose keys are absent is no violation
+			if got := Check(WriterRequest, with(without(known, nameless...), attribute.String(KeyIncomplete, "actor,actor_class"))); len(got) != 0 {
+				t.Errorf("%s %s marked actor,actor_class with both absent: %v", a, r, got)
+			}
 			// the name alone, with no class, is no gap either
 			if got := Check(WriterRequest, without(known, KeyActorClass)); len(got) != 0 {
 				t.Errorf("%s %s with a name and no class: %v", a, r, got)

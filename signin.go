@@ -41,12 +41,16 @@ const (
 	AuthenticationMethodPassword = "password"
 	// AuthenticationMethodOTP: a one-time code.
 	AuthenticationMethodOTP = "otp"
-	// AuthenticationMethodSecurityKey: a hardware security key.
+	// AuthenticationMethodSecurityKey: a WebAuthn credential of any kind: a
+	// hardware key, one on the device, or one synchronised in software. It says
+	// nothing about hardware.
 	AuthenticationMethodSecurityKey = "security_key"
-	// AuthenticationMethodExternalIDP: an external identity provider.
+	// AuthenticationMethodExternalIDP: signed in through the customer's own
+	// identity system. It says nothing about a factor.
 	AuthenticationMethodExternalIDP = "external_idp"
-	// AuthenticationMethodExternalSecondFactor: a second factor checked by an
-	// external service.
+	// AuthenticationMethodExternalSecondFactor: the customer's identity system
+	// also confirmed a second factor, and our identity provider vouches for it;
+	// which one is not known.
 	AuthenticationMethodExternalSecondFactor = "external_second_factor"
 )
 
@@ -54,7 +58,9 @@ var authenticationMethods = []string{AuthenticationMethodPassword, Authenticatio
 	AuthenticationMethodExternalIDP, AuthenticationMethodExternalSecondFactor}
 
 // AuthenticationMethods returns the five values of format authentication_method,
-// the ones ValidAuthenticationMethod accepts and no others.
+// the ones ValidAuthenticationMethod accepts and no others. What counts as a
+// proven second factor is otp, security_key or external_second_factor;
+// password alone, or external_idp alone, is not one.
 func AuthenticationMethods() []string { return slices.Clone(authenticationMethods) }
 
 // callerUnknownReasons are the denial reasons of a sign-in refused before any
