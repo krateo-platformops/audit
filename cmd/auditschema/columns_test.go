@@ -205,6 +205,7 @@ func richRow(t *testing.T, w audit.Writer) []attribute.KeyValue {
 	}
 	if w == audit.WriterIdentityProvider { // a credential set: an account action with the actor's id required
 		cur[audit.KeyAction] = attribute.StringValue(audit.ActionIDPCredentialSet)
+		cur[audit.KeyOutcome] = attribute.StringValue(audit.OutcomeSuccess)
 	}
 	if w == audit.WriterController { // a membership change: its condition holds, so the group is allowed and required
 		cur[audit.KeyAction] = attribute.StringValue(audit.ActionMembershipJoin)
@@ -495,6 +496,39 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"a CRM action with its provider", crm},
 			fixtureRow{"a CRM action, no provider", dropKeys(crm, func(k string) bool { return k == audit.KeyCRMProvider })},
 			fixtureRow{"a provider on another action", setKey(rich, s(audit.KeyCRMProvider, "hubspot"))},
+		)
+	}
+	if w == audit.WriterIdentityProvider {
+		// v0.27.0: the actor's id is required on a success and absent on a reset
+		// request; the class and the application follow the id; an admin action
+		// names its resource; a profile change names its fields; a credential change
+		// names the type. Each, present and absent, so every column counts both ways.
+		drop := func(attrs []attribute.KeyValue, ks ...string) []attribute.KeyValue {
+			return dropKeys(attrs, func(k string) bool { return slices.Contains(ks, k) })
+		}
+		onAction := func(a string) []attribute.KeyValue { return setKey(rich, s(audit.KeyAction, a)) }
+		reset := onAction(audit.ActionIDPResetRequested)
+		noActor := drop(reset, audit.KeyUserID, audit.KeyUserName, audit.KeyActorClass, audit.KeyIdentityProviderClientID)
+		admin := drop(onAction(audit.ActionIDPAdminCreate), audit.KeyAffectedUserUID, audit.KeyCredentialType)
+		profile := onAction(audit.ActionIDPProfileChanged)
+		rows = append(rows,
+			fixtureRow{"a success with the actor's id", rich},
+			fixtureRow{"a success without the actor's id", drop(rich, audit.KeyUserID)},
+			fixtureRow{"a denial without the actor's id", drop(setKey(rich, s(audit.KeyOutcome, audit.OutcomeDenied)), audit.KeyUserID, audit.KeyUserName, audit.KeyActorClass, audit.KeyAffectedUserUID, audit.KeyCredentialType)},
+			fixtureRow{"a reset request with no actor", noActor},
+			fixtureRow{"a reset request with the actor's id", setKey(noActor, s(audit.KeyUserID, "9b2f7c0e-1d3a-4c55-8e0f-6a1b2c3d4e5f"))},
+			fixtureRow{"a reset request with a name", setKey(noActor, s(audit.KeyUserName, "example-user"))},
+			fixtureRow{"a reset request with a class", setKey(noActor, s(audit.KeyActorClass, "human"))},
+			fixtureRow{"an actor with no class and no application", drop(rich, audit.KeyActorClass, audit.KeyIdentityProviderClientID)},
+			fixtureRow{"an actor with no class, an application", drop(rich, audit.KeyActorClass)},
+			fixtureRow{"a credential change without its type", drop(rich, audit.KeyCredentialType)},
+			fixtureRow{"a credential change without the account", drop(rich, audit.KeyAffectedUserUID)},
+			fixtureRow{"an admin action with its resource", admin},
+			fixtureRow{"an admin action without the type", drop(admin, audit.KeyIdentityProviderResourceType)},
+			fixtureRow{"an admin action without the path", drop(admin, audit.KeyIdentityProviderResourcePath)},
+			fixtureRow{"a profile change with its fields", profile},
+			fixtureRow{"a profile change without its fields", drop(profile, audit.KeyChangedFields)},
+			fixtureRow{"a profile change, no fields, a failure", drop(setKey(profile, s(audit.KeyOutcome, audit.OutcomeFailure)), audit.KeyChangedFields, audit.KeyAffectedUserUID)},
 		)
 	}
 	if w == audit.WriterAction {

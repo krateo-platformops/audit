@@ -219,7 +219,7 @@ func TestSQL_IsGeneratedFromTheSchema(t *testing.T) {
 		onlyWhen++
 		want := 0
 		for _, w := range audit.Writers() {
-			if len(scopesOf(w, false)) > 0 && k.Writers[w].Level > audit.LevelNotEstablished && (k.OnlyWhen != "" || k.NotWhen != "" || k.Writers[w].OnlyWhen != "") {
+			if len(scopesOf(w, false)) > 0 && k.Writers[w].Level > audit.LevelNotEstablished && (k.OnlyWhen != "" || k.NotWhen != "" || k.Writers[w].OnlyWhen != "" || k.Writers[w].NotWhen != "") {
 				want++
 			}
 		}
