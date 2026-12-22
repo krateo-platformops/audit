@@ -326,6 +326,10 @@ func diffUsesV25(w Writer, attrs []attribute.KeyValue) bool {
 			if w == WriterAction {
 				return true
 			}
+		case "krateo.audit.affected_user.name":
+			if w == WriterRequest {
+				return true // v0.26.0 opens it to the request writer: not-for-writer before, unexpected now
+			}
 		case "krateo.audit.outcome", "outcome":
 			if kv.Value.Emit() == "unknown" {
 				return true // a value of v0.25.0: bad-enum before, unexpected now

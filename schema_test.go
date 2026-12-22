@@ -79,8 +79,11 @@ func TestSchema_Rulings(t *testing.T) {
 		}
 	}
 	for _, w := range []Writer{WriterRequest, WriterGateway} {
-		if r := ac.Writers[w]; r.Level != LevelConditional || !r.Markable || r.Check != "" {
-			t.Errorf("actor_class for %s = %+v, want conditional on the claim, markable", w, r)
+		// From v0.26.0 the request writer's is checked when the caller is known
+		// (a refusal before any account was identified has no class).
+		wantCheck := map[Writer]Condition{WriterRequest: CondCallerKnown}[w]
+		if r := ac.Writers[w]; r.Level != LevelConditional || !r.Markable || r.Check != wantCheck {
+			t.Errorf("actor_class for %s = %+v, want conditional on the claim, markable, checked %q", w, r, wantCheck)
 		}
 	}
 	// The renames, side by side.

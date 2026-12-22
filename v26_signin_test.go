@@ -106,8 +106,9 @@ func TestSignIn_ReasonsAreBoundToTheirActions(t *testing.T) {
 	}
 	// the other writers do not know the reasons
 	for _, w := range []Writer{WriterGateway, WriterAction, WriterController} {
-		if got := Check(w, with(baseRecord(w), attribute.String(KeyOutcome, OutcomeDenied), attribute.String(KeyLegacyOutcome, OutcomeDenied),
-			attribute.String(KeyDenialReason, DenialReasonBadCredentials))); !has(got, vio(KeyDenialReason, ReasonBadEnum)) {
+		got := Check(w, with(baseRecord(w), attribute.String(KeyOutcome, OutcomeDenied), attribute.String(KeyLegacyOutcome, OutcomeDenied),
+			attribute.String(KeyDenialReason, DenialReasonBadCredentials)))
+		if !has(got, vio(KeyDenialReason, ReasonBadEnum)) && !has(got, vio(KeyDenialReason, ReasonNotForWriter)) {
 			t.Errorf("%s accepts bad_credentials: %v", w, got)
 		}
 	}
@@ -149,7 +150,8 @@ func TestSignIn_CallerUnknown(t *testing.T) {
 		if !has(got, vio(KeyUserName, ReasonMissing)) || !has(got, vio(KeyActorClass, ReasonMissing)) {
 			t.Errorf("%s with no caller: %v", r, got)
 		}
-		if got := Check(WriterRequest, with(rec, attribute.String(KeyIncomplete, "actor"))); slices.ContainsFunc(got, func(v Violation) bool { return v.Key == KeyUserName }) {
+		// marked, the gap is acknowledged: incomplete, not missing
+		if got := Check(WriterRequest, with(rec, attribute.String(KeyIncomplete, "actor"))); has(got, vio(KeyUserName, ReasonMissing)) || !has(got, vio(KeyUserName, ReasonIncomplete)) {
 			t.Errorf("%s marked actor: %v", r, got)
 		}
 	}
@@ -159,7 +161,8 @@ func TestSignIn_CallerUnknown(t *testing.T) {
 		if got := Check(WriterRequest, known); len(got) != 0 {
 			t.Errorf("%s with a caller: %v", r, got)
 		}
-		if got := Check(WriterRequest, with(without(known, KeyUserName, KeyActorClass), attribute.String(KeyIncomplete, "actor"))); len(got) != 0 {
+		// no caller and no marker: a gap; marked: acknowledged (incomplete, not missing), as before v0.26.0
+		if got := Check(WriterRequest, with(without(known, KeyUserName, KeyLegacyEndUserID, KeyActorClass), attribute.String(KeyIncomplete, "actor,actor_class"))); has(got, vio(KeyUserName, ReasonMissing)) || has(got, vio(KeyActorClass, ReasonMissing)) {
 			t.Errorf("%s with no caller, marked: %v", r, got)
 		}
 		if got := Check(WriterRequest, without(known, KeyUserName)); !has(got, vio(KeyUserName, ReasonMissing)) {
