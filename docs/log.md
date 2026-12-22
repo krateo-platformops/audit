@@ -11,6 +11,18 @@ timestamp: 2026-12-22T00:00:00Z
 
 - **2026-12-23**: v0.27.0 (in preparation). Everything is additive: every record
   valid in v0.26.0 stays valid with the same result.
+  - **`krateo.request.source_ips` may hold a network (part C).** From the
+    collector `otel-collector-daemonset` 0.1.59 a visitor's address is
+    shortened, except for sign-ins, refusals and administrators' actions, so an
+    entry may be `203.0.113.0/24` or `2001:db8:1::/48`: the request came from
+    somewhere in it, never from which address. The new format
+    `ip_address_or_network` (`audit.FormatIPAddressOrNetwork`, with the exported
+    validator `ValidFormat`) takes one canonical address or a network in
+    canonical form with no host bits set. It is attached to no writer's key: the
+    request, gateway and action writers took any text in this key before and
+    still do, so no record of v0.26.0 changes its result; the pam writer keeps
+    `ip_address`. `krateo.request.client_address` stays ONE exact address: a
+    network is refused there.
   - **authn's reserved names (part B).** The actions
     `authn.username.reserve` and `authn.username.release`
     (`audit.ActionAuthnUsernameReserve`, `audit.ActionAuthnUsernameRelease`,

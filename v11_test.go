@@ -163,6 +163,15 @@ var formatCases = map[string][]struct {
 		{"10.0.0", false}, {"010.0.0.1", false}, {"10.0.0.01", false}, {"256.0.0.1", false}, {"evil.example", false}, {"", false},
 		{" 10.0.0.1", false}, {"10.0.0.1 ", false}, {"10.0.0.1\n", false}, {"10.0.0.1,10.0.0.2", false}, {"10.0.0.1 10.0.0.2", false},
 	},
+	// v0.27.0: one canonical address, or a network in canonical form with no host bits set.
+	FormatIPAddressOrNetwork: {
+		{"10.0.0.1", true}, {"203.0.113.7", true}, {"2001:db8::1", true}, {"::", true},
+		{"203.0.113.0/24", true}, {"2001:db8:1::/48", true}, {"10.0.0.0/8", true}, {"0.0.0.0/0", true}, {"::/0", true}, {"203.0.113.7/32", true}, {"2001:db8::1/128", true},
+		{"203.0.113.7/24", false}, {"203.0.113.0/024", false}, {"203.0.113.0/33", false}, {"2001:db8::/129", false}, {"203.0.113.0/", false}, {"/24", false},
+		{"203.0.113.0/-1", false}, {"203.0.113.0/24/24", false}, {"::ffff:10.0.0.0/104", false}, {"::ffff:10.0.0.1", false}, {"2001:DB8::/32", false},
+		{"fe80::%eth0/64", false}, {"fe80::1%eth0", false}, {"010.0.0.0/8", false}, {"10.0.0.0/8 ", false}, {" 10.0.0.0/8", false}, {"10.0.0.0/8\n", false},
+		{"10.0.0.0/8,10.0.1.0/24", false}, {"evil.example", false}, {"", false},
+	},
 	// v0.19.0: a container name.
 	FormatDNSLabel: {
 		{"app", true}, {"sidecar-1", true}, {"a", true}, {strings.Repeat("a", 63), true},

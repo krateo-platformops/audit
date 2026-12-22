@@ -470,7 +470,18 @@ const (
 	// writer, and it is the peer the writer saw, which may be a proxy or a load
 	// balancer, not the client. The earlier entries are claims made by whoever
 	// forwarded the request. For the address of the client, see
-	// krateo.request.client_address.
+	// krateo.request.client_address. From the collector otel-collector-daemonset
+	// 0.1.59 (v0.27.0) a visitor's address is shortened, except for sign-ins,
+	// refusals and administrators' actions: an entry may then be a NETWORK, such
+	// as 203.0.113.0/24 or 2001:db8:1::/48, and not an exact address. A network
+	// says that the request came from somewhere in it, never from which address:
+	// it is not the client's address and must not be read as one. An entry is an
+	// address or a network in canonical form (format ip_address_or_network, no
+	// host bits set); the schema attaches no format to the key for the request,
+	// gateway and action writers, so any text they already wrote stays valid, and
+	// a reader tells an entry that holds a network by the `/`.
+	// krateo.request.client_address stays ONE exact address: a network is refused
+	// there (canonical_ip_address).
 	KeySourceIPs = "krateo.request.source_ips"
 	// KeyClientAddress is "krateo.request.client_address". The address of the
 	// client that made the request, as established by a trusted edge in front of
@@ -1157,6 +1168,19 @@ const (
 	// in its lowercase short form, and an IPv4-mapped IPv6 address
 	// (`::ffff:a.b.c.d`) is written as the plain IPv4 address.
 	FormatCanonicalIPAddress = "canonical_ip_address"
+	// FormatIPAddressOrNetwork is the format "ip_address_or_network": either one
+	// bare address in its canonical textual form (canonical_ip_address), or a
+	// network in CIDR notation in its canonical form: an address as
+	// canonical_ip_address writes it, a `/`, and a prefix length in decimal with
+	// no leading zero, the address having no host bits set (Go's netip.Prefix with
+	// Masked equal to itself, and String giving the value back). `203.0.113.0/24`
+	// and `2001:db8:1::/48` are valid, `203.0.113.7/24` (host bits),
+	// `203.0.113.0/024`, `::ffff:10.0.0.0/104` (an IPv4-mapped network) and a zone
+	// are not. It is attached to no writer's key in v0.27.0
+	// (krateo.request.source_ips takes any text from the writers that already had
+	// it, so a record of v0.26.0 keeps its result); a writer or a reader that
+	// wants to check an entry of that key uses ValidFormat with it.
+	FormatIPAddressOrNetwork = "ip_address_or_network"
 	// FormatDNSLabel is the format "dns_label": a DNS-1123 label: 1 to 63 of
 	// `[a-z0-9-]`, starting and ending with a letter or digit (a container name).
 	FormatDNSLabel = "dns_label"
@@ -1198,7 +1222,7 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatPolicyCode, FormatAuthenticationMethod, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatPolicyCode, FormatAuthenticationMethod, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatIPAddressOrNetwork, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
@@ -1339,6 +1363,20 @@ func ValidIPAddress(s string) bool { return ValidFormat(FormatIPAddress, s) }
 // (`::ffff:a.b.c.d`) is written as the plain IPv4 address.
 func ValidCanonicalIPAddress(s string) bool { return ValidFormat(FormatCanonicalIPAddress, s) }
 
+// ValidIPAddressOrNetwork reports whether s is of format ip_address_or_network, as Check enforces it:
+// either one bare address in its canonical textual form
+// (canonical_ip_address), or a network in CIDR notation in its canonical form:
+// an address as canonical_ip_address writes it, a `/`, and a prefix length in
+// decimal with no leading zero, the address having no host bits set (Go's
+// netip.Prefix with Masked equal to itself, and String giving the value back).
+// `203.0.113.0/24` and `2001:db8:1::/48` are valid, `203.0.113.7/24` (host
+// bits), `203.0.113.0/024`, `::ffff:10.0.0.0/104` (an IPv4-mapped network) and
+// a zone are not. It is attached to no writer's key in v0.27.0
+// (krateo.request.source_ips takes any text from the writers that already had
+// it, so a record of v0.26.0 keeps its result); a writer or a reader that
+// wants to check an entry of that key uses ValidFormat with it.
+func ValidIPAddressOrNetwork(s string) bool { return ValidFormat(FormatIPAddressOrNetwork, s) }
+
 // ValidDNSLabel reports whether s is of format dns_label, as Check enforces it:
 // a DNS-1123 label: 1 to 63 of `[a-z0-9-]`, starting and ending with a letter
 // or digit (a container name).
@@ -1408,6 +1446,7 @@ var formatValidators = map[string]func(string) bool{
 	FormatK8sNameSegment:       ValidK8sNameSegment,
 	FormatIPAddress:            ValidIPAddress,
 	FormatCanonicalIPAddress:   ValidCanonicalIPAddress,
+	FormatIPAddressOrNetwork:   ValidIPAddressOrNetwork,
 	FormatDNSLabel:             ValidDNSLabel,
 	FormatK8sNamespace:         ValidK8sNamespace,
 	FormatEndpointRefName:      ValidEndpointRefName,
@@ -3414,7 +3453,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "Kubernetes sourceIPs: forwarded entries, then the TCP peer. Only the last entry is established by the writer, and it is the peer the writer saw, which may be a proxy or a load balancer, not the client. The earlier entries are claims made by whoever forwarded the request. For the address of the client, see krateo.request.client_address.",
+		Description:    "Kubernetes sourceIPs: forwarded entries, then the TCP peer. Only the last entry is established by the writer, and it is the peer the writer saw, which may be a proxy or a load balancer, not the client. The earlier entries are claims made by whoever forwarded the request. For the address of the client, see krateo.request.client_address. From the collector otel-collector-daemonset 0.1.59 (v0.27.0) a visitor's address is shortened, except for sign-ins, refusals and administrators' actions: an entry may then be a NETWORK, such as 203.0.113.0/24 or 2001:db8:1::/48, and not an exact address. A network says that the request came from somewhere in it, never from which address: it is not the client's address and must not be read as one. An entry is an address or a network in canonical form (format ip_address_or_network, no host bits set); the schema attaches no format to the key for the request, gateway and action writers, so any text they already wrote stays valid, and a reader tells an entry that holds a network by the `/`. krateo.request.client_address stays ONE exact address: a network is refused there (canonical_ip_address).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelRequired},

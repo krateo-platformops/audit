@@ -81,6 +81,15 @@ func formatRule(format string) (rule func(string) bool, ok bool) {
 			a, err := netip.ParseAddr(v)
 			return err == nil && a.Zone() == "" && !a.Is4In6() && a.String() == v
 		}, true
+	case FormatIPAddressOrNetwork:
+		return func(v string) bool {
+			if strings.Contains(v, "/") {
+				p, err := netip.ParsePrefix(v)
+				return err == nil && p.Addr().Zone() == "" && !p.Addr().Is4In6() && p == p.Masked() && p.String() == v
+			}
+			a, err := netip.ParseAddr(v)
+			return err == nil && a.Zone() == "" && !a.Is4In6() && a.String() == v
+		}, true
 	case FormatTokenAudience:
 		return func(v string) bool { return validDNSSubdomain(v) || validHTTPSAudience(v) }, true
 	}
