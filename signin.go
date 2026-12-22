@@ -33,6 +33,20 @@ const (
 // action beyond the sign-in ones).
 const ActionAuthnDelegateCredential = "authn.delegate.credential" // #nosec G101 -- an action name, never a credential
 
+// The krateo.action of authn's reserved names (v0.27.0): POST /usernames/reserve
+// and POST /usernames/release. UsernameReservationActions lists both.
+const (
+	ActionAuthnUsernameReserve = "authn.username.reserve"
+	ActionAuthnUsernameRelease = "authn.username.release"
+)
+
+var usernameReservationActions = []string{ActionAuthnUsernameReserve, ActionAuthnUsernameRelease}
+
+// UsernameReservationActions returns authn.username.reserve and
+// authn.username.release (v0.27.0): the actions krateo.audit.reserved_for.claim
+// and krateo.audit.no_change may be written on.
+func UsernameReservationActions() []string { return slices.Clone(usernameReservationActions) }
+
 // The five ways a person proves who they are at a sign-in (format
 // authentication_method, v0.26.0), the values of
 // krateo.audit.authentication.methods. AuthenticationMethods lists them all.

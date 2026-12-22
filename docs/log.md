@@ -9,6 +9,33 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-23**: v0.27.0 (in preparation). Everything is additive: every record
+  valid in v0.26.0 stays valid with the same result.
+  - **authn's reserved names (part B).** The actions
+    `authn.username.reserve` and `authn.username.release`
+    (`audit.ActionAuthnUsernameReserve`, `audit.ActionAuthnUsernameRelease`,
+    `audit.UsernameReservationActions`); the denial reasons
+    `username_reserve_not_allowed` and `name_in_use` (request writer, bound to
+    no action, as the older reasons). The key `krateo.audit.reserved_for.claim`
+    (format `identity_claim`, the form of `krateo.audit.identity.claim`): the
+    account the name is reserved for, and on a release the account the release
+    was ASKED FOR, not the account that held the name (releasing a name that
+    somebody else holds, or one nobody reserved, succeeds and touches nothing).
+    The actor is the service. Required on these two actions on success and
+    when the denial reason starts with `name_`; optional with
+    `username_reserve_not_allowed`, `invalid_request`, `no_mapping` and on a
+    failure; refused on any other action. The key `krateo.audit.no_change`
+    (bool, only `true`): the action succeeded and nothing was written (the same
+    account reserves again, nothing to release); allowed on these two actions
+    with outcome success only. With it `http.response.status_code` and
+    `krateo.audit.object_ref.uid` are refused; without it, on a success, both
+    are expected as on any write. An exception to v0.26.0's rule for sign-ins
+    and exchanges: the verb and `http.request.method` on these two actions are
+    those of the write of the Secret (create/POST for a reserve, delete/DELETE
+    for a release), not the served request's (both routes are POST, and a
+    release would look like a create); with `no_change` they say what would
+    have been written.
+
 - **2026-12-22**: v0.26.0. Refused sign-ins, class `request`, as agreed with
   the authentication service. Every record valid in v0.25.0 stays valid (the
   corpus of `testdata/v0.25.0`, `TestDifferential_V0250`, and the older ones);

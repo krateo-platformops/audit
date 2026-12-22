@@ -379,6 +379,28 @@ conditions:
       grant, so the record has no grant to name. delegation_refused and
       subject_invalid are not in it: those refusals follow a token that was
       read in full, so the grant it names may be on the record.
+  # v0.27.0 (authn's reserved names).
+  - id: username_reservation
+    go: CondUsernameReservation
+    description: >-
+      krateo.action is authn.username.reserve or authn.username.release
+      (audit.UsernameReservationActions).
+  - id: reserved_for_required
+    go: CondReservedForRequired
+    description: >-
+      krateo.action is authn.username.reserve or authn.username.release and
+      the outcome is success, or krateo.audit.denial_reason starts with name_:
+      the record must name the account the name is reserved for.
+  - id: no_change_allowed
+    go: CondNoChangeAllowed
+    description: >-
+      krateo.action is authn.username.reserve or authn.username.release and
+      the outcome is success: krateo.audit.no_change may be written.
+  - id: no_change
+    go: CondNoChange
+    description: >-
+      krateo.audit.no_change is present: the action succeeded and nothing was
+      written, so the record carries no status code and no object uid.
   # v0.19.0.
   - id: pam_timed
     go: CondPAMTimed
@@ -1175,6 +1197,56 @@ keys:
       controller: not_applicable
       pam: not_applicable
 
+  # --- v0.27.0 (authn's reserved names) ----------------------------------
+  - name: krateo.audit.reserved_for.claim
+    go: ReservedForClaim
+    type: string
+    semconv: none
+    identity: true
+    format: identity_claim
+    description: >-
+      The account a username is reserved for, in the form of
+      krateo.audit.identity.claim: authn's claim of that identity,
+      ["<strategy>","<issuer>","<subject>"]. On authn.username.reserve it is
+      the account the name was reserved for. On authn.username.release it is
+      the account the release was ASKED FOR, not the account that held the
+      name: releasing a name that somebody else holds, or one nobody
+      reserved, succeeds and touches nothing, so the key never says who held
+      the name. The actor is the service that called authn, not this account.
+      Required on these two actions on success and when the denial reason
+      starts with name_; optional with username_reserve_not_allowed,
+      invalid_request, no_mapping and on a failure; refused on any other
+      action.
+    only_when: username_reservation
+    writers:
+      request: {level: conditional, when: "the action is authn.username.reserve or authn.username.release and the outcome is success, or the denial reason starts with name_", check: reserved_for_required}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+
+  - name: krateo.audit.no_change
+    go: NoChange
+    type: bool
+    semconv: none
+    values: ["true"]
+    description: >-
+      true when the action succeeded and nothing was written: the same
+      account reserves a name it already holds, or there was nothing to
+      release. An explicit statement, because a missing status code or object
+      uid would read as a gap. Only the value true, only on
+      authn.username.reserve and authn.username.release with the outcome
+      success. With it krateo.audit.object_ref.uid and http.response.status_code
+      are refused; without it, on a success, both are expected as on any
+      write. The verb and the method say what would have been written.
+    only_when: no_change_allowed
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+
   # --- what ----------------------------------------------------------------
   - name: krateo.action
     go: Action
@@ -1213,8 +1285,12 @@ keys:
       Kubernetes target; for anything else the lowercase method (the
       apiserver's non-resource rule). For a record with no request to another
       authority (a sign-in, a credential exchange) it is the lowercase method
-      of the request the writer served. Omitted and marked when the method is
-      not recognised.
+      of the request the writer served, except on authn.username.reserve and
+      authn.username.release (v0.27.0): both routes are POST, so a release
+      would read as a create, and the verb there is that of the write of the
+      Secret (create for a reserve, delete for a release), and with
+      krateo.audit.no_change what would have been written. Omitted and marked
+      when the method is not recognised.
     writers:
       request: {level: required, markable: true}
       gateway: {level: required, markable: true}
@@ -1235,7 +1311,9 @@ keys:
       of the request the writer served (krateo.request.uri records what it
       received), except on a record that has no request to another authority:
       a sign-in or a credential exchange, whose method is the method of the
-      request the writer served. A writer that knows no verb omits it and marks it. _OTHER
+      request the writer served, except on authn.username.reserve and
+      authn.username.release (v0.27.0), whose method is that of the write of
+      the Secret (POST for a reserve, DELETE for a release). A writer that knows no verb omits it and marks it. _OTHER
       for a method semconv does not name (lowercase included), with the
       method as given in http.request.method_original. Never on a
       kept_existing_value record (v0.14.0): the writer declined the write and
@@ -1563,6 +1641,14 @@ keys:
       #   and the record carries password in
       #   krateo.audit.authentication.methods. insufficient_assurance, which
       #   exists already, may also be written on authn.login.*.
+      # authn's reserved names (v0.27.0): POST /usernames/reserve and
+      # /usernames/release (krateo.action authn.username.reserve and
+      # authn.username.release), the same caller checks as /usernames/check.
+      #   username_reserve_not_allowed: the mapping has not opted in to
+      #   reserving names; the caller is known, the record names the Secret.
+      #   name_in_use: the name is already held by another account; the record
+      #   carries the account the name was asked for in
+      #   krateo.audit.reserved_for.claim.
       # CALLER UNKNOWN: with bad_credentials, unknown_account,
       # ambiguous_account, code_rejected and id_token_rejected no one was
       # identified. user.name, user.roles, krateo.audit.actor_class,
@@ -1576,7 +1662,7 @@ keys:
       # krateo.audit.actor_class or not, and a missing one is no gap and needs
       # no marker (the condition caller_optional); on any other action a
       # missing name is a gap as before.
-      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy, grant_not_found, grant_expired, grant_revoked, grant_not_active, grant_not_approved, requester_mismatch, credential_grant_mismatch, bad_credentials, unknown_account, ambiguous_account, code_rejected, id_token_rejected, account_disabled, policy_refused, sign_in_method_not_allowed, reserved_group], not_when: sign_in_reason_off_action}
+      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy, grant_not_found, grant_expired, grant_revoked, grant_not_active, grant_not_approved, requester_mismatch, credential_grant_mismatch, bad_credentials, unknown_account, ambiguous_account, code_rejected, id_token_rejected, account_disabled, policy_refused, sign_in_method_not_allowed, reserved_group, username_reserve_not_allowed, name_in_use], not_when: sign_in_reason_off_action}
       gateway: not_applicable
       # The group service's refusals (v0.25.0), the action writer's. A refusal
       # is ONE record: record_phase result, outcome denied, no intent.
@@ -2054,7 +2140,7 @@ keys:
       authority answered.
     not_when: denied
     writers:
-      request: {level: conditional, when: the authority answered}
+      request: {level: conditional, when: the authority answered, not_when: no_change}
       gateway: {level: conditional, when: the backend answered}
       action: {level: conditional, when: the authority answered}
       controller: {level: conditional, when: the action was an HTTP request that was answered}
@@ -2192,7 +2278,7 @@ keys:
       object_ref.uid is the join key to the reconciles it caused, whose
       controller rows carry it as krateo.audit.cause_ref.uid.
     writers:
-      request: {level: conditional, when: "a successful, non-dry-run write"}
+      request: {level: conditional, when: "a successful, non-dry-run write, unless krateo.audit.no_change says nothing was written", not_when: no_change}
       gateway: not_established
       action: {level: conditional, when: "a successful, non-dry-run write"}
       controller: {level: conditional, when: the object is known}

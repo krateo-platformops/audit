@@ -132,6 +132,27 @@ const (
 	// annotation to give that identity its name, so the record and the annotation
 	// are one string. Never on a public actor's record.
 	KeyIdentityClaim = "krateo.audit.identity.claim"
+	// KeyReservedForClaim is "krateo.audit.reserved_for.claim". The account a
+	// username is reserved for, in the form of krateo.audit.identity.claim:
+	// authn's claim of that identity, ["<strategy>","<issuer>","<subject>"]. On
+	// authn.username.reserve it is the account the name was reserved for. On
+	// authn.username.release it is the account the release was ASKED FOR, not the
+	// account that held the name: releasing a name that somebody else holds, or
+	// one nobody reserved, succeeds and touches nothing, so the key never says who
+	// held the name. The actor is the service that called authn, not this account.
+	// Required on these two actions on success and when the denial reason starts
+	// with name_; optional with username_reserve_not_allowed, invalid_request,
+	// no_mapping and on a failure; refused on any other action.
+	KeyReservedForClaim = "krateo.audit.reserved_for.claim"
+	// KeyNoChange is "krateo.audit.no_change". true when the action succeeded and
+	// nothing was written: the same account reserves a name it already holds, or
+	// there was nothing to release. An explicit statement, because a missing
+	// status code or object uid would read as a gap. Only the value true, only on
+	// authn.username.reserve and authn.username.release with the outcome success.
+	// With it krateo.audit.object_ref.uid and http.response.status_code are
+	// refused; without it, on a success, both are expected as on any write. The
+	// verb and the method say what would have been written.
+	KeyNoChange = "krateo.audit.no_change"
 	// KeyAction is "krateo.action". The emit site's logical action, a literal of
 	// the writer (call, export, restaction, rest.write, gateway.<backend type>).
 	// Not the verb. Required of every writer. The pam writer's (v0.19.0) are
@@ -149,7 +170,11 @@ const (
 	// (RequestInfoFactory) for a Kubernetes target; for anything else the
 	// lowercase method (the apiserver's non-resource rule). For a record with no
 	// request to another authority (a sign-in, a credential exchange) it is the
-	// lowercase method of the request the writer served. Omitted and marked when
+	// lowercase method of the request the writer served, except on
+	// authn.username.reserve and authn.username.release (v0.27.0): both routes are
+	// POST, so a release would read as a create, and the verb there is that of the
+	// write of the Secret (create for a reserve, delete for a release), and with
+	// krateo.audit.no_change what would have been written. Omitted and marked when
 	// the method is not recognised.
 	KeyVerb = "krateo.audit.verb"
 	// KeyHTTPMethod is "http.request.method". The HTTP method the writer sent or
@@ -158,9 +183,11 @@ const (
 	// get GET. Never the method of the request the writer served
 	// (krateo.request.uri records what it received), except on a record that has
 	// no request to another authority: a sign-in or a credential exchange, whose
-	// method is the method of the request the writer served. A writer that knows
-	// no verb omits it and marks it. _OTHER for a method semconv does not name
-	// (lowercase included), with the method as given in
+	// method is the method of the request the writer served, except on
+	// authn.username.reserve and authn.username.release (v0.27.0), whose method is
+	// that of the write of the Secret (POST for a reserve, DELETE for a release).
+	// A writer that knows no verb omits it and marks it. _OTHER for a method
+	// semconv does not name (lowercase included), with the method as given in
 	// http.request.method_original. Never on a kept_existing_value record
 	// (v0.14.0): the writer declined the write and sent nothing. Not on a summary
 	// of repeated attempts (v0.26.0).
@@ -906,6 +933,12 @@ const (
 	// DenialReasonReservedGroup is "reserved_group", a krateo.audit.denial_reason
 	// value of writer request.
 	DenialReasonReservedGroup = "reserved_group"
+	// DenialReasonUsernameReserveNotAllowed is "username_reserve_not_allowed", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonUsernameReserveNotAllowed = "username_reserve_not_allowed"
+	// DenialReasonNameInUse is "name_in_use", a krateo.audit.denial_reason value
+	// of writer request.
+	DenialReasonNameInUse = "name_in_use"
 	// DenialReasonGroupProtected is "group_protected", a
 	// krateo.audit.denial_reason value of writer action.
 	DenialReasonGroupProtected = "group_protected"
@@ -1582,6 +1615,21 @@ const (
 	// and subject_invalid are not in it: those refusals follow a token that was
 	// read in full, so the grant it names may be on the record.
 	CondGrantUnread Condition = "grant_unread"
+	// CondUsernameReservation: krateo.action is authn.username.reserve or
+	// authn.username.release (audit.UsernameReservationActions).
+	CondUsernameReservation Condition = "username_reservation"
+	// CondReservedForRequired: krateo.action is authn.username.reserve or
+	// authn.username.release and the outcome is success, or
+	// krateo.audit.denial_reason starts with name_: the record must name the
+	// account the name is reserved for.
+	CondReservedForRequired Condition = "reserved_for_required"
+	// CondNoChangeAllowed: krateo.action is authn.username.reserve or
+	// authn.username.release and the outcome is success: krateo.audit.no_change
+	// may be written.
+	CondNoChangeAllowed Condition = "no_change_allowed"
+	// CondNoChange: krateo.audit.no_change is present: the action succeeded and
+	// nothing was written, so the record carries no status code and no object uid.
+	CondNoChange Condition = "no_change"
 	// CondPAMTimed: krateo.audit.record_phase is request or close, and the record
 	// is not pam_refused_before_stream (the record ends what it timed; an open
 	// record has not ended; a refusal before any stream timed nothing).
@@ -1731,7 +1779,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondGrantUnread, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -2180,6 +2228,58 @@ var schemaKeys = []KeySpec{
 		},
 	},
 	{
+		Name:           KeyReservedForClaim,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "identity_claim",
+		Marker:         "",
+		Identity:       true,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondUsernameReservation,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The account a username is reserved for, in the form of krateo.audit.identity.claim: authn's claim of that identity, [\"<strategy>\",\"<issuer>\",\"<subject>\"]. On authn.username.reserve it is the account the name was reserved for. On authn.username.release it is the account the release was ASKED FOR, not the account that held the name: releasing a name that somebody else holds, or one nobody reserved, succeeds and touches nothing, so the key never says who held the name. The actor is the service that called authn, not this account. Required on these two actions on success and when the denial reason starts with name_; optional with username_reserve_not_allowed, invalid_request, no_mapping and on a failure; refused on any other action.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelConditional, When: "the action is authn.username.reserve or authn.username.release and the outcome is success, or the denial reason starts with name_", Check: CondReservedForRequired},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyNoChange,
+		Type:           TypeBool,
+		Semconv:        "none",
+		Values:         []string{"true"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondNoChangeAllowed,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "true when the action succeeded and nothing was written: the same account reserves a name it already holds, or there was nothing to release. An explicit statement, because a missing status code or object uid would read as a gap. Only the value true, only on authn.username.reserve and authn.username.release with the outcome success. With it krateo.audit.object_ref.uid and http.response.status_code are refused; without it, on a success, both are expected as on any write. The verb and the method say what would have been written.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:    {Level: LevelOptional},
+			WriterGateway:    {Level: LevelNotApplicable},
+			WriterAction:     {Level: LevelNotApplicable},
+			WriterController: {Level: LevelNotApplicable},
+			WriterPAM:        {Level: LevelNotApplicable},
+		},
+	},
+	{
 		Name:           KeyAction,
 		Type:           TypeString,
 		Semconv:        "none",
@@ -2222,7 +2322,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The verb as the apiserver derives it (RequestInfoFactory) for a Kubernetes target; for anything else the lowercase method (the apiserver's non-resource rule). For a record with no request to another authority (a sign-in, a credential exchange) it is the lowercase method of the request the writer served. Omitted and marked when the method is not recognised.",
+		Description:    "The verb as the apiserver derives it (RequestInfoFactory) for a Kubernetes target; for anything else the lowercase method (the apiserver's non-resource rule). For a record with no request to another authority (a sign-in, a credential exchange) it is the lowercase method of the request the writer served, except on authn.username.reserve and authn.username.release (v0.27.0): both routes are POST, so a release would read as a create, and the verb there is that of the write of the Secret (create for a reserve, delete for a release), and with krateo.audit.no_change what would have been written. Omitted and marked when the method is not recognised.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelRequired, Markable: true},
 			WriterGateway:    {Level: LevelRequired, Markable: true},
@@ -2248,7 +2348,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The HTTP method the writer sent or proxied, derived from the verb of the authority request the writer sent: for a Kubernetes target, create is POST, update PUT, patch PATCH, delete DELETE, get GET. Never the method of the request the writer served (krateo.request.uri records what it received), except on a record that has no request to another authority: a sign-in or a credential exchange, whose method is the method of the request the writer served. A writer that knows no verb omits it and marks it. _OTHER for a method semconv does not name (lowercase included), with the method as given in http.request.method_original. Never on a kept_existing_value record (v0.14.0): the writer declined the write and sent nothing. Not on a summary of repeated attempts (v0.26.0).",
+		Description:    "The HTTP method the writer sent or proxied, derived from the verb of the authority request the writer sent: for a Kubernetes target, create is POST, update PUT, patch PATCH, delete DELETE, get GET. Never the method of the request the writer served (krateo.request.uri records what it received), except on a record that has no request to another authority: a sign-in or a credential exchange, whose method is the method of the request the writer served, except on authn.username.reserve and authn.username.release (v0.27.0), whose method is that of the write of the Secret (POST for a reserve, DELETE for a release). A writer that knows no verb omits it and marks it. _OTHER for a method semconv does not name (lowercase included), with the method as given in http.request.method_original. Never on a kept_existing_value record (v0.14.0): the writer declined the write and sent nothing. Not on a summary of repeated attempts (v0.26.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:    {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, Markable: true, NotWhen: CondRepeated},
 			WriterGateway:    {Level: LevelRequired, Markable: true},
@@ -2354,7 +2454,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "Why the writer itself refused, on a denied record only: one of the closed values its writer class declares, never free text. The caller's answer can stay opaque while the audit reader gets the reason. Optional: a denied record without it conforms. A writer class with no declared value cannot write it.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelOptional, NotWhen: CondSignInReasonOffAction, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", "grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch", "bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused", "sign_in_method_not_allowed", "reserved_group"}},
+			WriterRequest:    {Level: LevelOptional, NotWhen: CondSignInReasonOffAction, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", "grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch", "bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused", "sign_in_method_not_allowed", "reserved_group", "username_reserve_not_allowed", "name_in_use"}},
 			WriterGateway:    {Level: LevelNotApplicable},
 			WriterAction:     {Level: LevelOptional, Values: []string{"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"}},
 			WriterController: {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value"}},
@@ -2640,7 +2740,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The status code the authority answered (Kubernetes responseStatus.code). Never on a denied record: denied means the writer itself refused, so no authority answered.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "the authority answered"},
+			WriterRequest:    {Level: LevelConditional, When: "the authority answered", NotWhen: CondNoChange},
 			WriterGateway:    {Level: LevelConditional, When: "the backend answered"},
 			WriterAction:     {Level: LevelConditional, When: "the authority answered"},
 			WriterController: {Level: LevelConditional, When: "the action was an HTTP request that was answered"},
@@ -2900,7 +3000,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The uid of the object written, as the authority returned it; for a controller, of the object it wrote or acted on. A request row's object_ref.uid is the join key to the reconciles it caused, whose controller rows carry it as krateo.audit.cause_ref.uid.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:    {Level: LevelConditional, When: "a successful, non-dry-run write"},
+			WriterRequest:    {Level: LevelConditional, When: "a successful, non-dry-run write, unless krateo.audit.no_change says nothing was written", NotWhen: CondNoChange},
 			WriterGateway:    {Level: LevelNotEstablished},
 			WriterAction:     {Level: LevelConditional, When: "a successful, non-dry-run write"},
 			WriterController: {Level: LevelConditional, When: "the object is known"},

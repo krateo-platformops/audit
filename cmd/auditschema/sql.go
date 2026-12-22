@@ -95,6 +95,11 @@ var conditionSQL = map[audit.Condition]string{
 		" OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonAudienceNotAllowed) + ")",
 	audit.CondGrantExchangeApproved:  "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantExchange) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondAudienceExchangeIssued: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionTokenExchange) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondUsernameReservation:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.UsernameReservationActions()) + ")",
+	audit.CondReservedForRequired: "(" + attr(audit.KeyAction) + " IN " + inList(audit.UsernameReservationActions()) + " AND (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
+		" OR startsWith(" + attr(audit.KeyDenialReason) + ", 'name_')))",
+	audit.CondNoChangeAllowed: "(" + attr(audit.KeyAction) + " IN " + inList(audit.UsernameReservationActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondNoChange:        "(" + attr(audit.KeyNoChange) + " != '')",
 	audit.CondGrantExchangeApprover: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantExchange) + " AND (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
 		" OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonGrantNotApproved) + "))",
 }
