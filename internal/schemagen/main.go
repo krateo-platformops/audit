@@ -308,7 +308,7 @@ var (
 	modes            = map[string]string{"exactly_one": "TargetExactlyOne", "at_least_one": "TargetAtLeastOne", "none": "TargetNone"}
 	goIdent          = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 	markerName       = regexp.MustCompile(`^[a-z][a-z_]*$`)
-	valueName        = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
+	valueName        = regexp.MustCompile(`^([a-z][a-z0-9]*(_[a-z0-9]+)*|_OTHER)$`)
 	// actionName is a krateo.action literal: dot-separated words, each
 	// starting with a lowercase letter (authn.username.check, call.dryRun,
 	// debug.shadowParity).
@@ -768,6 +768,9 @@ func actionSets(m map[string][]string) string {
 // camel is a lower_snake_case value in CamelCase: name_reserved is
 // NameReserved.
 func camel(v string) string {
+	if v == "_OTHER" { // semconv's own value for "any other"
+		return "Other"
+	}
 	var b strings.Builder
 	for _, part := range strings.Split(v, "_") {
 		if part != "" {

@@ -736,6 +736,19 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 			}
 		}
 	}
+	// v0.28.0: the outcome and the record phase of a request, a stream's open and close.
+	for _, o := range []string{"", audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeUnknown, audit.OutcomeDenied} {
+		for _, ph := range []string{"", audit.RecordPhaseRequest, audit.RecordPhaseOpen, audit.RecordPhaseClose} {
+			row := []attribute.KeyValue{}
+			if o != "" {
+				row = append(row, s(audit.KeyOutcome, o))
+			}
+			if ph != "" {
+				row = append(row, s(audit.KeyRecordPhase, ph))
+			}
+			rows = append(rows, row)
+		}
+	}
 	// Every client key alone, and source beside one other: the client
 	// conditions decide on which key is present.
 	for _, k := range audit.Keys() {

@@ -34,6 +34,7 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyDryRun:                attribute.BoolValue(false),
 	audit.KeyOutcome:               attribute.StringValue("denied"), // denied holds
 	audit.KeyHTTPStatusCode:        attribute.Int64Value(403),
+	audit.KeyErrorType:             attribute.StringValue("transport"), // only with failure or unknown: the rich row has none
 	audit.KeyPreview:               attribute.BoolValue(false),
 	audit.KeyObjectAPIGroup:        attribute.StringValue("apps"),
 	audit.KeyObjectAPIVersion:      attribute.StringValue("v1"),
@@ -211,6 +212,7 @@ func richRow(t *testing.T, w audit.Writer) []attribute.KeyValue {
 		cur[audit.KeyAction] = attribute.StringValue(audit.ActionMembershipJoin)
 		delete(cur, audit.KeyCRMProvider) // allowed on a CRM action only
 	}
+	delete(cur, audit.KeyErrorType) // allowed with a failure or an unknown outcome only (v0.28.0): the rows below add it
 	var out []attribute.KeyValue
 	for _, k := range audit.Keys() { // schema order, v0.3 keys after their replacements' values are known
 		if v, ok := cur[k.Name]; ok {
@@ -487,6 +489,28 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"a claim and no change on another action", setKey(rich, s(audit.KeyAction, "example.action"), s(audit.KeyOutcome, audit.OutcomeSuccess))},
 		)
 	}
+	if w == audit.WriterAction {
+		// v0.28.0: error.type, as for the controller writer.
+		failed := dropKeys(setKey(rich, s(audit.KeyOutcome, audit.OutcomeFailure)), func(k string) bool { return k == audit.KeyDenialReason })
+		rows = append(rows,
+			fixtureRow{"a failure, no error.type", failed},
+			fixtureRow{"a failure with error.type", setKey(failed, s(audit.KeyErrorType, audit.ErrorTypeRateLimited))},
+			fixtureRow{"a failure, error.type off the list", setKey(failed, s(audit.KeyErrorType, "timeout"))},
+			fixtureRow{"a denial with error.type", setKey(rich, s(audit.KeyErrorType, audit.ErrorTypeTransport))},
+		)
+	}
+	if w == audit.WriterPAM {
+		// v0.28.0: error.type on the record of a request that failed: transport or no_answer.
+		req := dropKeys(setKey(rich, s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyRecordPhase, audit.RecordPhaseRequest), s(audit.KeyOutcome, audit.OutcomeFailure)),
+			func(k string) bool { return k == audit.KeyDenialReason })
+		rows = append(rows,
+			fixtureRow{"a request failure, no error.type", req},
+			fixtureRow{"a request failure with error.type", setKey(req, s(audit.KeyErrorType, audit.ErrorTypeTransport))},
+			fixtureRow{"a request failure, error.type of the others' list", setKey(req, s(audit.KeyErrorType, audit.ErrorTypeRateLimited))},
+			fixtureRow{"a stream's close with error.type", setKey(req, s(audit.KeyRecordPhase, audit.RecordPhaseClose), s(audit.KeyErrorType, audit.ErrorTypeNoAnswer))},
+			fixtureRow{"a request success with error.type", setKey(req, s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyErrorType, audit.ErrorTypeTransport))},
+		)
+	}
 	if w == audit.WriterController {
 		// v0.23.0: the CRM provider is allowed on the CRM actions only. The rich
 		// row is a membership change, so the key is dropped from it above.
@@ -496,6 +520,16 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"a CRM action with its provider", crm},
 			fixtureRow{"a CRM action, no provider", dropKeys(crm, func(k string) bool { return k == audit.KeyCRMProvider })},
 			fixtureRow{"a provider on another action", setKey(rich, s(audit.KeyCRMProvider, "hubspot"))},
+		)
+		// v0.28.0: error.type goes with a failure or an unknown outcome only, from the list.
+		failed := dropKeys(setKey(rich, s(audit.KeyOutcome, audit.OutcomeFailure)), func(k string) bool { return k == audit.KeyDenialReason })
+		rows = append(rows,
+			fixtureRow{"a failure, no error.type", failed},
+			fixtureRow{"a failure with error.type", setKey(failed, s(audit.KeyErrorType, audit.ErrorTypeNoAnswer))},
+			fixtureRow{"an unknown outcome with error.type", setKey(failed, s(audit.KeyOutcome, audit.OutcomeUnknown), s(audit.KeyErrorType, audit.ErrorTypeOther))},
+			fixtureRow{"a failure, error.type off the list", setKey(failed, s(audit.KeyErrorType, "timeout"))},
+			fixtureRow{"a denial with error.type", setKey(rich, s(audit.KeyErrorType, audit.ErrorTypeTransport))},
+			fixtureRow{"a success with error.type", setKey(failed, s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyErrorType, audit.ErrorTypeTransport))},
 		)
 	}
 	if w == audit.WriterIdentityProvider {
