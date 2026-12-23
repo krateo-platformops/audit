@@ -117,7 +117,12 @@ const (
 	// failed record, never a placeholder (authn cannot always name the person: the
 	// caller is not mapped or not allowed, the body cannot be read, or it has no
 	// username): the name of the person whose sign-in was ended or unblocked, as
-	// stored. The actor of those records is the service that called authn.
+	// stored. The actor of those records is the service that called authn. The
+	// controller writer (v0.30.0) writes it, required, on access.mark.set,
+	// access.mark.remove and on campaign.decide for a subject of kind User (the
+	// same value as krateo.audit.review.subject_name); on a decision about a Group
+	// or a ServiceAccount, or with a name that differs from the subject's, it is
+	// unexpected.
 	KeyAffectedUser = "krateo.audit.affected_user.name"
 	// KeyAffectedUserUID is "krateo.audit.affected_user.uid". The identity
 	// provider's unchanging identifier of the person the membership action was
@@ -745,6 +750,21 @@ const (
 	// the person's access: keep or revoke. Required on campaign.decide; refused
 	// anywhere else.
 	KeyReviewDecision = "krateo.audit.review.decision"
+	// KeyReviewSubjectKind is "krateo.audit.review.subject_kind". The kind of the
+	// one subject of the grant the decision is about: User, Group or
+	// ServiceAccount. A decision is about one grant with exactly one subject; a
+	// binding with several subjects gives several records. Required on
+	// campaign.decide; refused anywhere else.
+	KeyReviewSubjectKind = "krateo.audit.review.subject_kind"
+	// KeyReviewSubjectName is "krateo.audit.review.subject_name". The name of the
+	// subject of the grant. For the kind User it is the same value as
+	// krateo.audit.affected_user.name, so that a search for a person finds the
+	// decision. Required on campaign.decide; refused anywhere else.
+	KeyReviewSubjectName = "krateo.audit.review.subject_name"
+	// KeyReviewSubjectNamespace is "krateo.audit.review.subject_namespace". The
+	// namespace of a ServiceAccount subject. Required when the kind is
+	// ServiceAccount, refused for User and Group.
+	KeyReviewSubjectNamespace = "krateo.audit.review.subject_namespace"
 	// KeyReviewDecidedBy is "krateo.audit.review.decided_by". Who decided, as a
 	// closed set. person: a person, attested at admission; the actor is that
 	// person (class human) and krateo.audit.asserted.cause_ref names the
@@ -2062,8 +2082,21 @@ const (
 	// requires the class human; deadline and person_unattested require controller.
 	// False while either key is absent (the absent key is reported as missing).
 	CondReviewActorMismatch Condition = "review_actor_mismatch"
-	// CondAccessMark: krateo.action is access.mark.set or access.mark.remove.
-	CondAccessMark Condition = "access_mark"
+	// CondReviewSubjectServiceAccount: krateo.action is campaign.decide and
+	// krateo.audit.review.subject_kind is ServiceAccount: the subject has a
+	// namespace, which is then required (and unexpected for the other two kinds).
+	CondReviewSubjectServiceAccount Condition = "review_subject_service_account"
+	// CondPersonNamed: The record is of a person: krateo.action is access.mark.set
+	// or access.mark.remove, or campaign.decide with
+	// krateo.audit.review.subject_kind User. krateo.audit.affected_user.name is
+	// then required of the controller writer.
+	CondPersonNamed Condition = "person_named"
+	// CondReviewPersonUnexpected: krateo.action is campaign.decide and a person is
+	// named where none belongs: krateo.audit.review.subject_kind is Group or
+	// ServiceAccount (any other kind but User counts too), or it is User and
+	// krateo.audit.affected_user.name differs from
+	// krateo.audit.review.subject_name. False while the kind is absent.
+	CondReviewPersonUnexpected Condition = "review_person_unexpected"
 	// CondRESTActionCalled: krateo.restaction.name is present: the controller's
 	// record is of a call to a RESTAction, which did the writing in stages of its
 	// own. The controller sent its request to snowplow and not to the endpoint, so
@@ -2401,7 +2434,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM, WriterIdentityProvider}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondCompareAction, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondAccessMark, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondCompareAction, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondPersonNamed, CondReviewPersonUnexpected, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -2783,12 +2816,12 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The user the action was done TO, when that is not the actor: separates \"done to alice\" from \"done by alice\". Never equal to user.name, except on membership.join and membership.leave (v0.25.0), where a person may be added to or removed from a group by themselves. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, where the account was named and the secret did not match: the account's name AS STORED (the name of the account that exists), never what was typed, and never anything derived from what was typed (a hash, a length, a prefix). With any other reason it is forbidden (unexpected): an unknown or ambiguous account has no stored name, and what was typed is not written. The identity_provider writer (v0.27.0) may write it on its account actions (idp.account.*): the name of the account the action was about, also when it is the actor's own (the rule above does not apply there). As for user.name it is the reader's LOOKUP of the account's id at the time it fetched, never taken from the event (what was typed is never written); when the account no longer exists only the id remains, and nothing marks that. The request writer (v0.29.0) also writes it on authn.session.end and authn.session.unblock, where it is required with outcome success only and written when known on a denied or failed record, never a placeholder (authn cannot always name the person: the caller is not mapped or not allowed, the body cannot be read, or it has no username): the name of the person whose sign-in was ended or unblocked, as stored. The actor of those records is the service that called authn.",
+		Description:    "The user the action was done TO, when that is not the actor: separates \"done to alice\" from \"done by alice\". Never equal to user.name, except on membership.join and membership.leave (v0.25.0), where a person may be added to or removed from a group by themselves. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, where the account was named and the secret did not match: the account's name AS STORED (the name of the account that exists), never what was typed, and never anything derived from what was typed (a hash, a length, a prefix). With any other reason it is forbidden (unexpected): an unknown or ambiguous account has no stored name, and what was typed is not written. The identity_provider writer (v0.27.0) may write it on its account actions (idp.account.*): the name of the account the action was about, also when it is the actor's own (the rule above does not apply there). As for user.name it is the reader's LOOKUP of the account's id at the time it fetched, never taken from the event (what was typed is never written); when the account no longer exists only the id remains, and nothing marks that. The request writer (v0.29.0) also writes it on authn.session.end and authn.session.unblock, where it is required with outcome success only and written when known on a denied or failed record, never a placeholder (authn cannot always name the person: the caller is not mapped or not allowed, the body cannot be read, or it has no username): the name of the person whose sign-in was ended or unblocked, as stored. The actor of those records is the service that called authn. The controller writer (v0.30.0) writes it, required, on access.mark.set, access.mark.remove and on campaign.decide for a subject of kind User (the same value as krateo.audit.review.subject_name); on a decision about a Group or a ServiceAccount, or with a name that differs from the subject's, it is unexpected.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end or authn.session.unblock and the outcome is success (otherwise optional: written when known)", Check: CondSessionSucceeded, OnlyWhen: CondAffectedUserNamed},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelOptional},
-			WriterController:       {Level: LevelConditional, When: "the action is access.mark.set or access.mark.remove (v0.30.0: required), or the object is about a user", Check: CondAccessMark},
+			WriterController:       {Level: LevelConditional, When: "the action is access.mark.set or access.mark.remove (v0.30.0: required), or the object is about a user", Check: CondPersonNamed, NotWhen: CondReviewPersonUnexpected},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelOptional, OnlyWhen: CondIDPAccount, Format: "printable_text"},
 		},
@@ -4976,6 +5009,87 @@ var schemaKeys = []KeySpec{
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelConditional, When: "the action is campaign.decide", Check: CondCampaignDecide},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyReviewSubjectKind,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"User", "Group", "ServiceAccount"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCampaignDecide,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The kind of the one subject of the grant the decision is about: User, Group or ServiceAccount. A decision is about one grant with exactly one subject; a binding with several subjects gives several records. Required on campaign.decide; refused anywhere else.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the action is campaign.decide", Check: CondCampaignDecide},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyReviewSubjectName,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "printable_text",
+		Marker:         "",
+		Identity:       true,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCampaignDecide,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The name of the subject of the grant. For the kind User it is the same value as krateo.audit.affected_user.name, so that a search for a person finds the decision. Required on campaign.decide; refused anywhere else.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the action is campaign.decide", Check: CondCampaignDecide},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyReviewSubjectNamespace,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "printable_text",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCampaignDecide,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The namespace of a ServiceAccount subject. Required when the kind is ServiceAccount, refused for User and Group.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the subject is a ServiceAccount", Check: CondReviewSubjectServiceAccount, OnlyWhen: CondReviewSubjectServiceAccount},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},

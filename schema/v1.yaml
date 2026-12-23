@@ -356,9 +356,27 @@ conditions:
       fit krateo.audit.review.decided_by: person requires the class human;
       deadline and person_unattested require controller. False while either
       key is absent (the absent key is reported as missing).
-  - id: access_mark
-    go: CondAccessMark
-    description: krateo.action is access.mark.set or access.mark.remove.
+  - id: review_subject_service_account
+    go: CondReviewSubjectServiceAccount
+    description: >-
+      krateo.action is campaign.decide and krateo.audit.review.subject_kind is
+      ServiceAccount: the subject has a namespace, which is then required (and
+      unexpected for the other two kinds).
+  - id: person_named
+    go: CondPersonNamed
+    description: >-
+      The record is of a person: krateo.action is access.mark.set or
+      access.mark.remove, or campaign.decide with krateo.audit.review.subject_kind
+      User. krateo.audit.affected_user.name is then required of the controller
+      writer.
+  - id: review_person_unexpected
+    go: CondReviewPersonUnexpected
+    description: >-
+      krateo.action is campaign.decide and a person is named where none
+      belongs: krateo.audit.review.subject_kind is Group or ServiceAccount
+      (any other kind but User counts too), or it is User and
+      krateo.audit.affected_user.name differs from
+      krateo.audit.review.subject_name. False while the kind is absent.
   - id: restaction_called
     go: CondRESTActionCalled
     description: >-
@@ -1413,11 +1431,16 @@ keys:
       allowed, the body cannot be read, or it has no username): the name of the
       person whose sign-in was ended or unblocked, as stored.
       The actor of those records is the service that called authn.
+      The controller writer (v0.30.0) writes it, required, on access.mark.set,
+      access.mark.remove and on campaign.decide for a subject of kind User
+      (the same value as krateo.audit.review.subject_name); on a decision about
+      a Group or a ServiceAccount, or with a name that differs from the
+      subject's, it is unexpected.
     writers:
       request: {level: conditional, when: "the action is authn.session.end or authn.session.unblock and the outcome is success (otherwise optional: written when known)", check: session_succeeded, only_when: affected_user_named}
       gateway: not_applicable
       action: optional
-      controller: {level: conditional, when: "the action is access.mark.set or access.mark.remove (v0.30.0: required), or the object is about a user", check: access_mark}
+      controller: {level: conditional, when: "the action is access.mark.set or access.mark.remove (v0.30.0: required), or the object is about a user", check: person_named, not_when: review_person_unexpected}
       pam: not_applicable
       identity_provider: {level: optional, only_when: idp_account, format: printable_text}
 
@@ -3560,6 +3583,61 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: {level: conditional, when: the action is campaign.decide, check: campaign_decide}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.review.subject_kind
+    go: ReviewSubjectKind
+    type: string
+    semconv: none
+    values: [User, Group, ServiceAccount]
+    only_when: campaign_decide
+    description: >-
+      The kind of the one subject of the grant the decision is about: User,
+      Group or ServiceAccount. A decision is about one grant with exactly one
+      subject; a binding with several subjects gives several records. Required
+      on campaign.decide; refused anywhere else.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: the action is campaign.decide, check: campaign_decide}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.review.subject_name
+    go: ReviewSubjectName
+    type: string
+    semconv: none
+    identity: true
+    format: printable_text
+    only_when: campaign_decide
+    description: >-
+      The name of the subject of the grant. For the kind User it is the same
+      value as krateo.audit.affected_user.name, so that a search for a person
+      finds the decision. Required on campaign.decide; refused anywhere else.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: the action is campaign.decide, check: campaign_decide}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.review.subject_namespace
+    go: ReviewSubjectNamespace
+    type: string
+    semconv: none
+    format: printable_text
+    only_when: campaign_decide
+    description: >-
+      The namespace of a ServiceAccount subject. Required when the kind is
+      ServiceAccount, refused for User and Group.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: the subject is a ServiceAccount, check: review_subject_service_account, only_when: review_subject_service_account}
       pam: not_applicable
       identity_provider: not_applicable
 

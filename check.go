@@ -474,8 +474,12 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return actionIs(present, ActionCampaignDecide), true
 	case CondReviewActorMismatch:
 		return reviewActorMismatch(present), true
-	case CondAccessMark:
-		return actionIs(present, ActionAccessMarkSet, ActionAccessMarkRemove), true
+	case CondReviewSubjectServiceAccount:
+		return reviewSubjectKind(present) == "ServiceAccount", true
+	case CondPersonNamed:
+		return personNamed(present), true
+	case CondReviewPersonUnexpected:
+		return reviewPersonUnexpected(present), true
 	case CondCompareComparable:
 		_, reason := present.Get(KeyCompareNotComparableReason)
 		return actionIs(present, ActionAuditCompare) && !reason, true

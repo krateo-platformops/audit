@@ -51,11 +51,12 @@ func AccessMarkActions() []string {
 
 // reviewKeys are the keys of ActionCampaignDecide: only the controller writer
 // has them, and Emit drops them for any other declared writer.
-var reviewKeys = map[string]bool{KeyReviewDecision: true, KeyReviewDecidedBy: true}
+var reviewKeys = map[string]bool{KeyReviewDecision: true, KeyReviewDecidedBy: true, KeyReviewSubjectKind: true, KeyReviewSubjectName: true, KeyReviewSubjectNamespace: true}
 
 var (
-	reviewDecisions  = []string{"keep", "revoke"}
-	reviewDecidedBys = []string{"person", "deadline", "person_unattested"}
+	reviewDecisions    = []string{"keep", "revoke"}
+	reviewDecidedBys   = []string{"person", "deadline", "person_unattested"}
+	reviewSubjectKinds = []string{"User", "Group", "ServiceAccount"}
 )
 
 // reviewActorMismatch is the condition review_actor_mismatch: on a decision,
@@ -78,4 +79,38 @@ func reviewActorMismatch(present *record.Record) bool {
 		return class.AsString() != string(ClassController)
 	}
 	return false
+}
+
+// reviewSubjectKind returns the value of krateo.audit.review.subject_kind when
+// the record is a decision and the key is a string ("" otherwise).
+func reviewSubjectKind(present *record.Record) string {
+	if !actionIs(present, ActionCampaignDecide) {
+		return ""
+	}
+	v, ok := present.Get(KeyReviewSubjectKind)
+	if !ok || v.Type() != attribute.STRING {
+		return ""
+	}
+	return v.AsString()
+}
+
+// reviewPersonUnexpected is the condition review_person_unexpected: on a
+// decision, a person named for a subject that is not a User, or a person whose
+// name differs from the subject's. False while the kind is absent.
+func reviewPersonUnexpected(present *record.Record) bool {
+	kind := reviewSubjectKind(present)
+	switch kind {
+	case "":
+		return false
+	case "User":
+		p, ok := present.Get(KeyAffectedUser)
+		n, ok2 := present.Get(KeyReviewSubjectName)
+		return ok && ok2 && p.Type() == attribute.STRING && n.Type() == attribute.STRING && p.AsString() != n.AsString()
+	}
+	return true
+}
+
+// personNamed is the condition person_named.
+func personNamed(present *record.Record) bool {
+	return actionIs(present, ActionAccessMarkSet, ActionAccessMarkRemove) || reviewSubjectKind(present) == "User"
 }

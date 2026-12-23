@@ -34,14 +34,19 @@ timestamp: 2026-12-22T00:00:00Z
     could be compared, with outcome success; or `.not_comparable_reason`
     (`events_off`, `type_not_enabled`, `retention_too_short`,
     `source_unreachable`), outcome failure and none of the counts (new
-    condition `compare_comparable`). Closed words and numbers only. The
+    condition `compare_comparable`); a reason the library does not know is written nowhere, and neither are the counts. Closed words and numbers only. The
     retention class is decided where records are stored.
   - **An access review decision.** `campaign.decide` (controller writer) with
     `krateo.audit.review.decision` (keep or revoke) and
     `krateo.audit.review.decided_by` (person, deadline or person_unattested),
     both required there; decided_by person requires the actor class human,
     the other two controller (new conditions `campaign_decide` and
-    `review_actor_mismatch`).
+    `review_actor_mismatch`). The one subject of the grant is named by
+    `krateo.audit.review.subject_kind` (User, Group, ServiceAccount),
+    `.subject_name` and `.subject_namespace` (ServiceAccount only);
+    `krateo.audit.affected_user.name` is required for a User and unexpected
+    for the others (new conditions `review_subject_service_account`,
+    `person_named` and `review_person_unexpected`).
   - **Marking a namespace.** `access.mark.set` and `access.mark.remove`
     (controller writer): `krateo.audit.affected_user.name` is required on both
     (new condition `access_mark`); no new key.

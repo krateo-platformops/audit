@@ -325,6 +325,12 @@ type Event struct {
 	// writer's. Both are required there; Emit leaves them out anywhere else and
 	// when they are not of the closed set.
 	ReviewDecision, ReviewDecidedBy string
+	// ReviewSubjectKind (User, Group or ServiceAccount), ReviewSubjectName and
+	// ReviewSubjectNamespace (ServiceAccount only) name the one subject of the
+	// grant a decision is about (krateo.audit.review.subject_*, v0.30.0). For a
+	// User, AffectedUser is the same name. An unknown kind is left out, so
+	// Check reports it missing.
+	ReviewSubjectKind, ReviewSubjectName, ReviewSubjectNamespace string
 	// AssertedCause is what the caller of ActionAuthnSessionEnd or
 	// ActionAuthnSessionUnblock said caused the call
 	// (krateo.audit.asserted.cause_ref.*, v0.29.0), exactly as the caller
@@ -1125,8 +1131,12 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 		if ev.CompareFinal != nil {
 			attrs = append(attrs, attribute.Bool(KeyCompareFinal, *ev.CompareFinal))
 		}
-		if slices.Contains(compareReasons, ev.CompareNotComparableReason) {
-			add(KeyCompareNotComparableReason, ev.CompareNotComparableReason)
+		if ev.CompareNotComparableReason != "" {
+			// A reason the library does not know is written nowhere, and neither are the numbers:
+			// a record of 0 and 0 would read as complete. Check reports the missing keys.
+			if slices.Contains(compareReasons, ev.CompareNotComparableReason) {
+				add(KeyCompareNotComparableReason, ev.CompareNotComparableReason)
+			}
 		} else {
 			for _, c := range []struct {
 				k string
@@ -1146,6 +1156,13 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 		}
 		if slices.Contains(reviewDecidedBys, ev.ReviewDecidedBy) {
 			add(KeyReviewDecidedBy, ev.ReviewDecidedBy)
+		}
+		if slices.Contains(reviewSubjectKinds, ev.ReviewSubjectKind) {
+			add(KeyReviewSubjectKind, ev.ReviewSubjectKind)
+			add(KeyReviewSubjectName, ev.ReviewSubjectName)
+			if ev.ReviewSubjectKind == "ServiceAccount" {
+				add(KeyReviewSubjectNamespace, ev.ReviewSubjectNamespace)
+			}
 		}
 	}
 	if ev.Preview != PreviewUnknown {

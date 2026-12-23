@@ -232,6 +232,7 @@ func TestV30_ReviewDecision(t *testing.T) {
 		ev := Event{
 			UserName: "example-actor", ActorClass: Class(class), Action: ActionCampaignDecide, Verb: "update", Outcome: OutcomeSuccess,
 			AffectedUser: "example-person", ReviewDecision: "keep", ReviewDecidedBy: by,
+			ReviewSubjectKind: "User", ReviewSubjectName: "example-person",
 		}
 		if mod != nil {
 			mod(&ev)
@@ -311,6 +312,108 @@ func TestV30_AccessMark(t *testing.T) {
 		}
 		if v := Check(WriterController, without(with(without(r, KeyAction), attribute.String(KeyAction, "example.action")), KeyAffectedUser)); slices.ContainsFunc(v, func(x Violation) bool { return x.Key == KeyAffectedUser }) {
 			t.Errorf("no person on another action: %v", v)
+		}
+	}
+}
+
+func TestV30_ReviewSubject(t *testing.T) {
+	base := Event{
+		UserName: "example-actor", ActorClass: ClassHuman, Action: ActionCampaignDecide, Verb: "update", Outcome: OutcomeSuccess,
+		ReviewDecision: "revoke", ReviewDecidedBy: "person",
+	}
+	emit := func(mod func(*Event)) []attribute.KeyValue {
+		ev := base
+		mod(&ev)
+		e, rec := newEmitter(t, WithWriter(WriterController))
+		e.Emit(spanCtx(t), ev)
+		return kvs(attrs(rec.records[0]))
+	}
+	has := func(rec []attribute.KeyValue, k string) bool { _, ok := attrsOf(rec)[k]; return ok }
+	bad := func(rec []attribute.KeyValue, k string, r Reason) bool {
+		return slices.Contains(Check(WriterController, rec), vio(k, r))
+	}
+	user := emit(func(e *Event) {
+		e.ReviewSubjectKind, e.ReviewSubjectName, e.AffectedUser = "User", "example-person", "example-person"
+	})
+	group := emit(func(e *Event) { e.ReviewSubjectKind, e.ReviewSubjectName = "Group", "example-group" })
+	sa := emit(func(e *Event) {
+		e.ReviewSubjectKind, e.ReviewSubjectName, e.ReviewSubjectNamespace = "ServiceAccount", "example-sa", "example-ns"
+	})
+	for name, rec := range map[string][]attribute.KeyValue{"user": user, "group": group, "service account": sa} {
+		for _, k := range []string{KeyReviewSubjectKind, KeyReviewSubjectName, KeyAffectedUser, KeyReviewSubjectNamespace} {
+			if bad(rec, k, ReasonUnexpected) || bad(rec, k, ReasonMissing) {
+				t.Errorf("%s: %s: %v", name, k, Check(WriterController, rec))
+			}
+		}
+	}
+	if !has(sa, KeyReviewSubjectNamespace) || has(user, KeyReviewSubjectNamespace) || has(group, KeyReviewSubjectNamespace) {
+		t.Error("the namespace is written for a ServiceAccount only")
+	}
+	// the counter-examples
+	if !bad(without(user, KeyReviewSubjectKind), KeyReviewSubjectKind, ReasonMissing) {
+		t.Error("no kind")
+	}
+	if !bad(without(user, KeyReviewSubjectName), KeyReviewSubjectName, ReasonMissing) {
+		t.Error("no name")
+	}
+	if !bad(without(sa, KeyReviewSubjectNamespace), KeyReviewSubjectNamespace, ReasonMissing) {
+		t.Error("a ServiceAccount without a namespace")
+	}
+	if !bad(with(user, attribute.String(KeyReviewSubjectNamespace, "example-ns")), KeyReviewSubjectNamespace, ReasonUnexpected) {
+		t.Error("a User with a namespace")
+	}
+	if !bad(with(group, attribute.String(KeyReviewSubjectNamespace, "example-ns")), KeyReviewSubjectNamespace, ReasonUnexpected) {
+		t.Error("a Group with a namespace")
+	}
+	if !bad(without(user, KeyAffectedUser), KeyAffectedUser, ReasonMissing) {
+		t.Error("a User without the person")
+	}
+	if !bad(with(group, attribute.String(KeyAffectedUser, "example-person")), KeyAffectedUser, ReasonUnexpected) {
+		t.Error("a Group with the person")
+	}
+	if !bad(with(sa, attribute.String(KeyAffectedUser, "example-person")), KeyAffectedUser, ReasonUnexpected) {
+		t.Error("a ServiceAccount with the person")
+	}
+	if !bad(with(user, attribute.String(KeyAffectedUser, "example-other")), KeyAffectedUser, ReasonUnexpected) {
+		t.Error("a User whose person differs from the subject")
+	}
+	if bad(without(group, KeyAffectedUser), KeyAffectedUser, ReasonMissing) {
+		t.Error("a Group needs no person")
+	}
+	// an unknown kind is left out by Emit, so Check reports it missing
+	unknown := emit(func(e *Event) { e.ReviewSubjectKind, e.ReviewSubjectName = "Robot", "example-robot" })
+	if has(unknown, KeyReviewSubjectKind) || !bad(unknown, KeyReviewSubjectKind, ReasonMissing) {
+		t.Errorf("an unknown kind: %v", Check(WriterController, unknown))
+	}
+	if v := Check(WriterController, with(user, attribute.String(KeyReviewSubjectKind, "Robot"))); !slices.Contains(v, vio(KeyReviewSubjectKind, ReasonBadEnum)) {
+		t.Errorf("a kind written by hand: %v", v)
+	}
+	// the other writers have none of these keys
+	if v := Check(WriterAction, with(baseRecord(WriterAction), attribute.String(KeyReviewSubjectKind, "User"))); !slices.Contains(v, vio(KeyReviewSubjectKind, ReasonNotForWriter)) {
+		t.Errorf("the kind for the action writer: %v", v)
+	}
+}
+
+func TestV30_CompareUnknownReasonIsNotComplete(t *testing.T) {
+	for _, outcome := range []string{OutcomeFailure, OutcomeSuccess} {
+		ev := Event{
+			UserName: "example-compare", ActorClass: ClassController, Action: ActionAuditCompare, Verb: "get", Outcome: outcome,
+			CompareDay: "2026-12-22", CompareSource: "user_events", CompareFinal: ptrBool(false), IdentityProvider: IdentityProvider{Realm: "example-realm"},
+			CompareNotComparableReason: "an_unknown_reason",
+			CompareAtSource:            ptrInt(0), CompareInTrail: ptrInt(0), CompareFetchedAgain: ptrInt(0), CompareStillMissing: ptrInt(0),
+			CompareOnlyInTrail: ptrInt(0), CompareRefused: ptrInt(0), CompareUnknownType: ptrInt(0),
+		}
+		e, rec := newEmitter(t, WithWriter(WriterAction))
+		e.Emit(spanCtx(t), ev)
+		got := attrs(rec.records[0])
+		for _, k := range []string{KeyCompareNotComparableReason, KeyCompareAtSource, KeyCompareInTrail, KeyCompareFetchedAgain, KeyCompareStillMissing, KeyCompareOnlyInTrail, KeyCompareRefused, KeyCompareUnknownType} {
+			if _, ok := got[k]; ok {
+				t.Errorf("%s: %s was written", outcome, k)
+			}
+		}
+		v := Check(WriterAction, kvs(got))
+		if !slices.Contains(v, vio(KeyCompareAtSource, ReasonMissing)) {
+			t.Errorf("%s: the record is clean: %v", outcome, v)
 		}
 	}
 }

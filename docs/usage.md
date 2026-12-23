@@ -1478,7 +1478,9 @@ result.
   `CompareNotComparableReason` (`events_off`, `type_not_enabled`,
   `retention_too_short` or `source_unreachable`): the outcome is then
   `failure` and no count may be written, so that no one reads 0 and 0 as
-  complete. No name, address or id goes into it. Verb `get`. The retention
+  complete (a reason the library does not know is written nowhere, and neither
+  are the counts, so Check reports them missing). No name, address or id goes
+  into it. Verb `get`. The retention
   class is decided where records are stored.
 - **`campaign.decide`** (controller writer): one decision of an access review.
   The object is the binding, `AffectedUser` the person whose access is
@@ -1492,7 +1494,15 @@ result.
   controller, the cause is the campaign, and the name someone claimed is not
   written anywhere in the record). Check requires the class human for `person`
   and controller for the other two; that the cause names the right kind of
-  object is for the writer, the library cannot check it.
+  object is for the writer, the library cannot check it. A decision is about
+  one grant with exactly one subject: `ReviewSubjectKind` (`User`, `Group` or
+  `ServiceAccount`) and `ReviewSubjectName` are required, and
+  `ReviewSubjectNamespace` is required for a ServiceAccount and unexpected for
+  the other two. For a User, `AffectedUser` is required and the same name as
+  `ReviewSubjectName`, so that a search for a person finds the decision; for a
+  Group or a ServiceAccount it is unexpected. A binding with several subjects
+  gives several records, one each. An unknown kind is left out by Emit, so
+  Check reports it missing.
 - **`access.mark.set` and `access.mark.remove`** (controller writer): the
   namespace of a person was marked as without access, or the mark was removed.
   The object is the namespace, `AffectedUser` the person (required), and the
