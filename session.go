@@ -14,6 +14,11 @@ import (
 const (
 	ActionAuthnSessionEnd     = "authn.session.end"
 	ActionAuthnSessionUnblock = "authn.session.unblock"
+	// MarkerAffectedUserClaim is the marker of an authn.session.end success
+	// that removed credentials and whose record lacks
+	// krateo.audit.affected_user.claim: the credentials held none, or one that
+	// is not of its format.
+	MarkerAffectedUserClaim = "affected_user_claim"
 )
 
 // ActionAuthnDelegate is the krateo.action of authn's /delegate exchange of a

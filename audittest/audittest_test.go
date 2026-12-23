@@ -550,4 +550,16 @@ func TestSessionEndRecordsConformAndEveryRequiredKeyIsDetected(t *testing.T) {
 			t.Errorf("%s: enums: %q", name, msgs)
 		}
 	}
+
+	// Credentials older than the claim: the record is marked, and a consumer's
+	// test accepts exactly that gap with AllowIncomplete.
+	old := endOK
+	old.AffectedUserClaim = ""
+	rec := audittest.NewRecorder(t)
+	audit.New(rec.Logger("test/audit"), audit.WithWriter(audit.WriterRequest)).Emit(sessionCtx(t), old)
+	r := rec.Only(t)
+	audittest.AssertConformant(t, audit.WriterRequest, r, audittest.AllowIncomplete(audit.KeyAffectedUserClaim))
+	if msgs := failures(t, func(tb testing.TB) { audittest.AssertConformant(tb, audit.WriterRequest, r) }); len(msgs) == 0 {
+		t.Error("an end without a claim passes without AllowIncomplete")
+	}
 }

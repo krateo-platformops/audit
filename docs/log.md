@@ -33,6 +33,9 @@ timestamp: 2026-12-22T00:00:00Z
     also holds for the unblock. Event fields: `AffectedUserClaim`,
     `SessionSigninBlocked`, `SessionCredentialsRemoved`,
     `SessionCredentialsRemaining`, `SessionIssuedBefore`, `AssertedCause`.
+    An end that removed credentials older than the claim has no claim to write:
+    the record is marked `affected_user_claim` (`audit.MarkerAffectedUserClaim`,
+    since rc.2), so the gap is `incomplete` and not `missing`.
   - **Denial reasons.** For the request writer: `session_end_not_allowed` (on
     both session actions), `session_ended` (a token or a sign-in under way
     refused because the person's sign-in had been ended: `authn.login.*`, the
