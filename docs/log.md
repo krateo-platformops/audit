@@ -50,6 +50,11 @@ timestamp: 2026-12-22T00:00:00Z
   - **Marking a namespace.** `access.mark.set` and `access.mark.remove`
     (controller writer): `krateo.audit.affected_user.name` is required on both
     (new condition `access_mark`); no new key.
+  - **One existing rule changes.** The condition `group_known` no longer
+    holds for `group.read` (a refusal of a read says nothing of the group or
+    the person, so neither is required of it). For the five other group
+    actions it is as before; the corpus comparison against v0.29.0 shows no
+    record of v0.29.0 changes its result.
   - **Corrected texts.** `helm.uninstall` is the deletion of a release's
     objects, by helm or by the controller before it. docs/usage.md says that a
     repeated 409 is counted, not recorded.
