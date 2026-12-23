@@ -62,6 +62,7 @@ timestamp: 2026-12-22T00:00:00Z
     field the key table does not know. docs/usage.md now says at the top that
     `WithWriter` is needed for those keys.
 
+  - **Corrected.** Since v0.25.0 the texts said that `group.describe` means a group was read. It is the change of a group's description, with an intent and a result, or one denied result. Only the wording changed; no record, key or rule did. Read old `group.describe` records as a change.
 - **2026-12-23**: v0.28.0 (in preparation, not tagged). Everything is additive:
   every record valid in v0.27.0 stays valid with the same result.
   - **`error.type` (`Event.ErrorType`).** Why a change did not complete, one of

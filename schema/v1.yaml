@@ -306,7 +306,8 @@ conditions:
     description: >-
       krateo.action is group.create, group.describe, group.delete,
       membership.join or membership.leave: the record is of a group being
-      read, created, deleted, or of a person added to one or removed from one.
+      created, described anew or deleted, or of a person added to one or
+      removed from one.
   - id: group_delete
     go: CondGroupDelete
     description: krateo.action is group.delete.
