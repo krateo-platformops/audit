@@ -213,6 +213,7 @@ func TestSchema_IdentityAndAssertion(t *testing.T) {
 		"krateo.audit.affected_user.uid",   // v0.24.0: an address can be personal data
 		"krateo.audit.reserved_for.claim",  // v0.27.0: the account a name is reserved for
 		"krateo.audit.affected_user.claim", // v0.29.0: the identity whose sign-in was ended
+		"krateo.audit.review.subject_name", // v0.30.0: the name of a decision's subject, a person's for a User
 		"user.id"}                          // v0.27.0: the identity provider's id of the actor
 	slices.Sort(identity)
 	slices.Sort(want)

@@ -1303,7 +1303,8 @@ Emitter writes in three cases, listed last.
   nothing in a record's attributes says which scope it came from.
 
 - **Group actions (action writer).** `audit.GroupActions()`: `group.create`,
-  `group.describe`, `group.delete`, `membership.join`, `membership.leave`.
+  `group.describe` (the change of a group's description), `group.delete`,
+  `group.read` (v0.30.0, below), `membership.join`, `membership.leave`.
   Every one carries `krateo.audit.record_phase`, `krateo.audit.request_id`,
   `krateo.audit.membership.group` (a full path, with the leading slash) and
   the identity provider in `server.address`. No Kubernetes object is named.
@@ -1339,6 +1340,14 @@ Emitter writes in three cases, listed last.
   written when known (`audit.ReasonsExcusingPerson()` is the five and
   `group_protected`). Every other reason names the group and, on a membership
   action, the person.
+- **A refused read (`group.read`, v0.30.0).** Only a refused read is
+  recorded; a successful read of a group's people is not, on purpose. The
+  record is one `result` (no intent), outcome `denied` (Check reports any
+  other outcome on `group.read`), with a denial reason of the group changes
+  and the group when it is known: a listing names none and is not marked.
+  Write every refusal, and keep at most 10 records per person, group and hour,
+  then a log line without names. That limit is counted per replica of the
+  service, not across them.
 - **Record key.** `audit.RecordKey(requestID, phase, action, affectedUserUID)`
   (or `Event.RecordKey()`, or `audit.RecordKeyOf(attrs)` on a record read
   back) is the key of one record of a change: use it for the exporter's
@@ -1414,6 +1423,11 @@ result record only, as before.
 | (no class) | a rule of ours forbids it and nothing was sent: no `error.type`; `Outcome` `denied` plus `DenialReason` |
 | `_OTHER` | any other cause |
 
+**A repeated 409.** A write refused with 409 that the writer repeats is counted,
+not recorded. Every other refusal and every no-answer is recorded. When the
+attempts end without success, one `failure` record says so. The counting is the
+writer's: the library has no rule for it.
+
 The key is optional. It goes only with `Outcome` `failure` or `unknown` (an
 `unknown` outcome with `no_answer` is the natural pair, but the schema does not
 force it), never with `success` or `denied`: a refusal by the writer itself is
@@ -1430,6 +1444,73 @@ written only with outcome `failure` (a link used, expired or garbled): a provide
 not store a link that worked, and what was done with it shows in the
 credential and address events. This is a note and no rule: `success` stays
 allowed.
+
+## Adopting v0.30.0
+
+Everything is additive: every record valid in v0.29.0 stays valid with the same
+result.
+
+- **`group.read`** (action writer): a refused read of a group, outcome `denied`
+  only, phase `result`, with a denial reason of the group changes (see "Group
+  actions").
+- **A write delegated to a RESTAction** (controller writer). The controller
+  called snowplow, not the endpoint, so set `RESTActionNamespace` and
+  `RESTActionName`: with the name present `krateo.audit.verb` is not required
+  and is not marked, and `server.address`, when you write it, is snowplow's.
+  The outcome is `failure` as soon as snowplow lists one failed stage; the
+  message says the RESTAction was called, never that an external write
+  succeeded. snowplow records each stage that wrote, as `restaction`. The verb
+  must be left out, not only may be: the controller did not perform it, snowplow
+  did, so a record with both the name and a verb is reported as unexpected. A
+  record without the name stays as it was.
+- **`audit.compare`** (action writer): the nightly comparison of one stream of
+  the identity provider's events with the audit table, one record per realm and
+  per source (`CompareSource`: `user_events` or `admin_events`) every night,
+  also when all is well. Always: `CompareDay` (`YYYY-MM-DD`, UTC, by event
+  time), `CompareFinal` (false for the first look, true for the second; a
+  pointer to false is written), `IdentityProvider.Realm` (the realm is not a
+  person). When the stream could be compared the outcome is `success`,
+  whatever was found, and all seven counts are required (`CompareAtSource`,
+  `CompareInTrail`, `CompareFetchedAgain`, `CompareStillMissing`,
+  `CompareOnlyInTrail`, `CompareRefused`, `CompareUnknownType`; a pointer to 0
+  is written). A count of events still missing above 0 is for an alert, not a
+  failure of the comparison. When it could not be compared, set
+  `CompareNotComparableReason` (`events_off`, `type_not_enabled`,
+  `retention_too_short` or `source_unreachable`): the outcome is then
+  `failure` and no count may be written, so that no one reads 0 and 0 as
+  complete (a reason the library does not know is written nowhere, and neither
+  are the counts, so Check reports them missing). No name, address or id goes
+  into it. Verb `get`. The retention
+  class is decided where records are stored.
+- **`campaign.decide`** (controller writer): one decision of an access review.
+  The object is the binding, `AffectedUser` the person whose access is
+  concerned, `ReviewDecision` is `keep` or `revoke` and `ReviewDecidedBy` is one
+  of `person` (attested at admission: the actor is that person, class human,
+  and the cause, `AssertedCause`, names the AccessReviewDecision), `deadline`
+  (the program decided at the end of the campaign: the actor is the program's
+  service account, class controller, and the cause names the
+  AccessReviewCampaign) and `person_unattested` (the decision was written into
+  the campaign itself: the actor is the program's service account, class
+  controller, the cause is the campaign, and the name someone claimed is not
+  written anywhere in the record). Check requires the class human for `person`
+  and controller for the other two; that the cause names the right kind of
+  object is for the writer, the library cannot check it. A decision is about
+  one grant with exactly one subject: `ReviewSubjectKind` (`User`, `Group` or
+  `ServiceAccount`) and `ReviewSubjectName` are required, and
+  `ReviewSubjectNamespace` is required for a ServiceAccount and unexpected for
+  the other two. For a User, `AffectedUser` is required and the same name as
+  `ReviewSubjectName`, so that a search for a person finds the decision; for a
+  Group or a ServiceAccount it is unexpected. A binding with several subjects
+  gives several records, one each. An unknown kind is left out by Emit, so
+  Check reports it missing.
+- **`access.mark.set` and `access.mark.remove`** (controller writer): the
+  namespace of a person was marked as without access, or the mark was removed.
+  The object is the namespace, `AffectedUser` the person (required), and the
+  cause the UserLifecycle object. Write one record per real change, not one per
+  pass of the controller.
+- **Texts.** `helm.uninstall` is the deletion of a release's objects, by helm or
+  by the controller before it. `group.describe` is the change of a group's
+  description (corrected in v0.29.0).
 
 ## Adopting v0.29.0
 

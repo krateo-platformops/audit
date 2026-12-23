@@ -9,6 +9,52 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-23**: v0.30.0 (in preparation, not tagged). Everything is additive:
+  every record valid in v0.29.0 stays valid with the same result (the
+  compatibility corpus draws no key and no action of this release).
+  - **A refused read of a group.** `group.read` (action writer,
+    `audit.ActionGroupRead`, the sixth of `audit.GroupActions()`): only a
+    refused read is recorded, one `result`, outcome `denied` (Check reports any
+    other outcome), with a denial reason of the group changes; the group is
+    named when known, and a listing names none and is not marked. A successful
+    read is not recorded, on purpose.
+  - **A write delegated to a RESTAction.** The controller writer may now write
+    `krateo.restaction.namespace` and `krateo.restaction.name` (`Event.RESTActionNamespace`,
+    `RESTActionName`). With the name present (the new condition
+    `restaction_called`) `krateo.audit.verb` is not required and Emit does not
+    mark it; `server.address` is snowplow's; the outcome is failure as soon as
+    snowplow lists one failed stage. A record without the name is as before.
+  - **The nightly comparison.** `audit.compare` (action writer,
+    `audit.ActionAuditCompare`), one record per realm and source every night:
+    `krateo.audit.compare.day` (new format `iso_day`), `.final`, `.source`
+    (`user_events` or `admin_events`) and the realm
+    (`krateo.audit.identity_provider.realm`, now also the action writer's on
+    this action) always; seven counts (`at_source`, `in_trail`, `fetched_again`,
+    `still_missing`, `only_in_trail`, `refused`, `unknown_type`) when the stream
+    could be compared, with outcome success; or `.not_comparable_reason`
+    (`events_off`, `type_not_enabled`, `retention_too_short`,
+    `source_unreachable`), outcome failure and none of the counts (new
+    condition `compare_comparable`); a reason the library does not know is written nowhere, and neither are the counts. Closed words and numbers only. The
+    retention class is decided where records are stored.
+  - **An access review decision.** `campaign.decide` (controller writer) with
+    `krateo.audit.review.decision` (keep or revoke) and
+    `krateo.audit.review.decided_by` (person, deadline or person_unattested),
+    both required there; decided_by person requires the actor class human,
+    the other two controller (new conditions `campaign_decide` and
+    `review_actor_mismatch`). The one subject of the grant is named by
+    `krateo.audit.review.subject_kind` (User, Group, ServiceAccount),
+    `.subject_name` and `.subject_namespace` (ServiceAccount only);
+    `krateo.audit.affected_user.name` is required for a User and unexpected
+    for the others (new conditions `review_subject_service_account`,
+    `person_named` and `review_person_unexpected`).
+  - **Marking a namespace.** `access.mark.set` and `access.mark.remove`
+    (controller writer): `krateo.audit.affected_user.name` is required on both
+    (new condition `access_mark`); no new key.
+  - **Corrected texts.** `helm.uninstall` is the deletion of a release's
+    objects, by helm or by the controller before it. docs/usage.md says that a
+    repeated 409 is counted, not recorded.
+  - **A stated gap.** docs/coverage.md names that a generated controller's
+    record carries no `krateo.audit.preview`, and the way round.
 - **2026-12-23**: v0.29.0 (in preparation, not tagged). Everything is additive:
   every record valid in v0.28.0 stays valid with the same result (the
   compatibility corpus draws no key and no action of this release).

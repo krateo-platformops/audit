@@ -12,7 +12,7 @@ import (
 )
 
 // The krateo.action literals of group management (v0.25.0). They are generic:
-// any writer that creates, describes anew or deletes a group in an identity provider,
+// any writer that creates, describes anew, deletes or (a refused read) reads a group in an identity provider,
 // or adds a person to one or removes them, may use them, whatever the
 // provider. The action writer writes all five; the controller writer keeps
 // ActionMembershipJoin and ActionMembershipLeave. The schema holds them
@@ -24,6 +24,12 @@ const (
 	// ActionGroupDescribe: the description of a group was changed (an intent and
 	// a result, or one denied result). It is not a read.
 	ActionGroupDescribe = "group.describe"
+	// ActionGroupRead: a read of a group, or of the list of groups, was refused
+	// (v0.30.0). Only a refusal is recorded: a successful read is not, on
+	// purpose, so the record is outcome denied and phase result, with one of the
+	// denial reasons of the group changes. The group is named when it is known
+	// and absent on a listing.
+	ActionGroupRead = "group.read"
 	// ActionGroupDelete: a group was deleted.
 	ActionGroupDelete = "group.delete"
 )
@@ -34,14 +40,15 @@ const (
 // the action writer's for the group actions, and the controller writer's for
 // any action.
 
-var groupActions = []string{ActionGroupCreate, ActionGroupDescribe, ActionGroupDelete, ActionMembershipJoin, ActionMembershipLeave}
+var groupActions = []string{ActionGroupCreate, ActionGroupDescribe, ActionGroupDelete, ActionGroupRead, ActionMembershipJoin, ActionMembershipLeave}
 
 // reasonsExcusingGroup are the denial reasons of a refusal made before the
 // group, and the person, could be known: the caller was refused first.
 var reasonsExcusingGroup = []string{DenialReasonNotAdministrator, DenialReasonHumanRequired, DenialReasonGroupNamesNotFull,
 	DenialReasonStepUpRequired, DenialReasonOriginNotAllowed}
 
-// GroupActions returns the five actions of group management (v0.25.0).
+// GroupActions returns the actions of group management: the five of v0.25.0
+// and group.read (v0.30.0).
 func GroupActions() []string { return append([]string(nil), groupActions...) }
 
 // ReasonsExcusingGroup returns the denial reasons of a group action's refusal
@@ -147,7 +154,8 @@ func RecordKeyOf(attrs []attribute.KeyValue) (key string, ok bool) {
 	return RecordKey(id, phase, action, uid), true
 }
 
-// outcomePhaseConflict is the condition outcome_phase_conflict: the record is
+// outcomePhaseConflict is the condition outcome_phase_conflict (also a group.read
+// that was not refused, v0.30.0): the record is
 // an intent (written before the change, so it has no outcome), or its outcome
 // is unknown and it is not a result.
 func outcomePhaseConflict(present *record.Record) bool {
@@ -155,5 +163,19 @@ func outcomePhaseConflict(present *record.Record) bool {
 		return true
 	}
 	o, ok := present.Get(KeyOutcome)
+	if ok && actionIs(present, ActionGroupRead) && (o.Type() != attribute.STRING || o.AsString() != OutcomeDenied) {
+		return true // only a refused read is recorded (v0.30.0)
+	}
+	if ok && actionIs(present, ActionAuditCompare) {
+		// A comparison that could not be made is a failure, one that was made a success (v0.30.0).
+		_, notComparable := present.Get(KeyCompareNotComparableReason)
+		want := OutcomeSuccess
+		if notComparable {
+			want = OutcomeFailure
+		}
+		if o.Type() != attribute.STRING || o.AsString() != want {
+			return true
+		}
+	}
 	return ok && o.Type() == attribute.STRING && o.AsString() == OutcomeUnknown && !phaseIs(present, RecordPhaseResult)
 }

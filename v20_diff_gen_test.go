@@ -75,7 +75,13 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	"krateo.audit.session.credentials_remaining", "krateo.audit.session.issued_before_time_unix_nano",
 	"krateo.audit.asserted.cause_ref.api_group", "krateo.audit.asserted.cause_ref.api_version", "krateo.audit.asserted.cause_ref.resource",
 	"krateo.audit.asserted.cause_ref.namespace", "krateo.audit.asserted.cause_ref.name", "krateo.audit.asserted.cause_ref.uid",
-	"krateo.audit.asserted.cause_ref.generation"}
+	"krateo.audit.asserted.cause_ref.generation",
+	// v0.30.0: the nightly comparison.
+	"krateo.audit.compare.day", "krateo.audit.compare.final", "krateo.audit.compare.source", "krateo.audit.compare.not_comparable_reason",
+	"krateo.audit.compare.at_source", "krateo.audit.compare.in_trail", "krateo.audit.compare.fetched_again", "krateo.audit.compare.still_missing",
+	"krateo.audit.compare.only_in_trail", "krateo.audit.compare.refused", "krateo.audit.compare.unknown_type",
+	// v0.30.0: the decision of an access review.
+	"krateo.audit.review.decision", "krateo.audit.review.decided_by", "krateo.audit.review.subject_kind", "krateo.audit.review.subject_name", "krateo.audit.review.subject_namespace"}
 
 // diffUsesNewAction reports whether the record is one of the two exchanges,
 // whose success the release makes stricter (the audience, the approver).
@@ -344,6 +350,10 @@ func diffUsesV25(w Writer, attrs []attribute.KeyValue) bool {
 		case "krateo.audit.affected_user.name":
 			if w == WriterRequest {
 				return true // v0.26.0 opens it to the request writer: not-for-writer before, unexpected now
+			}
+		case "krateo.restaction.name", "krateo.restaction.namespace":
+			if w == WriterController {
+				return true // v0.30.0 opens them to the controller writer: not-for-writer before, valid now
 			}
 		case "krateo.audit.outcome", "outcome":
 			if kv.Value.Emit() == "unknown" {

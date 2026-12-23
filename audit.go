@@ -290,6 +290,47 @@ type Event struct {
 	// nanoseconds since the Unix epoch. Zero omits it. Only on
 	// ActionAuthnSessionEnd, optional.
 	SessionIssuedBefore time.Time
+	// CompareDay is the day an ActionAuditCompare record covers
+	// (krateo.audit.compare.day, v0.30.0): YYYY-MM-DD in UTC (format iso_day).
+	// Only on ActionAuditCompare, where it is required; Emit leaves it out
+	// anywhere else and when it is not of that form. The realm compared is
+	// IdentityProvider.Realm.
+	CompareDay string
+	// CompareSource is the stream compared, user_events or admin_events
+	// (krateo.audit.compare.source), and CompareFinal whether this is the
+	// second look at the day (krateo.audit.compare.final): a nil pointer is
+	// "not stated", a pointer to false is written. Only on ActionAuditCompare.
+	CompareSource string
+	CompareFinal  *bool
+	// CompareNotComparableReason says why the stream could not be compared
+	// (krateo.audit.compare.not_comparable_reason, v0.30.0): events_off,
+	// type_not_enabled, retention_too_short or source_unreachable. The outcome
+	// is then failure, and Emit writes none of the numbers below, so that no
+	// one reads 0 and 0 as complete.
+	CompareNotComparableReason string
+	// CompareAtSource is how many events the source holds for the day,
+	// CompareInTrail how many of them the audit table holds,
+	// CompareFetchedAgain how many that were missing were fetched again,
+	// CompareStillMissing how many are still missing after that,
+	// CompareOnlyInTrail how many the audit table holds that the source no
+	// longer has, CompareRefused how many the writer refused and
+	// CompareUnknownType how many were of a type the comparison does not know
+	// (krateo.audit.compare.*, v0.30.0). A nil pointer is "not stated"; a
+	// pointer to 0 is written, because 0 is the answer of a good day. Only on
+	// ActionAuditCompare without a reason; a negative count is left out.
+	CompareAtSource, CompareInTrail, CompareFetchedAgain, CompareStillMissing, CompareOnlyInTrail, CompareRefused, CompareUnknownType *int64
+	// ReviewDecision (keep or revoke) and ReviewDecidedBy (person, deadline or
+	// person_unattested) are the decision of ActionCampaignDecide
+	// (krateo.audit.review.decision and .decided_by, v0.30.0), the controller
+	// writer's. Both are required there; Emit leaves them out anywhere else and
+	// when they are not of the closed set.
+	ReviewDecision, ReviewDecidedBy string
+	// ReviewSubjectKind (User, Group or ServiceAccount), ReviewSubjectName and
+	// ReviewSubjectNamespace (ServiceAccount only) name the one subject of the
+	// grant a decision is about (krateo.audit.review.subject_*, v0.30.0). For a
+	// User, AffectedUser is the same name. An unknown kind is left out, so
+	// Check reports it missing.
+	ReviewSubjectKind, ReviewSubjectName, ReviewSubjectNamespace string
 	// AssertedCause is what the caller of ActionAuthnSessionEnd or
 	// ActionAuthnSessionUnblock said caused the call
 	// (krateo.audit.asserted.cause_ref.*, v0.29.0), exactly as the caller
@@ -744,6 +785,14 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// Ending a sign-in (v0.29.0) is the request writer's: any other declared writer has none of these keys.
 		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return sessionKeys[string(kv.Key)] })
 	}
+	if e.writer != WriterAction && e.writer != "" {
+		// The comparison (v0.30.0) is the action writer's: any other declared writer has none of these keys.
+		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return compareKeys[string(kv.Key)] })
+	}
+	if e.writer != WriterController && e.writer != "" {
+		// The decision of an access review (v0.30.0) is the controller's: any other declared writer has none of these keys.
+		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return reviewKeys[string(kv.Key)] })
+	}
 	if e.writer == WriterIdentityProvider {
 		// The provider's event was no request of ours: it has no trace and no
 		// session, and Emit adds neither.
@@ -1070,6 +1119,50 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 		}
 		if !ev.SessionIssuedBefore.IsZero() {
 			attrs = append(attrs, attribute.Int64(KeySessionIssuedBefore, ev.SessionIssuedBefore.UnixNano()))
+		}
+	}
+	if ev.Action == ActionAuditCompare {
+		if ValidISODay(ev.CompareDay) {
+			add(KeyCompareDay, ev.CompareDay)
+		}
+		if slices.Contains(compareSources, ev.CompareSource) {
+			add(KeyCompareSource, ev.CompareSource)
+		}
+		if ev.CompareFinal != nil {
+			attrs = append(attrs, attribute.Bool(KeyCompareFinal, *ev.CompareFinal))
+		}
+		if ev.CompareNotComparableReason != "" {
+			// A reason the library does not know is written nowhere, and neither are the numbers:
+			// a record of 0 and 0 would read as complete. Check reports the missing keys.
+			if slices.Contains(compareReasons, ev.CompareNotComparableReason) {
+				add(KeyCompareNotComparableReason, ev.CompareNotComparableReason)
+			}
+		} else {
+			for _, c := range []struct {
+				k string
+				v *int64
+			}{{KeyCompareAtSource, ev.CompareAtSource}, {KeyCompareInTrail, ev.CompareInTrail}, {KeyCompareFetchedAgain, ev.CompareFetchedAgain},
+				{KeyCompareStillMissing, ev.CompareStillMissing}, {KeyCompareOnlyInTrail, ev.CompareOnlyInTrail}, {KeyCompareRefused, ev.CompareRefused},
+				{KeyCompareUnknownType, ev.CompareUnknownType}} {
+				if c.v != nil && *c.v >= 0 {
+					attrs = append(attrs, attribute.Int64(c.k, *c.v))
+				}
+			}
+		}
+	}
+	if ev.Action == ActionCampaignDecide {
+		if slices.Contains(reviewDecisions, ev.ReviewDecision) {
+			add(KeyReviewDecision, ev.ReviewDecision)
+		}
+		if slices.Contains(reviewDecidedBys, ev.ReviewDecidedBy) {
+			add(KeyReviewDecidedBy, ev.ReviewDecidedBy)
+		}
+		if slices.Contains(reviewSubjectKinds, ev.ReviewSubjectKind) {
+			add(KeyReviewSubjectKind, ev.ReviewSubjectKind)
+			add(KeyReviewSubjectName, ev.ReviewSubjectName)
+			if ev.ReviewSubjectKind == "ServiceAccount" {
+				add(KeyReviewSubjectNamespace, ev.ReviewSubjectNamespace)
+			}
 		}
 	}
 	if ev.Preview != PreviewUnknown {

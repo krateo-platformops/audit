@@ -547,7 +547,10 @@ var actionLiterals = []actionLiteral{
 	{"controller", "helm.upgrade", "helm upgrades an existing release (cdc's Create, a release exists)"},
 	{"controller", "helm.reconcile", "helm reconciles a release to its desired state: Observe's self-heal or Update, through plumbing's Reconcile, a three-way merge that patches drift and prunes children"},
 	{"controller", "helm.rollback", "helm rolls a release back: Observe clearing a release stuck pending past the grace, and Delete's rollback; real child patches, creates and deletes (plumbing#140 per-child verdicts)"},
-	{"controller", "helm.uninstall", "helm uninstalls a release (cdc's Delete)"},
+	{"controller", "helm.uninstall", "the deletion of a release's objects, by helm or by the controller before it (cdc's Delete)"},
+	{"controller", "campaign.decide", "one decision of an access review (v0.30.0): `krateo.audit.review.decision` (keep or revoke) and `krateo.audit.review.decided_by` (person, deadline or person_unattested), the binding as the object, the one subject of the grant (`krateo.audit.review.subject_kind` User, Group or ServiceAccount, with a name and, for a ServiceAccount, a namespace) and, for a User only, the person as `krateo.audit.affected_user.name`; the actor is a person (class human) for person and the program's service account (class controller) for the other two; the cause names the AccessReviewDecision or the AccessReviewCampaign"},
+	{"controller", "access.mark.set", "the namespace of a person was marked as without access (v0.30.0): the namespace is the object, the person `krateo.audit.affected_user.name` (required), the cause the UserLifecycle object; one record per real change, not per pass"},
+	{"controller", "access.mark.remove", "the mark of a namespace as without access was removed (v0.30.0), as access.mark.set"},
 	// core-provider's own writes (v0.14.0), at core-provider@b1f9b5f (core-provider#423, #464),
 	// go/core-provider/internal/. No secret.delete: no core-provider site deletes a credential Secret.
 	// No admissionpolicy.apply either: oasgen-provider's population names it (oasgen-provider#543),
@@ -580,9 +583,12 @@ var actionLiterals = []actionLiteral{
 	// The group service's actions (v0.25.0). krateo.audit.record_phase declares them for the action writer, per action.
 	{"action", "group.create", "a group of the identity provider was created (v0.25.0); an intent and a result, or one denied result, sharing krateo.audit.request_id"},
 	{"action", "group.describe", "the description of a group of the identity provider was changed (v0.25.0); an intent and a result, or one denied result"},
+	{"action", "group.read", "a read of a group, or of the list of groups, was refused (v0.30.0): one record, phase result, outcome denied only, with a denial reason of the group changes; a successful read is not recorded, on purpose; the group is named when known, and a listing names none"},
 	{"action", "group.delete", "a group of the identity provider was deleted (v0.25.0): an intent with krateo.audit.group.member_count, one membership.leave intent per person, and one result with the count again, all with one krateo.audit.request_id"},
 	{"action", "membership.join", "a person was added to a group (v0.25.0, also the controller writer's): an intent and a result, or one denied result; the person is krateo.audit.affected_user.uid"},
 	{"action", "membership.leave", "a person was removed from a group (v0.25.0, also the controller writer's): an intent and a result, or one denied result; the person is krateo.audit.affected_user.uid"},
+	// The nightly comparison of two sources (v0.30.0).
+	{"action", "audit.compare", "the result of the nightly comparison of one stream of the identity provider's events (`krateo.audit.compare.source`) of one realm (`krateo.audit.identity_provider.realm`) with the audit table (v0.30.0): one record per realm and source every night, also when nothing is missing; the day, whether it is the second look, seven counts, or a not-comparable reason and no counts at all (outcome failure); no name, no address, no id; outcome success when the comparison ran, whatever it found"},
 	// The privileged-access proxy's actions (v0.19.0). krateo.audit.record_phase declares them, per action.
 	{"pam", "pam.request", "a request the privileged-access proxy served, one record (phase request); a Kubernetes API request, authorised by the caller's authn token and made as a short-lived client certificate"},
 	{"pam", "pam.stream", "a watch or an exec, attach or port-forward stream the proxy served: an open record and a close record (phases open and close) that share krateo.audit.request_id; the close record of an exec, attach or port-forward carries the recording's object key, hash, byte counts and capture result"},

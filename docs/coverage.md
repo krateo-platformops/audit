@@ -206,6 +206,19 @@ None of these is a row anyone emits. Each is a decision.
   attributed to a person by any hop. No record can name the human, so
   nothing here records them.
 
+## Known gap: `krateo.audit.preview` on a generated controller's record
+
+A record of a generated controller (rest-dynamic-controller) carries no
+`krateo.audit.preview`, and it is not marked: it is exempt. The controller has no
+right to read Namespaces, and a new cluster-wide right for a key that decides
+nothing was not given. A reader of the trail must not read the absence as
+"not a sandbox". The way round, for the same object and generation: the record
+of the click (snowplow's, which sets preview from its own Namespace reader) and
+the record of the composition controller (core-provider's composition-dynamic-controller,
+for each object a release writes: it sets preview from the label of that object's
+Namespace, and leaves it unknown and marked when the Namespace cannot be read)
+both carry preview for that namespace.
+
 ## Stated limit
 
 Content parity with the Kubernetes apiserver's audit log is reachable. A

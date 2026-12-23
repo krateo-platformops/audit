@@ -117,7 +117,12 @@ const (
 	// failed record, never a placeholder (authn cannot always name the person: the
 	// caller is not mapped or not allowed, the body cannot be read, or it has no
 	// username): the name of the person whose sign-in was ended or unblocked, as
-	// stored. The actor of those records is the service that called authn.
+	// stored. The actor of those records is the service that called authn. The
+	// controller writer (v0.30.0) writes it, required, on access.mark.set,
+	// access.mark.remove and on campaign.decide for a subject of kind User (the
+	// same value as krateo.audit.review.subject_name); on a decision about a Group
+	// or a ServiceAccount, or with a name that differs from the subject's, it is
+	// unexpected.
 	KeyAffectedUser = "krateo.audit.affected_user.name"
 	// KeyAffectedUserUID is "krateo.audit.affected_user.uid". The identity
 	// provider's unchanging identifier of the person the membership action was
@@ -327,7 +332,8 @@ const (
 	// is result, so the change may or may not have happened. A record whose phase
 	// is intent has no outcome (it is written before the change), and a result has
 	// one; Check reports an outcome on an intent, and unknown on any record that
-	// is not a result, as unexpected.
+	// is not a result, as unexpected. On group.read (v0.30.0) only denied is
+	// written: a successful read is not recorded, on purpose.
 	KeyOutcome = "krateo.audit.outcome"
 	// KeyDenialReason is "krateo.audit.denial_reason". Why the writer itself
 	// refused, on a denied record only: one of the closed values its writer class
@@ -668,14 +674,109 @@ const (
 	// not a gap: it is omitted plainly, with no marker.
 	KeySessionID = "session.id"
 	// KeyRESTActionNamespace is "krateo.restaction.namespace". The namespace of
-	// the RESTAction whose stage performed the action.
+	// the RESTAction whose stage performed the action. The controller writer
+	// (v0.30.0) writes it on the record of a write it delegated to a RESTAction,
+	// beside krateo.restaction.name.
 	KeyRESTActionNamespace = "krateo.restaction.namespace"
 	// KeyRESTActionName is "krateo.restaction.name". The name of the RESTAction
-	// whose stage performed the action.
+	// whose stage performed the action. The controller writer (v0.30.0) writes it
+	// on the record of a write it delegated to a RESTAction, which it called
+	// through snowplow: the record then says the RESTAction was called, and
+	// snowplow records each stage that wrote. Its presence is the condition
+	// restaction_called: the verb is not required, and server.address, when
+	// present, is snowplow's. The outcome is failure as soon as snowplow lists one
+	// failed stage.
 	KeyRESTActionName = "krateo.restaction.name"
 	// KeyRESTActionStage is "krateo.restaction.stage". The api[] stage of the
 	// RESTAction that performed the action.
 	KeyRESTActionStage = "krateo.restaction.stage"
+	// KeyCompareDay is "krateo.audit.compare.day". The day the comparison covered,
+	// YYYY-MM-DD, in UTC. Required on audit.compare; refused anywhere else.
+	KeyCompareDay = "krateo.audit.compare.day"
+	// KeyCompareAtSource is "krateo.audit.compare.at_source". How many events the
+	// source (the identity provider) holds for the day, of the types that must
+	// have a record. Required on an audit.compare record that could be compared; 0
+	// or more; refused on one that could not (not_comparable_reason).
+	KeyCompareAtSource = "krateo.audit.compare.at_source"
+	// KeyCompareInTrail is "krateo.audit.compare.in_trail". How many of those
+	// events the audit table holds, found by the event id each record carries.
+	// Required on an audit.compare record that could be compared; 0 or more;
+	// refused on one that could not (not_comparable_reason).
+	KeyCompareInTrail = "krateo.audit.compare.in_trail"
+	// KeyCompareFetchedAgain is "krateo.audit.compare.fetched_again". How many
+	// events missing from the audit table were fetched again. Required on an
+	// audit.compare record that could be compared; 0 or more; refused on one that
+	// could not (not_comparable_reason).
+	KeyCompareFetchedAgain = "krateo.audit.compare.fetched_again"
+	// KeyCompareStillMissing is "krateo.audit.compare.still_missing". How many
+	// events are still missing after fetching again. A value above 0 is the
+	// alert's business, not a failure of the comparison: the record is a success.
+	// Required on an audit.compare record that could be compared; 0 or more;
+	// refused on one that could not (not_comparable_reason).
+	KeyCompareStillMissing = "krateo.audit.compare.still_missing"
+	// KeyCompareOnlyInTrail is "krateo.audit.compare.only_in_trail". How many
+	// events the audit table holds that the source no longer has. They are never
+	// deleted, only reported. Required on an audit.compare record that could be
+	// compared; 0 or more; refused on one that could not (not_comparable_reason).
+	KeyCompareOnlyInTrail = "krateo.audit.compare.only_in_trail"
+	// KeyCompareRefused is "krateo.audit.compare.refused". How many events of the
+	// day the writer refused to record, as a closed count. Required on an
+	// audit.compare record that could be compared; 0 or more; refused on one that
+	// could not (not_comparable_reason).
+	KeyCompareRefused = "krateo.audit.compare.refused"
+	// KeyCompareUnknownType is "krateo.audit.compare.unknown_type". How many
+	// events of the day were of a type the comparison does not know. Required on
+	// an audit.compare record that could be compared; 0 or more; refused on one
+	// that could not (not_comparable_reason).
+	KeyCompareUnknownType = "krateo.audit.compare.unknown_type"
+	// KeyCompareSource is "krateo.audit.compare.source". Which stream of the
+	// identity provider the record compares: user_events or admin_events. Required
+	// on audit.compare; one record per realm and source, every night.
+	KeyCompareSource = "krateo.audit.compare.source"
+	// KeyCompareNotComparableReason is "krateo.audit.compare.not_comparable_reason".
+	// Why the stream could not be compared: events_off (the realm records none),
+	// type_not_enabled (a type that must have a record is not switched on),
+	// retention_too_short (the source keeps events for less than the comparison
+	// needs) or source_unreachable. When it is set the outcome is failure and none
+	// of the numbers may be written, so that no one reads 0 and 0 as complete.
+	// Optional on audit.compare; refused anywhere else.
+	KeyCompareNotComparableReason = "krateo.audit.compare.not_comparable_reason"
+	// KeyCompareFinal is "krateo.audit.compare.final". Whether this is the second
+	// look at the day (true) or the first (false). Both are written. Required on
+	// audit.compare, always, also when the stream could not be compared; refused
+	// anywhere else.
+	KeyCompareFinal = "krateo.audit.compare.final"
+	// KeyReviewDecision is "krateo.audit.review.decision". What was decided about
+	// the person's access: keep or revoke. Required on campaign.decide; refused
+	// anywhere else.
+	KeyReviewDecision = "krateo.audit.review.decision"
+	// KeyReviewSubjectKind is "krateo.audit.review.subject_kind". The kind of the
+	// one subject of the grant the decision is about: User, Group or
+	// ServiceAccount. A decision is about one grant with exactly one subject; a
+	// binding with several subjects gives several records. Required on
+	// campaign.decide; refused anywhere else.
+	KeyReviewSubjectKind = "krateo.audit.review.subject_kind"
+	// KeyReviewSubjectName is "krateo.audit.review.subject_name". The name of the
+	// subject of the grant. For the kind User it is the same value as
+	// krateo.audit.affected_user.name, so that a search for a person finds the
+	// decision. Required on campaign.decide; refused anywhere else.
+	KeyReviewSubjectName = "krateo.audit.review.subject_name"
+	// KeyReviewSubjectNamespace is "krateo.audit.review.subject_namespace". The
+	// namespace of a ServiceAccount subject. Required when the kind is
+	// ServiceAccount, refused for User and Group.
+	KeyReviewSubjectNamespace = "krateo.audit.review.subject_namespace"
+	// KeyReviewDecidedBy is "krateo.audit.review.decided_by". Who decided, as a
+	// closed set. person: a person, attested at admission; the actor is that
+	// person (class human) and krateo.audit.asserted.cause_ref names the
+	// AccessReviewDecision. deadline: the program decided at the end of the
+	// campaign; the actor is the program's service account (class controller) and
+	// the cause names the AccessReviewCampaign. person_unattested: the decision
+	// was written into the campaign itself; the actor is the program's service
+	// account (class controller), the cause is the campaign, and the name someone
+	// claimed is not written anywhere in the record. Required on campaign.decide;
+	// refused anywhere else. The library cannot check that the cause names the
+	// right kind of object; the usage text says it.
+	KeyReviewDecidedBy = "krateo.audit.review.decided_by"
 	// KeyIncomplete is "krateo.audit.incomplete". The comma-separated markers of
 	// the facts this record lacks, in a fixed order. A gap is recorded, never
 	// hidden.
@@ -846,8 +947,9 @@ const (
 	KeySourceEventType = "krateo.audit.source_event.type"
 	// KeyIdentityProviderRealm is "krateo.audit.identity_provider.realm". The
 	// realm or directory of the identity provider the event belongs to, 1 to 128
-	// printable characters and no ? (format realm_name). identity_provider's only
-	// (v0.27.0).
+	// printable characters and no ? (format realm_name). identity_provider's
+	// (v0.27.0), and the action writer's on audit.compare (v0.30.0), where it
+	// names the realm compared and is required.
 	KeyIdentityProviderRealm = "krateo.audit.identity_provider.realm"
 	// KeyIdentityProviderActorRealm is "krateo.audit.identity_provider.actor_realm".
 	// The realm the ACTOR belongs to, when it is not the realm of the event (an
@@ -1331,7 +1433,7 @@ const (
 	// membership.leave (writer action, controller).
 	RecordPhaseIntent = "intent"
 	// RecordPhaseResult is "result", a krateo.audit.record_phase value of action
-	// group.create, group.delete, group.describe, membership.join,
+	// group.create, group.delete, group.describe, group.read, membership.join,
 	// membership.leave (writer action, controller).
 	RecordPhaseResult = "result"
 	// RecordPhaseRequest is "request", a krateo.audit.record_phase value of action
@@ -1415,6 +1517,11 @@ const (
 	// vocabulary: the writer chooses the token, and the schema does not list the
 	// providers. Never free text.
 	FormatProviderToken = "provider_token" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
+	// FormatISODay is the format "iso_day": a calendar day written YYYY-MM-DD:
+	// four digits, a month 01 to 12 and a day 01 to 31. A format, not a calendar:
+	// it does not say that the day exists in that month, and it names no time
+	// zone, so the writer says which zone its day is in (UTC for audit.compare).
+	FormatISODay = "iso_day"
 	// FormatPolicyCode is the format "policy_code": a policy code: 1 to 63 of
 	// `[a-z0-9-]`. A format, not a vocabulary: the component that applies the
 	// policy chooses the code, and the schema does not list them. Never free text.
@@ -1522,7 +1629,7 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatPolicyCode, FormatAuthenticationMethod, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatIPAddressOrNetwork, FormatUpperToken, FormatErrorCode, FormatRealmName, FormatResourcePath, FormatFieldName, FormatRequiredAction, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatISODay, FormatPolicyCode, FormatAuthenticationMethod, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatIPAddressOrNetwork, FormatUpperToken, FormatErrorCode, FormatRealmName, FormatResourcePath, FormatFieldName, FormatRequiredAction, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
@@ -1536,6 +1643,7 @@ var formatPatterns = map[string]*regexp.Regexp{
 	FormatK8sObjectName:        regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9.]{0,251}[a-z0-9])$"),
 	FormatPrintableText:        regexp.MustCompile("^[^\\x00-\\x1f\\x7f-\\x9f\\x{200b}-\\x{200f}\\x{2028}-\\x{202e}\\x{2060}-\\x{2064}\\x{2066}-\\x{2069}\\x{feff}]{1,1000}$"),
 	FormatProviderToken:        regexp.MustCompile("^[a-z][a-z0-9-]{0,62}$"),
+	FormatISODay:               regexp.MustCompile("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"),
 	FormatPolicyCode:           regexp.MustCompile("^[a-z0-9-]{1,63}$"),
 	FormatAuthenticationMethod: regexp.MustCompile("^(password|otp|security_key|external_idp|external_second_factor)$"),
 	FormatK8sNameSegment:       regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:@=+,~-]{0,252}$"),
@@ -1635,6 +1743,13 @@ func ValidGroupPath(s string) bool { return ValidFormat(FormatGroupPath, s) }
 // A format, not a vocabulary: the writer chooses the token, and the schema
 // does not list the providers. Never free text.
 func ValidProviderToken(s string) bool { return ValidFormat(FormatProviderToken, s) }
+
+// ValidISODay reports whether s is of format iso_day, as Check enforces it: a
+// calendar day written YYYY-MM-DD: four digits, a month 01 to 12 and a day 01
+// to 31. A format, not a calendar: it does not say that the day exists in that
+// month, and it names no time zone, so the writer says which zone its day is
+// in (UTC for audit.compare).
+func ValidISODay(s string) bool { return ValidFormat(FormatISODay, s) }
 
 // ValidPolicyCode reports whether s is of format policy_code, as Check enforces it:
 // a policy code: 1 to 63 of `[a-z0-9-]`. A format, not a vocabulary: the
@@ -1781,6 +1896,7 @@ var formatValidators = map[string]func(string) bool{
 	FormatPrintableText:        ValidPrintableText,
 	FormatGroupPath:            ValidGroupPath,
 	FormatProviderToken:        ValidProviderToken,
+	FormatISODay:               ValidISODay,
 	FormatPolicyCode:           ValidPolicyCode,
 	FormatAuthenticationMethod: ValidAuthenticationMethod,
 	FormatK8sNameSegment:       ValidK8sNameSegment,
@@ -1927,16 +2043,18 @@ const (
 	// accessrequest.crm_cleanup: the record is of a call to a CRM system.
 	CondCRMAction Condition = "crm_action"
 	// CondGroupAction: krateo.action is group.create, group.describe,
-	// group.delete, membership.join or membership.leave: the record is of a group
-	// being created, described anew or deleted, or of a person added to one or
-	// removed from one.
+	// group.delete, group.read, membership.join or membership.leave: the record is
+	// of a group being created, described anew, deleted or read (a refused read,
+	// v0.30.0), or of a person added to one or removed from one.
 	CondGroupAction Condition = "group_action"
 	// CondGroupDelete: krateo.action is group.delete.
 	CondGroupDelete Condition = "group_delete"
-	// CondGroupKnown: The record is of a group action (group_action) and is not a
-	// refusal made before the group could be named: krateo.audit.denial_reason is
-	// not not_administrator, human_required, group_names_not_full,
-	// step_up_required or origin_not_allowed.
+	// CondGroupKnown: The record is of a group action (group_action) other than
+	// group.read and is not a refusal made before the group could be named:
+	// krateo.audit.denial_reason is not not_administrator, human_required,
+	// group_names_not_full, step_up_required or origin_not_allowed. A group.read
+	// names the group when it is known (a listing names none) and is never
+	// required to.
 	CondGroupKnown Condition = "group_known"
 	// CondPersonKnown: krateo.action is membership.join or membership.leave and
 	// the person's id is expected: krateo.audit.denial_reason is not one of the
@@ -1949,13 +2067,52 @@ const (
 	// krateo.audit.outcome is not denied (an intent has no outcome): the record is
 	// not a refusal, so the number of people in the group is known.
 	CondGroupDeleteCounted Condition = "group_delete_counted"
+	// CondCompareAction: krateo.action is audit.compare.
+	CondCompareAction Condition = "compare_action"
+	// CondCompareComparable: krateo.action is audit.compare and
+	// krateo.audit.compare.not_comparable_reason is absent: the stream could be
+	// compared, so every number is required and the outcome is success. With the
+	// reason present none of the numbers may be written and the outcome is
+	// failure.
+	CondCompareComparable Condition = "compare_comparable"
+	// CondCampaignDecide: krateo.action is campaign.decide.
+	CondCampaignDecide Condition = "campaign_decide"
+	// CondReviewActorMismatch: krateo.action is campaign.decide and
+	// krateo.audit.actor_class does not fit krateo.audit.review.decided_by: person
+	// requires the class human; deadline and person_unattested require controller.
+	// False while either key is absent (the absent key is reported as missing).
+	CondReviewActorMismatch Condition = "review_actor_mismatch"
+	// CondReviewSubjectServiceAccount: krateo.action is campaign.decide and
+	// krateo.audit.review.subject_kind is ServiceAccount: the subject has a
+	// namespace, which is then required (and unexpected for the other two kinds).
+	CondReviewSubjectServiceAccount Condition = "review_subject_service_account"
+	// CondPersonNamed: The record is of a person: krateo.action is access.mark.set
+	// or access.mark.remove, or campaign.decide with
+	// krateo.audit.review.subject_kind User. krateo.audit.affected_user.name is
+	// then required of the controller writer.
+	CondPersonNamed Condition = "person_named"
+	// CondReviewPersonUnexpected: krateo.action is campaign.decide and a person is
+	// named where none belongs: krateo.audit.review.subject_kind is Group or
+	// ServiceAccount (any other kind but User counts too), or it is User and
+	// krateo.audit.affected_user.name differs from
+	// krateo.audit.review.subject_name. False while the kind is absent.
+	CondReviewPersonUnexpected Condition = "review_person_unexpected"
+	// CondRESTActionCalled: krateo.restaction.name is present: the controller's
+	// record is of a call to a RESTAction, which did the writing in stages of its
+	// own. The controller sent its request to snowplow and not to the endpoint, so
+	// krateo.audit.verb is not required and server.address, when present, is
+	// snowplow's.
+	CondRESTActionCalled Condition = "restaction_called"
 	// CondPhasePresent: krateo.audit.record_phase is present.
 	CondPhasePresent Condition = "phase_present"
 	// CondOutcomePhaseConflict: The outcome does not fit the phase:
 	// krateo.audit.record_phase is intent (an intent is written before the change
 	// and has no outcome), or krateo.audit.outcome is unknown and the phase is not
 	// result (unknown says that the call was sent and no answer came, which only a
-	// result can say).
+	// result can say), or krateo.action is group.read (v0.30.0) and the outcome is
+	// not denied (a successful read is not recorded, on purpose), or krateo.action
+	// is audit.compare and the outcome is not failure with a
+	// not_comparable_reason, or not success without one.
 	CondOutcomePhaseConflict Condition = "outcome_phase_conflict"
 	// CondCallerKnown: The record does not say that the caller was unknown: it
 	// carries no krateo.audit.denial_reason, or one that is not bad_credentials,
@@ -2277,7 +2434,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM, WriterIdentityProvider}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondCompareAction, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondPersonNamed, CondReviewPersonUnexpected, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -2321,7 +2478,7 @@ var schemaPopulations = []Population{
 	{Scope: "github.com/krateo-platformops/core-provider/audit", Writer: WriterController, Who: "core-provider's *.krateo.io spec writes (authn mapping, spoke mirror Compositions, hub delete) and its RBAC and credential-Secret writes", Historical: false},
 	{Scope: "github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit", Writer: WriterPAM, Who: "pam-hop", Historical: false},
 	{Scope: "github.com/krateo-platformops/identity-lifecycle/audit/idp", Writer: WriterIdentityProvider, Who: "identity-lifecycle's reader of the identity provider's events (idp.*)", Historical: false},
-	{Scope: "github.com/krateo-platformops/identity-lifecycle/audit/action", Writer: WriterAction, Who: "identity-lifecycle's group service (group.create, group.describe, group.delete, membership.join, membership.leave)", Historical: false},
+	{Scope: "github.com/krateo-platformops/identity-lifecycle/audit/action", Writer: WriterAction, Who: "identity-lifecycle's group service (group.create, group.describe, group.delete, group.read, membership.join, membership.leave)", Historical: false},
 	{Scope: "github.com/krateo-platformops/oasgen-provider/audit", Writer: WriterController, Who: "oasgen-provider's RBAC (rbac.apply, rbac.delete) and admission-policy (admissionpolicy.apply) writes", Historical: false},
 }
 
@@ -2502,7 +2659,7 @@ var schemaKeys = []KeySpec{
 			WriterRequest:          {Level: LevelConditional, When: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown, Values: []string{"human", "agent", "controller", "service", "public"}},
 			WriterGateway:          {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
 			WriterAction:           {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
-			WriterController:       {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
+			WriterController:       {Level: LevelRequired, NotWhen: CondReviewActorMismatch, Values: []string{"human", "agent", "controller", "service"}},
 			WriterPAM:              {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
 			WriterIdentityProvider: {Level: LevelConditional, When: "an actor is known (user.id) and the reader could establish its class; otherwise it omits the key and marks it", Check: CondIDPActorKnown, Markable: true, NotWhen: CondIDPNoActor, Values: []string{"human", "agent", "controller", "service"}},
 		},
@@ -2659,12 +2816,12 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The user the action was done TO, when that is not the actor: separates \"done to alice\" from \"done by alice\". Never equal to user.name, except on membership.join and membership.leave (v0.25.0), where a person may be added to or removed from a group by themselves. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, where the account was named and the secret did not match: the account's name AS STORED (the name of the account that exists), never what was typed, and never anything derived from what was typed (a hash, a length, a prefix). With any other reason it is forbidden (unexpected): an unknown or ambiguous account has no stored name, and what was typed is not written. The identity_provider writer (v0.27.0) may write it on its account actions (idp.account.*): the name of the account the action was about, also when it is the actor's own (the rule above does not apply there). As for user.name it is the reader's LOOKUP of the account's id at the time it fetched, never taken from the event (what was typed is never written); when the account no longer exists only the id remains, and nothing marks that. The request writer (v0.29.0) also writes it on authn.session.end and authn.session.unblock, where it is required with outcome success only and written when known on a denied or failed record, never a placeholder (authn cannot always name the person: the caller is not mapped or not allowed, the body cannot be read, or it has no username): the name of the person whose sign-in was ended or unblocked, as stored. The actor of those records is the service that called authn.",
+		Description:    "The user the action was done TO, when that is not the actor: separates \"done to alice\" from \"done by alice\". Never equal to user.name, except on membership.join and membership.leave (v0.25.0), where a person may be added to or removed from a group by themselves. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, where the account was named and the secret did not match: the account's name AS STORED (the name of the account that exists), never what was typed, and never anything derived from what was typed (a hash, a length, a prefix). With any other reason it is forbidden (unexpected): an unknown or ambiguous account has no stored name, and what was typed is not written. The identity_provider writer (v0.27.0) may write it on its account actions (idp.account.*): the name of the account the action was about, also when it is the actor's own (the rule above does not apply there). As for user.name it is the reader's LOOKUP of the account's id at the time it fetched, never taken from the event (what was typed is never written); when the account no longer exists only the id remains, and nothing marks that. The request writer (v0.29.0) also writes it on authn.session.end and authn.session.unblock, where it is required with outcome success only and written when known on a denied or failed record, never a placeholder (authn cannot always name the person: the caller is not mapped or not allowed, the body cannot be read, or it has no username): the name of the person whose sign-in was ended or unblocked, as stored. The actor of those records is the service that called authn. The controller writer (v0.30.0) writes it, required, on access.mark.set, access.mark.remove and on campaign.decide for a subject of kind User (the same value as krateo.audit.review.subject_name); on a decision about a Group or a ServiceAccount, or with a name that differs from the subject's, it is unexpected.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end or authn.session.unblock and the outcome is success (otherwise optional: written when known)", Check: CondSessionSucceeded, OnlyWhen: CondAffectedUserNamed},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelOptional},
-			WriterController:       {Level: LevelConditional, When: "the object is about a user"},
+			WriterController:       {Level: LevelConditional, When: "the action is access.mark.set or access.mark.remove (v0.30.0: required), or the object is about a user", Check: CondPersonNamed, NotWhen: CondReviewPersonUnexpected},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelOptional, OnlyWhen: CondIDPAccount, Format: "printable_text"},
 		},
@@ -3177,7 +3334,7 @@ var schemaKeys = []KeySpec{
 			WriterRequest:          {Level: LevelRequired, Markable: true},
 			WriterGateway:          {Level: LevelRequired, Markable: true},
 			WriterAction:           {Level: LevelRequired, Markable: true},
-			WriterController:       {Level: LevelRequired, Markable: true},
+			WriterController:       {Level: LevelRequired, Markable: true, NotWhen: CondRESTActionCalled},
 			WriterPAM:              {Level: LevelRequired, NotWhen: CondPAMVerbContradicts},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
@@ -3280,7 +3437,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "What the authority this writer sent to answered, at the protocol level the writer observes. denied means the writer itself refused; krateo.audit.denial_reason may say why. unknown (v0.25.0, the action and controller writers only) says that the call was sent and no answer came: it is written only on a record whose krateo.audit.record_phase is result, so the change may or may not have happened. A record whose phase is intent has no outcome (it is written before the change), and a result has one; Check reports an outcome on an intent, and unknown on any record that is not a result, as unexpected.",
+		Description:    "What the authority this writer sent to answered, at the protocol level the writer observes. denied means the writer itself refused; krateo.audit.denial_reason may say why. unknown (v0.25.0, the action and controller writers only) says that the call was sent and no answer came: it is written only on a record whose krateo.audit.record_phase is result, so the change may or may not have happened. A record whose phase is intent has no outcome (it is written before the change), and a result has one; Check reports an outcome on an intent, and unknown on any record that is not a result, as unexpected. On group.read (v0.30.0) only denied is written: a successful read is not recorded, on purpose.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelRequired, NotWhen: CondOutcomePhaseConflict},
 			WriterGateway:          {Level: LevelRequired, NotWhen: CondOutcomePhaseConflict},
@@ -4468,12 +4625,12 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The namespace of the RESTAction whose stage performed the action.",
+		Description:    "The namespace of the RESTAction whose stage performed the action. The controller writer (v0.30.0) writes it on the record of a write it delegated to a RESTAction, beside krateo.restaction.name.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelConditional, When: "a RESTAction stage record"},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
-			WriterController:       {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelOptional},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
@@ -4495,12 +4652,12 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The name of the RESTAction whose stage performed the action.",
+		Description:    "The name of the RESTAction whose stage performed the action. The controller writer (v0.30.0) writes it on the record of a write it delegated to a RESTAction, which it called through snowplow: the record then says the RESTAction was called, and snowplow records each stage that wrote. Its presence is the condition restaction_called: the verb is not required, and server.address, when present, is snowplow's. The outcome is failure as soon as snowplow lists one failed stage.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelConditional, When: "a RESTAction stage record"},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
-			WriterController:       {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelOptional},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
@@ -4528,6 +4685,438 @@ var schemaKeys = []KeySpec{
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareDay,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "iso_day",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareAction,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The day the comparison covered, YYYY-MM-DD, in UTC. Required on audit.compare; refused anywhere else.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare", Check: CondCompareAction},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareAtSource,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareComparable,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "How many events the source (the identity provider) holds for the day, of the types that must have a record. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareInTrail,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareComparable,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "How many of those events the audit table holds, found by the event id each record carries. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareFetchedAgain,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareComparable,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "How many events missing from the audit table were fetched again. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareStillMissing,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareComparable,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "How many events are still missing after fetching again. A value above 0 is the alert's business, not a failure of the comparison: the record is a success. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareOnlyInTrail,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareComparable,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "How many events the audit table holds that the source no longer has. They are never deleted, only reported. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareRefused,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareComparable,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "How many events of the day the writer refused to record, as a closed count. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareUnknownType,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareComparable,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "How many events of the day were of a type the comparison does not know. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareSource,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"user_events", "admin_events"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareAction,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "Which stream of the identity provider the record compares: user_events or admin_events. Required on audit.compare; one record per realm and source, every night.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare", Check: CondCompareAction},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareNotComparableReason,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"events_off", "type_not_enabled", "retention_too_short", "source_unreachable"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareAction,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "Why the stream could not be compared: events_off (the realm records none), type_not_enabled (a type that must have a record is not switched on), retention_too_short (the source keeps events for less than the comparison needs) or source_unreachable. When it is set the outcome is failure and none of the numbers may be written, so that no one reads 0 and 0 as complete. Optional on audit.compare; refused anywhere else.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareFinal,
+		Type:           TypeBool,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareAction,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "Whether this is the second look at the day (true) or the first (false). Both are written. Required on audit.compare, always, also when the stream could not be compared; refused anywhere else.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare", Check: CondCompareAction},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyReviewDecision,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"keep", "revoke"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCampaignDecide,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "What was decided about the person's access: keep or revoke. Required on campaign.decide; refused anywhere else.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the action is campaign.decide", Check: CondCampaignDecide},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyReviewSubjectKind,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"User", "Group", "ServiceAccount"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCampaignDecide,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The kind of the one subject of the grant the decision is about: User, Group or ServiceAccount. A decision is about one grant with exactly one subject; a binding with several subjects gives several records. Required on campaign.decide; refused anywhere else.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the action is campaign.decide", Check: CondCampaignDecide},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyReviewSubjectName,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "printable_text",
+		Marker:         "",
+		Identity:       true,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCampaignDecide,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The name of the subject of the grant. For the kind User it is the same value as krateo.audit.affected_user.name, so that a search for a person finds the decision. Required on campaign.decide; refused anywhere else.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the action is campaign.decide", Check: CondCampaignDecide},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyReviewSubjectNamespace,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "printable_text",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCampaignDecide,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The namespace of a ServiceAccount subject. Required when the kind is ServiceAccount, refused for User and Group.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the subject is a ServiceAccount", Check: CondReviewSubjectServiceAccount, OnlyWhen: CondReviewSubjectServiceAccount},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyReviewDecidedBy,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"person", "deadline", "person_unattested"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCampaignDecide,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "Who decided, as a closed set. person: a person, attested at admission; the actor is that person (class human) and krateo.audit.asserted.cause_ref names the AccessReviewDecision. deadline: the program decided at the end of the campaign; the actor is the program's service account (class controller) and the cause names the AccessReviewCampaign. person_unattested: the decision was written into the campaign itself; the actor is the program's service account (class controller), the cause is the campaign, and the name someone claimed is not written anywhere in the record. Required on campaign.decide; refused anywhere else. The library cannot check that the cause names the right kind of object; the usage text says it.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the action is campaign.decide", Check: CondCampaignDecide},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
@@ -4958,7 +5547,7 @@ var schemaKeys = []KeySpec{
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
-			WriterAction:           {Level: LevelConditional, When: "the action is one of the group actions", Check: CondGroupAction, ActionValues: map[string][]string{"group.create": {"intent", "result"}, "group.delete": {"intent", "result"}, "group.describe": {"intent", "result"}, "membership.join": {"intent", "result"}, "membership.leave": {"intent", "result"}}},
+			WriterAction:           {Level: LevelConditional, When: "the action is one of the group actions", Check: CondGroupAction, ActionValues: map[string][]string{"group.create": {"intent", "result"}, "group.delete": {"intent", "result"}, "group.describe": {"intent", "result"}, "group.read": {"result"}, "membership.join": {"intent", "result"}, "membership.leave": {"intent", "result"}}},
 			WriterController:       {Level: LevelOptional, Values: []string{"intent", "result"}},
 			WriterPAM:              {Level: LevelRequired, NotWhen: CondPAMDeniedClose, ActionValues: map[string][]string{"pam.replay": {"request"}, "pam.request": {"request"}, "pam.stream": {"open", "close"}}},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
@@ -5305,11 +5894,11 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The realm or directory of the identity provider the event belongs to, 1 to 128 printable characters and no ? (format realm_name). identity_provider's only (v0.27.0).",
+		Description:    "The realm or directory of the identity provider the event belongs to, 1 to 128 printable characters and no ? (format realm_name). identity_provider's (v0.27.0), and the action writer's on audit.compare (v0.30.0), where it names the realm compared and is required.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
-			WriterAction:           {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare", Check: CondCompareAction, OnlyWhen: CondCompareAction, Format: "realm_name"},
 			WriterController:       {Level: LevelNotApplicable},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelRequired, Format: "realm_name"},

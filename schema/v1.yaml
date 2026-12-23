@@ -305,19 +305,21 @@ conditions:
     go: CondGroupAction
     description: >-
       krateo.action is group.create, group.describe, group.delete,
-      membership.join or membership.leave: the record is of a group being
-      created, described anew or deleted, or of a person added to one or
-      removed from one.
+      group.read, membership.join or membership.leave: the record is of a
+      group being created, described anew, deleted or read (a refused read,
+      v0.30.0), or of a person added to one or removed from one.
   - id: group_delete
     go: CondGroupDelete
     description: krateo.action is group.delete.
   - id: group_known
     go: CondGroupKnown
     description: >-
-      The record is of a group action (group_action) and is not a refusal
-      made before the group could be named: krateo.audit.denial_reason is not
-      not_administrator, human_required, group_names_not_full,
-      step_up_required or origin_not_allowed.
+      The record is of a group action (group_action) other than group.read
+      and is not a refusal made before the group could be named:
+      krateo.audit.denial_reason is not not_administrator, human_required,
+      group_names_not_full, step_up_required or origin_not_allowed. A
+      group.read names the group when it is known (a listing names none) and
+      is never required to.
   - id: person_known
     go: CondPersonKnown
     description: >-
@@ -333,6 +335,56 @@ conditions:
       krateo.action is group.delete and krateo.audit.outcome is not denied
       (an intent has no outcome): the record is not a refusal, so the number
       of people in the group is known.
+  # v0.30.0.
+  - id: compare_action
+    go: CondCompareAction
+    description: krateo.action is audit.compare.
+  - id: compare_comparable
+    go: CondCompareComparable
+    description: >-
+      krateo.action is audit.compare and krateo.audit.compare.not_comparable_reason
+      is absent: the stream could be compared, so every number is required and
+      the outcome is success. With the reason present none of the numbers may
+      be written and the outcome is failure.
+  - id: campaign_decide
+    go: CondCampaignDecide
+    description: krateo.action is campaign.decide.
+  - id: review_actor_mismatch
+    go: CondReviewActorMismatch
+    description: >-
+      krateo.action is campaign.decide and krateo.audit.actor_class does not
+      fit krateo.audit.review.decided_by: person requires the class human;
+      deadline and person_unattested require controller. False while either
+      key is absent (the absent key is reported as missing).
+  - id: review_subject_service_account
+    go: CondReviewSubjectServiceAccount
+    description: >-
+      krateo.action is campaign.decide and krateo.audit.review.subject_kind is
+      ServiceAccount: the subject has a namespace, which is then required (and
+      unexpected for the other two kinds).
+  - id: person_named
+    go: CondPersonNamed
+    description: >-
+      The record is of a person: krateo.action is access.mark.set or
+      access.mark.remove, or campaign.decide with krateo.audit.review.subject_kind
+      User. krateo.audit.affected_user.name is then required of the controller
+      writer.
+  - id: review_person_unexpected
+    go: CondReviewPersonUnexpected
+    description: >-
+      krateo.action is campaign.decide and a person is named where none
+      belongs: krateo.audit.review.subject_kind is Group or ServiceAccount
+      (any other kind but User counts too), or it is User and
+      krateo.audit.affected_user.name differs from
+      krateo.audit.review.subject_name. False while the kind is absent.
+  - id: restaction_called
+    go: CondRESTActionCalled
+    description: >-
+      krateo.restaction.name is present: the controller's record is of a call
+      to a RESTAction, which did the writing in stages of its own. The
+      controller sent its request to snowplow and not to the endpoint, so
+      krateo.audit.verb is not required and server.address, when present, is
+      snowplow's.
   - id: phase_present
     go: CondPhasePresent
     description: krateo.audit.record_phase is present.
@@ -343,7 +395,10 @@ conditions:
       intent (an intent is written before the change and has no outcome), or
       krateo.audit.outcome is unknown and the phase is not result (unknown
       says that the call was sent and no answer came, which only a result
-      can say).
+      can say), or krateo.action is group.read (v0.30.0) and the outcome is
+      not denied (a successful read is not recorded, on purpose), or
+      krateo.action is audit.compare and the outcome is not failure with a
+      not_comparable_reason, or not success without one.
   # v0.26.0: refused sign-ins (authn#254).
   - id: caller_known
     go: CondCallerKnown
@@ -760,6 +815,15 @@ formats:
       a lowercase provider token: 1 to 63 of `[a-z0-9-]`, starting with a
       letter. A format, not a vocabulary: the writer chooses the token, and
       the schema does not list the providers. Never free text.
+  # v0.30.0.
+  - id: iso_day
+    go: ISODay
+    pattern: '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+    description: >-
+      a calendar day written YYYY-MM-DD: four digits, a month 01 to 12 and a
+      day 01 to 31. A format, not a calendar: it does not say that the day
+      exists in that month, and it names no time zone, so the writer says
+      which zone its day is in (UTC for audit.compare).
   # v0.26.0.
   - id: policy_code
     go: PolicyCode
@@ -1099,7 +1163,7 @@ populations:
     who: identity-lifecycle's reader of the identity provider's events (idp.*)
   - scope: github.com/krateo-platformops/identity-lifecycle/audit/action
     writer: action
-    who: identity-lifecycle's group service (group.create, group.describe, group.delete, membership.join, membership.leave)
+    who: identity-lifecycle's group service (group.create, group.describe, group.delete, group.read, membership.join, membership.leave)
   # v0.14.0 (oasgen-provider#543).
   - scope: github.com/krateo-platformops/oasgen-provider/audit
     writer: controller
@@ -1232,7 +1296,7 @@ keys:
       request: {level: conditional, when: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", check: caller_required, markable: true, values: [human, agent, controller, service, public], only_when: caller_known}
       gateway: {level: conditional, when: the token carries a known principal claim, markable: true, values: [human, agent, controller, service]}
       action: {level: required, values: [human, agent, controller, service]}
-      controller: {level: required, values: [human, agent, controller, service]}
+      controller: {level: required, values: [human, agent, controller, service], not_when: review_actor_mismatch}
       pam: {level: conditional, when: the token carries a known principal claim, markable: true, values: [human, agent, controller, service]}
       identity_provider: {level: conditional, when: "an actor is known (user.id) and the reader could establish its class; otherwise it omits the key and marks it", check: idp_actor_known, markable: true, not_when: idp_no_actor, values: [human, agent, controller, service]}
 
@@ -1367,11 +1431,16 @@ keys:
       allowed, the body cannot be read, or it has no username): the name of the
       person whose sign-in was ended or unblocked, as stored.
       The actor of those records is the service that called authn.
+      The controller writer (v0.30.0) writes it, required, on access.mark.set,
+      access.mark.remove and on campaign.decide for a subject of kind User
+      (the same value as krateo.audit.review.subject_name); on a decision about
+      a Group or a ServiceAccount, or with a name that differs from the
+      subject's, it is unexpected.
     writers:
       request: {level: conditional, when: "the action is authn.session.end or authn.session.unblock and the outcome is success (otherwise optional: written when known)", check: session_succeeded, only_when: affected_user_named}
       gateway: not_applicable
       action: optional
-      controller: {level: conditional, when: the object is about a user}
+      controller: {level: conditional, when: "the action is access.mark.set or access.mark.remove (v0.30.0: required), or the object is about a user", check: person_named, not_when: review_person_unexpected}
       pam: not_applicable
       identity_provider: {level: optional, only_when: idp_account, format: printable_text}
 
@@ -1830,7 +1899,7 @@ keys:
       request: {level: required, markable: true}
       gateway: {level: required, markable: true}
       action: {level: required, markable: true}
-      controller: {level: required, markable: true}
+      controller: {level: required, markable: true, not_when: restaction_called}
       pam: {level: required, not_when: pam_verb_contradicts_record}
       identity_provider: not_applicable
 
@@ -1916,7 +1985,8 @@ keys:
       result, so the change may or may not have happened. A record whose phase
       is intent has no outcome (it is written before the change), and a
       result has one; Check reports an outcome on an intent, and unknown on
-      any record that is not a result, as unexpected.
+      any record that is not a result, as unexpected. On group.read (v0.30.0)
+      only denied is written: a successful read is not recorded, on purpose.
     writers:
       request: {level: required, not_when: outcome_phase_conflict}
       gateway: {level: required, not_when: outcome_phase_conflict}
@@ -3264,12 +3334,15 @@ keys:
     go: RESTActionNamespace
     type: string
     semconv: none
-    description: The namespace of the RESTAction whose stage performed the action.
+    description: >-
+      The namespace of the RESTAction whose stage performed the action. The
+      controller writer (v0.30.0) writes it on the record of a write it
+      delegated to a RESTAction, beside krateo.restaction.name.
     writers:
       request: {level: conditional, when: a RESTAction stage record}
       gateway: not_applicable
       action: not_applicable
-      controller: not_applicable
+      controller: optional
       pam: not_applicable
       identity_provider: not_applicable
 
@@ -3277,12 +3350,19 @@ keys:
     go: RESTActionName
     type: string
     semconv: none
-    description: The name of the RESTAction whose stage performed the action.
+    description: >-
+      The name of the RESTAction whose stage performed the action. The
+      controller writer (v0.30.0) writes it on the record of a write it
+      delegated to a RESTAction, which it called through snowplow: the
+      record then says the RESTAction was called, and snowplow records each
+      stage that wrote. Its presence is the condition restaction_called: the
+      verb is not required, and server.address, when present, is snowplow's.
+      The outcome is failure as soon as snowplow lists one failed stage.
     writers:
       request: {level: conditional, when: a RESTAction stage record}
       gateway: not_applicable
       action: not_applicable
-      controller: not_applicable
+      controller: optional
       pam: not_applicable
       identity_provider: not_applicable
 
@@ -3296,6 +3376,294 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  # --- v0.30.0: the nightly comparison of two sources of sign-ins ----------
+  # One record per realm and source every night, also when all is well, so that
+  # a missing daily result is itself visible. Numbers, the day and closed words
+  # only: no name, no address, no id. The realm is the identity provider's.
+  - name: krateo.audit.compare.day
+    go: CompareDay
+    type: string
+    semconv: none
+    format: iso_day
+    only_when: compare_action
+    description: >-
+      The day the comparison covered, YYYY-MM-DD, in UTC. Required on
+      audit.compare; refused anywhere else.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare, check: compare_action}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.at_source
+    go: CompareAtSource
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: compare_comparable
+    description: >-
+      How many events the source (the identity provider) holds for the day, of the types that must have a record. Required on an audit.compare record that could be compared; 0
+      or more; refused on one that could not (not_comparable_reason).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare and it could be compared, check: compare_comparable}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.in_trail
+    go: CompareInTrail
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: compare_comparable
+    description: >-
+      How many of those events the audit table holds, found by the event id each record carries. Required on an audit.compare record that could be compared; 0
+      or more; refused on one that could not (not_comparable_reason).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare and it could be compared, check: compare_comparable}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.fetched_again
+    go: CompareFetchedAgain
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: compare_comparable
+    description: >-
+      How many events missing from the audit table were fetched again. Required on an audit.compare record that could be compared; 0
+      or more; refused on one that could not (not_comparable_reason).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare and it could be compared, check: compare_comparable}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.still_missing
+    go: CompareStillMissing
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: compare_comparable
+    description: >-
+      How many events are still missing after fetching again. A value above 0 is the alert's business, not a failure of the comparison: the record is a success. Required on an audit.compare record that could be compared; 0
+      or more; refused on one that could not (not_comparable_reason).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare and it could be compared, check: compare_comparable}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.only_in_trail
+    go: CompareOnlyInTrail
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: compare_comparable
+    description: >-
+      How many events the audit table holds that the source no longer has. They are never deleted, only reported. Required on an audit.compare record that could be compared; 0
+      or more; refused on one that could not (not_comparable_reason).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare and it could be compared, check: compare_comparable}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.refused
+    go: CompareRefused
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: compare_comparable
+    description: >-
+      How many events of the day the writer refused to record, as a closed count. Required on an audit.compare record that could be compared; 0
+      or more; refused on one that could not (not_comparable_reason).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare and it could be compared, check: compare_comparable}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.unknown_type
+    go: CompareUnknownType
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: compare_comparable
+    description: >-
+      How many events of the day were of a type the comparison does not know. Required on an audit.compare record that could be compared; 0
+      or more; refused on one that could not (not_comparable_reason).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare and it could be compared, check: compare_comparable}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.source
+    go: CompareSource
+    type: string
+    semconv: none
+    values: [user_events, admin_events]
+    only_when: compare_action
+    description: >-
+      Which stream of the identity provider the record compares: user_events or admin_events. Required on audit.compare; one record per realm and source, every night.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare, check: compare_action}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.not_comparable_reason
+    go: CompareNotComparableReason
+    type: string
+    semconv: none
+    values: [events_off, type_not_enabled, retention_too_short, source_unreachable]
+    only_when: compare_action
+    description: >-
+      Why the stream could not be compared: events_off (the realm records none), type_not_enabled (a type that must have a record is not switched on), retention_too_short (the source keeps events for less than the comparison needs) or source_unreachable. When it is set the outcome is failure and none of the numbers may be written, so that no one reads 0 and 0 as complete. Optional on audit.compare; refused anywhere else.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: optional}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.final
+    go: CompareFinal
+    type: bool
+    semconv: none
+    only_when: compare_action
+    description: >-
+      Whether this is the second look at the day (true) or the first (false).
+      Both are written. Required on audit.compare, always, also when the
+      stream could not be compared; refused anywhere else.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare, check: compare_action}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  # --- v0.30.0: a decision of an access review (controller writer) ----------
+  - name: krateo.audit.review.decision
+    go: ReviewDecision
+    type: string
+    semconv: none
+    values: [keep, revoke]
+    only_when: campaign_decide
+    description: >-
+      What was decided about the person's access: keep or revoke. Required on
+      campaign.decide; refused anywhere else.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: the action is campaign.decide, check: campaign_decide}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.review.subject_kind
+    go: ReviewSubjectKind
+    type: string
+    semconv: none
+    values: [User, Group, ServiceAccount]
+    only_when: campaign_decide
+    description: >-
+      The kind of the one subject of the grant the decision is about: User,
+      Group or ServiceAccount. A decision is about one grant with exactly one
+      subject; a binding with several subjects gives several records. Required
+      on campaign.decide; refused anywhere else.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: the action is campaign.decide, check: campaign_decide}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.review.subject_name
+    go: ReviewSubjectName
+    type: string
+    semconv: none
+    identity: true
+    format: printable_text
+    only_when: campaign_decide
+    description: >-
+      The name of the subject of the grant. For the kind User it is the same
+      value as krateo.audit.affected_user.name, so that a search for a person
+      finds the decision. Required on campaign.decide; refused anywhere else.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: the action is campaign.decide, check: campaign_decide}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.review.subject_namespace
+    go: ReviewSubjectNamespace
+    type: string
+    semconv: none
+    format: printable_text
+    only_when: campaign_decide
+    description: >-
+      The namespace of a ServiceAccount subject. Required when the kind is
+      ServiceAccount, refused for User and Group.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: the subject is a ServiceAccount, check: review_subject_service_account, only_when: review_subject_service_account}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.review.decided_by
+    go: ReviewDecidedBy
+    type: string
+    semconv: none
+    values: [person, deadline, person_unattested]
+    only_when: campaign_decide
+    description: >-
+      Who decided, as a closed set. person: a person, attested at admission;
+      the actor is that person (class human) and krateo.audit.asserted.cause_ref
+      names the AccessReviewDecision. deadline: the program decided at the end
+      of the campaign; the actor is the program's service account (class
+      controller) and the cause names the AccessReviewCampaign.
+      person_unattested: the decision was written into the campaign itself; the
+      actor is the program's service account (class controller), the cause is
+      the campaign, and the name someone claimed is not written anywhere in
+      the record. Required on campaign.decide; refused anywhere else. The
+      library cannot check that the cause names the right kind of object; the
+      usage text says it.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: the action is campaign.decide, check: campaign_decide}
       pam: not_applicable
       identity_provider: not_applicable
 
@@ -3573,7 +3941,7 @@ keys:
     writers:
       request: not_applicable
       gateway: not_applicable
-      action: {level: conditional, when: the action is one of the group actions, check: group_action, actions: {group.create: [intent, result], group.describe: [intent, result], group.delete: [intent, result], membership.join: [intent, result], membership.leave: [intent, result]}}
+      action: {level: conditional, when: the action is one of the group actions, check: group_action, actions: {group.create: [intent, result], group.describe: [intent, result], group.delete: [intent, result], group.read: [result], membership.join: [intent, result], membership.leave: [intent, result]}}
       controller: {level: optional, values: [intent, result]}
       pam: {level: required, actions: {pam.request: [request], pam.stream: [open, close], pam.replay: [request]}, not_when: pam_denied_close}
       identity_provider: not_applicable
@@ -3768,11 +4136,12 @@ keys:
     description: >-
       The realm or directory of the identity provider the event belongs to, 1 to
       128 printable characters and no ? (format realm_name). identity_provider's
-      only (v0.27.0).
+      (v0.27.0), and the action writer's on audit.compare (v0.30.0), where it
+      names the realm compared and is required.
     writers:
       request: not_applicable
       gateway: not_applicable
-      action: not_applicable
+      action: {level: conditional, when: the action is audit.compare, check: compare_action, only_when: compare_action, format: realm_name}
       controller: not_applicable
       pam: not_applicable
       identity_provider: {level: required, format: realm_name}

@@ -25,9 +25,15 @@ func TestDifferential_V0250(t *testing.T) { differentialAgainst(t, "v0.25.0") }
 // v0.25.0: group management for the action writer, and the two phases of a
 // change (intent, result) for the action and controller writers.
 
+// groupActionsV25 are the five group actions of v0.25.0: the ones with an intent
+// and a result. group.read (v0.30.0) is a refusal only and has its own tests.
+func groupActionsV25() []string {
+	return slices.DeleteFunc(GroupActions(), func(a string) bool { return a == ActionGroupRead })
+}
+
 var groupVerbs = map[string]string{
 	ActionGroupCreate: "post", ActionGroupDescribe: "get", ActionGroupDelete: "delete",
-	ActionMembershipJoin: "put", ActionMembershipLeave: "delete",
+	ActionMembershipJoin: "put", ActionMembershipLeave: "delete", ActionGroupRead: "get",
 }
 
 const (
@@ -75,7 +81,7 @@ func refused(r []attribute.KeyValue, reason string) []attribute.KeyValue {
 func vio(k string, r Reason) Violation { return Violation{Key: k, Reason: r} }
 
 func TestGroup_EveryActionIntentAndResultConform(t *testing.T) {
-	for _, a := range GroupActions() {
+	for _, a := range groupActionsV25() {
 		for _, rec := range [][]attribute.KeyValue{
 			groupRec(a, RecordPhaseIntent, ""),
 			groupRec(a, RecordPhaseResult, OutcomeSuccess),
@@ -88,13 +94,13 @@ func TestGroup_EveryActionIntentAndResultConform(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(GroupActions(), []string{"group.create", "group.describe", "group.delete", "membership.join", "membership.leave"}) {
+	if !slices.Equal(GroupActions(), []string{"group.create", "group.describe", "group.delete", "group.read", "membership.join", "membership.leave"}) {
 		t.Errorf("GroupActions() = %v", GroupActions())
 	}
 }
 
 func TestGroup_PhaseIsRequiredAndClosed(t *testing.T) {
-	for _, a := range GroupActions() {
+	for _, a := range groupActionsV25() {
 		if got := Check(WriterAction, without(groupRec(a, RecordPhaseResult, OutcomeSuccess), KeyRecordPhase, KeyRequestID)); !has(got, vio(KeyRecordPhase, ReasonMissing)) {
 			t.Errorf("%s, no phase: %v", a, got)
 		}
@@ -112,7 +118,7 @@ func TestGroup_PhaseIsRequiredAndClosed(t *testing.T) {
 }
 
 func TestGroup_OutcomeFollowsThePhase(t *testing.T) {
-	for _, a := range GroupActions() {
+	for _, a := range groupActionsV25() {
 		// an intent has no outcome
 		if got := Check(WriterAction, with(groupRec(a, RecordPhaseIntent, ""), attribute.String(KeyOutcome, OutcomeSuccess), attribute.String(KeyLegacyOutcome, OutcomeSuccess))); !has(got, vio(KeyOutcome, ReasonUnexpected)) {
 			t.Errorf("%s: an intent with an outcome: %v", a, got)
@@ -185,7 +191,7 @@ func TestGroup_TheGroupIsRequiredExceptOnAnEarlyRefusal(t *testing.T) {
 	if !slices.Equal(early, []string{"not_administrator", "human_required", "group_names_not_full", "step_up_required", "origin_not_allowed"}) {
 		t.Fatalf("ReasonsExcusingGroup() = %v", early)
 	}
-	for _, a := range GroupActions() {
+	for _, a := range groupActionsV25() {
 		base := groupRec(a, RecordPhaseResult, OutcomeSuccess)
 		if got := Check(WriterAction, without(base, KeyMembershipGroup)); !has(got, vio(KeyMembershipGroup, ReasonMissing)) {
 			t.Errorf("%s, no group: %v", a, got)
@@ -338,7 +344,7 @@ func TestGroup_MemberCountOnGroupDelete(t *testing.T) {
 }
 
 func TestGroup_SelfChangeIsAllowedOnMembershipOnly(t *testing.T) {
-	for _, a := range GroupActions() {
+	for _, a := range groupActionsV25() {
 		rec := with(groupRec(a, RecordPhaseResult, OutcomeSuccess), attribute.String(KeyAffectedUser, "alice"))
 		got := Check(WriterAction, rec)
 		self := has(got, vio(KeyAffectedUser, ReasonAffectedUserIsActor))
@@ -636,7 +642,7 @@ func TestRecordKey_FromAnEventAndFromARecord(t *testing.T) {
 // (they were known) is valid: the rules excuse them, they do not forbid them.
 func TestGroup_EarlyRefusalMayCarryWhatIsKnown(t *testing.T) {
 	for _, r := range ReasonsExcusingGroup() {
-		for _, a := range GroupActions() {
+		for _, a := range groupActionsV25() {
 			rec := refused(groupRec(a, RecordPhaseResult, ""), r) // carries the group, the id, the count
 			if got := Check(WriterAction, rec); len(got) != 0 {
 				t.Errorf("%s refused %s, with everything it knows: %v", a, r, got)
