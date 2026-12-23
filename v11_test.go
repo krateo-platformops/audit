@@ -72,6 +72,13 @@ var formatCases = map[string][]struct {
 		{"name@example.com", false},
 	},
 	// v0.12.0 (audit#22).
+	// v0.30.0: the day of the nightly comparison.
+	FormatISODay: {
+		{"2026-12-23", true}, {"2026-01-01", true}, {"2026-12-31", true}, {"2024-02-29", true},
+		{"2026-13-01", false}, {"2026-00-10", false}, {"2026-12-32", false}, {"2026-12-00", false},
+		{"2026-1-1", false}, {"26-12-23", false}, {"2026/12/23", false}, {"2026-12-23T00:00:00Z", false},
+		{"2026-12-23\n", false}, {" 2026-12-23", false}, {"", false},
+	},
 	// v0.19.0: the opaque key of a stored session recording.
 	FormatPAMObjectKey: {
 		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast", true},

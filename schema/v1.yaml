@@ -305,19 +305,21 @@ conditions:
     go: CondGroupAction
     description: >-
       krateo.action is group.create, group.describe, group.delete,
-      membership.join or membership.leave: the record is of a group being
-      created, described anew or deleted, or of a person added to one or
-      removed from one.
+      group.read, membership.join or membership.leave: the record is of a
+      group being created, described anew, deleted or read (a refused read,
+      v0.30.0), or of a person added to one or removed from one.
   - id: group_delete
     go: CondGroupDelete
     description: krateo.action is group.delete.
   - id: group_known
     go: CondGroupKnown
     description: >-
-      The record is of a group action (group_action) and is not a refusal
-      made before the group could be named: krateo.audit.denial_reason is not
-      not_administrator, human_required, group_names_not_full,
-      step_up_required or origin_not_allowed.
+      The record is of a group action (group_action) other than group.read
+      and is not a refusal made before the group could be named:
+      krateo.audit.denial_reason is not not_administrator, human_required,
+      group_names_not_full, step_up_required or origin_not_allowed. A
+      group.read names the group when it is known (a listing names none) and
+      is never required to.
   - id: person_known
     go: CondPersonKnown
     description: >-
@@ -333,6 +335,18 @@ conditions:
       krateo.action is group.delete and krateo.audit.outcome is not denied
       (an intent has no outcome): the record is not a refusal, so the number
       of people in the group is known.
+  # v0.30.0.
+  - id: compare_action
+    go: CondCompareAction
+    description: krateo.action is audit.compare.
+  - id: restaction_called
+    go: CondRESTActionCalled
+    description: >-
+      krateo.restaction.name is present: the controller's record is of a call
+      to a RESTAction, which did the writing in stages of its own. The
+      controller sent its request to snowplow and not to the endpoint, so
+      krateo.audit.verb is not required and server.address, when present, is
+      snowplow's.
   - id: phase_present
     go: CondPhasePresent
     description: krateo.audit.record_phase is present.
@@ -343,7 +357,8 @@ conditions:
       intent (an intent is written before the change and has no outcome), or
       krateo.audit.outcome is unknown and the phase is not result (unknown
       says that the call was sent and no answer came, which only a result
-      can say).
+      can say), or krateo.action is group.read (v0.30.0) and the outcome is
+      not denied (a successful read is not recorded, on purpose).
   # v0.26.0: refused sign-ins (authn#254).
   - id: caller_known
     go: CondCallerKnown
@@ -760,6 +775,15 @@ formats:
       a lowercase provider token: 1 to 63 of `[a-z0-9-]`, starting with a
       letter. A format, not a vocabulary: the writer chooses the token, and
       the schema does not list the providers. Never free text.
+  # v0.30.0.
+  - id: iso_day
+    go: ISODay
+    pattern: '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+    description: >-
+      a calendar day written YYYY-MM-DD: four digits, a month 01 to 12 and a
+      day 01 to 31. A format, not a calendar: it does not say that the day
+      exists in that month, and it names no time zone, so the writer says
+      which zone its day is in (UTC for audit.compare).
   # v0.26.0.
   - id: policy_code
     go: PolicyCode
@@ -1099,7 +1123,7 @@ populations:
     who: identity-lifecycle's reader of the identity provider's events (idp.*)
   - scope: github.com/krateo-platformops/identity-lifecycle/audit/action
     writer: action
-    who: identity-lifecycle's group service (group.create, group.describe, group.delete, membership.join, membership.leave)
+    who: identity-lifecycle's group service (group.create, group.describe, group.delete, group.read, membership.join, membership.leave)
   # v0.14.0 (oasgen-provider#543).
   - scope: github.com/krateo-platformops/oasgen-provider/audit
     writer: controller
@@ -1825,7 +1849,7 @@ keys:
       request: {level: required, markable: true}
       gateway: {level: required, markable: true}
       action: {level: required, markable: true}
-      controller: {level: required, markable: true}
+      controller: {level: required, markable: true, not_when: restaction_called}
       pam: {level: required, not_when: pam_verb_contradicts_record}
       identity_provider: not_applicable
 
@@ -1911,7 +1935,8 @@ keys:
       result, so the change may or may not have happened. A record whose phase
       is intent has no outcome (it is written before the change), and a
       result has one; Check reports an outcome on an intent, and unknown on
-      any record that is not a result, as unexpected.
+      any record that is not a result, as unexpected. On group.read (v0.30.0)
+      only denied is written: a successful read is not recorded, on purpose.
     writers:
       request: {level: required, not_when: outcome_phase_conflict}
       gateway: {level: required, not_when: outcome_phase_conflict}
@@ -3259,12 +3284,15 @@ keys:
     go: RESTActionNamespace
     type: string
     semconv: none
-    description: The namespace of the RESTAction whose stage performed the action.
+    description: >-
+      The namespace of the RESTAction whose stage performed the action. The
+      controller writer (v0.30.0) writes it on the record of a write it
+      delegated to a RESTAction, beside krateo.restaction.name.
     writers:
       request: {level: conditional, when: a RESTAction stage record}
       gateway: not_applicable
       action: not_applicable
-      controller: not_applicable
+      controller: optional
       pam: not_applicable
       identity_provider: not_applicable
 
@@ -3272,12 +3300,19 @@ keys:
     go: RESTActionName
     type: string
     semconv: none
-    description: The name of the RESTAction whose stage performed the action.
+    description: >-
+      The name of the RESTAction whose stage performed the action. The
+      controller writer (v0.30.0) writes it on the record of a write it
+      delegated to a RESTAction, which it called through snowplow: the
+      record then says the RESTAction was called, and snowplow records each
+      stage that wrote. Its presence is the condition restaction_called: the
+      verb is not required, and server.address, when present, is snowplow's.
+      The outcome is failure as soon as snowplow lists one failed stage.
     writers:
       request: {level: conditional, when: a RESTAction stage record}
       gateway: not_applicable
       action: not_applicable
-      controller: not_applicable
+      controller: optional
       pam: not_applicable
       identity_provider: not_applicable
 
@@ -3290,6 +3325,106 @@ keys:
       request: {level: conditional, when: a RESTAction stage record}
       gateway: not_applicable
       action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  # --- v0.30.0: the nightly comparison of two sources of sign-ins ----------
+  # One record a day, also when all is well, so that a missing daily result is
+  # itself visible. Numbers and the day only: no name, no address, no id.
+  - name: krateo.audit.compare.day
+    go: CompareDay
+    type: string
+    semconv: none
+    format: iso_day
+    only_when: compare_action
+    description: >-
+      The day the comparison covered, YYYY-MM-DD, in UTC. Required on
+      audit.compare; refused anywhere else.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare, check: compare_action}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.count_a
+    go: CompareCountA
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: compare_action
+    description: >-
+      How many events the first source (the identity provider) holds for the day, of the types that must have a record. Required on audit.compare; 0 or more.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare, check: compare_action}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.count_b
+    go: CompareCountB
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: compare_action
+    description: >-
+      How many of those events the audit table holds, found by the event id each record carries. Required on audit.compare; 0 or more.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare, check: compare_action}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.fetched_again
+    go: CompareFetchedAgain
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: compare_action
+    description: >-
+      How many events missing from the audit table were fetched again. Required on audit.compare; 0 or more.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare, check: compare_action}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.still_missing
+    go: CompareStillMissing
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: compare_action
+    description: >-
+      How many events are still missing after fetching again. Required on audit.compare; 0 or more. A value above 0 is the alert, not a failure of the comparison: the record is a success.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: {level: conditional, when: the action is audit.compare, check: compare_action}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.compare.reported_extra
+    go: CompareReportedExtra
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: compare_action
+    description: >-
+      How many events the audit table holds that the first source no longer has. They are never deleted, only reported. Optional on audit.compare; 0 or more.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: optional
       controller: not_applicable
       pam: not_applicable
       identity_provider: not_applicable
@@ -3568,7 +3703,7 @@ keys:
     writers:
       request: not_applicable
       gateway: not_applicable
-      action: {level: conditional, when: the action is one of the group actions, check: group_action, actions: {group.create: [intent, result], group.describe: [intent, result], group.delete: [intent, result], membership.join: [intent, result], membership.leave: [intent, result]}}
+      action: {level: conditional, when: the action is one of the group actions, check: group_action, actions: {group.create: [intent, result], group.describe: [intent, result], group.delete: [intent, result], group.read: [result], membership.join: [intent, result], membership.leave: [intent, result]}}
       controller: {level: optional, values: [intent, result]}
       pam: {level: required, actions: {pam.request: [request], pam.stream: [open, close], pam.replay: [request]}, not_when: pam_denied_close}
       identity_provider: not_applicable

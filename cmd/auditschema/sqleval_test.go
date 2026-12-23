@@ -444,6 +444,14 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 	for _, v := range audit.GroupActions() {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, v)})
 	}
+	// v0.30.0: the comparison, a refused and a successful group read, and a RESTAction named.
+	rows = append(rows,
+		[]attribute.KeyValue{s(audit.KeyAction, audit.ActionAuditCompare)},
+		[]attribute.KeyValue{s(audit.KeyAction, audit.ActionGroupRead), s(audit.KeyOutcome, audit.OutcomeDenied)},
+		[]attribute.KeyValue{s(audit.KeyAction, audit.ActionGroupRead), s(audit.KeyOutcome, audit.OutcomeSuccess)},
+		[]attribute.KeyValue{s(audit.KeyAction, audit.ActionGroupRead)},
+		[]attribute.KeyValue{s(audit.KeyRESTActionName, "example-restaction")},
+		[]attribute.KeyValue{s(audit.KeyRESTActionName, "example-restaction"), s(audit.KeyRESTActionNamespace, "example-ns")})
 	for _, v := range audit.ReasonsExcusingPerson() {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyDenialReason, v)},
 			[]attribute.KeyValue{s(audit.KeyAction, audit.ActionGroupDelete), s(audit.KeyDenialReason, v)},

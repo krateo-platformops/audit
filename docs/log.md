@@ -9,6 +9,31 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-23**: v0.30.0 (in preparation, not tagged). Everything is additive:
+  every record valid in v0.29.0 stays valid with the same result (the
+  compatibility corpus draws no key and no action of this release).
+  - **A refused read of a group.** `group.read` (action writer,
+    `audit.ActionGroupRead`, the sixth of `audit.GroupActions()`): only a
+    refused read is recorded, one `result`, outcome `denied` (Check reports any
+    other outcome), with a denial reason of the group changes; the group is
+    named when known, and a listing names none and is not marked. A successful
+    read is not recorded, on purpose.
+  - **A write delegated to a RESTAction.** The controller writer may now write
+    `krateo.restaction.namespace` and `krateo.restaction.name` (`Event.RESTActionNamespace`,
+    `RESTActionName`). With the name present (the new condition
+    `restaction_called`) `krateo.audit.verb` is not required and Emit does not
+    mark it; `server.address` is snowplow's; the outcome is failure as soon as
+    snowplow lists one failed stage. A record without the name is as before.
+  - **The nightly comparison.** `audit.compare` (action writer,
+    `audit.ActionAuditCompare`) with `krateo.audit.compare.day` (new format
+    `iso_day`), `count_a`, `count_b`, `fetched_again`, `still_missing` and
+    optionally `reported_extra`; numbers and the day only. Retention class is
+    decided where records are stored.
+  - **Corrected texts.** `helm.uninstall` is the deletion of a release's
+    objects, by helm or by the controller before it. docs/usage.md says that a
+    repeated 409 is counted, not recorded.
+  - **A stated gap.** docs/coverage.md names that a generated controller's
+    record carries no `krateo.audit.preview`, and the way round.
 - **2026-12-23**: v0.29.0 (in preparation, not tagged). Everything is additive:
   every record valid in v0.28.0 stays valid with the same result (the
   compatibility corpus draws no key and no action of this release).

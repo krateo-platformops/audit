@@ -1303,7 +1303,8 @@ Emitter writes in three cases, listed last.
   nothing in a record's attributes says which scope it came from.
 
 - **Group actions (action writer).** `audit.GroupActions()`: `group.create`,
-  `group.describe`, `group.delete`, `membership.join`, `membership.leave`.
+  `group.describe` (the change of a group's description), `group.delete`,
+  `group.read` (v0.30.0, below), `membership.join`, `membership.leave`.
   Every one carries `krateo.audit.record_phase`, `krateo.audit.request_id`,
   `krateo.audit.membership.group` (a full path, with the leading slash) and
   the identity provider in `server.address`. No Kubernetes object is named.
@@ -1339,6 +1340,14 @@ Emitter writes in three cases, listed last.
   written when known (`audit.ReasonsExcusingPerson()` is the five and
   `group_protected`). Every other reason names the group and, on a membership
   action, the person.
+- **A refused read (`group.read`, v0.30.0).** Only a refused read is
+  recorded; a successful read of a group's people is not, on purpose. The
+  record is one `result` (no intent), outcome `denied` (Check reports any
+  other outcome on `group.read`), with a denial reason of the group changes
+  and the group when it is known: a listing names none and is not marked.
+  Write every refusal, and keep at most 10 records per person, group and hour,
+  then a log line without names. That limit is counted per replica of the
+  service, not across them.
 - **Record key.** `audit.RecordKey(requestID, phase, action, affectedUserUID)`
   (or `Event.RecordKey()`, or `audit.RecordKeyOf(attrs)` on a record read
   back) is the key of one record of a change: use it for the exporter's
@@ -1414,6 +1423,11 @@ result record only, as before.
 | (no class) | a rule of ours forbids it and nothing was sent: no `error.type`; `Outcome` `denied` plus `DenialReason` |
 | `_OTHER` | any other cause |
 
+**A repeated 409.** A write refused with 409 that the writer repeats is counted,
+not recorded. Every other refusal and every no-answer is recorded. When the
+attempts end without success, one `failure` record says so. The counting is the
+writer's: the library has no rule for it.
+
 The key is optional. It goes only with `Outcome` `failure` or `unknown` (an
 `unknown` outcome with `no_answer` is the natural pair, but the schema does not
 force it), never with `success` or `denied`: a refusal by the writer itself is
@@ -1430,6 +1444,31 @@ written only with outcome `failure` (a link used, expired or garbled): a provide
 not store a link that worked, and what was done with it shows in the
 credential and address events. This is a note and no rule: `success` stays
 allowed.
+
+## Adopting v0.30.0
+
+Everything is additive: every record valid in v0.29.0 stays valid with the same
+result.
+
+- **`group.read`** (action writer): a refused read of a group, outcome `denied`
+  only, phase `result`, with a denial reason of the group changes (see "Group
+  actions").
+- **A write delegated to a RESTAction** (controller writer). The controller
+  called snowplow, not the endpoint, so set `RESTActionNamespace` and
+  `RESTActionName`: with the name present `krateo.audit.verb` is not required
+  and is not marked, and `server.address`, when you write it, is snowplow's.
+  The outcome is `failure` as soon as snowplow lists one failed stage; the
+  message says the RESTAction was called, never that an external write
+  succeeded. snowplow records each stage that wrote, as `restaction`. A record
+  without the name stays as it was.
+- **`audit.compare`** (action writer): the nightly comparison, one record a
+  day, with `CompareDay` (`YYYY-MM-DD`, UTC) and the counts. Outcome `success`
+  when the comparison ran, whatever it found; verb `get`. A count of events
+  still missing above 0 is for an alert, not a failure of the comparison. The
+  retention class is decided where records are stored.
+- **Texts.** `helm.uninstall` is the deletion of a release's objects, by helm or
+  by the controller before it. `group.describe` is the change of a group's
+  description (corrected in v0.29.0).
 
 ## Adopting v0.29.0
 

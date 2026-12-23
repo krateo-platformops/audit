@@ -115,13 +115,20 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeySessionCredentialsRemoved:   attribute.Int64Value(2),
 	audit.KeySessionCredentialsRemaining: attribute.Int64Value(1),
 	audit.KeySessionIssuedBefore:         attribute.Int64Value(1700000000000000000),
-	audit.KeyAssertedCauseAPIGroup:       attribute.StringValue("example.krateo.io"),
-	audit.KeyAssertedCauseAPIVersion:     attribute.StringValue("v1alpha1"),
-	audit.KeyAssertedCauseResource:       attribute.StringValue("examples"),
-	audit.KeyAssertedCauseNamespace:      attribute.StringValue("example-ns"),
-	audit.KeyAssertedCauseName:           attribute.StringValue("example"),
-	audit.KeyAssertedCauseUID:            attribute.StringValue("00000000-0000-4000-8000-0000000000dd"),
-	audit.KeyAssertedCauseGeneration:     attribute.Int64Value(3),
+	// the nightly comparison (v0.30.0)
+	audit.KeyCompareDay:              attribute.StringValue("2026-12-22"),
+	audit.KeyCompareCountA:           attribute.Int64Value(12),
+	audit.KeyCompareCountB:           attribute.Int64Value(11),
+	audit.KeyCompareFetchedAgain:     attribute.Int64Value(1),
+	audit.KeyCompareStillMissing:     attribute.Int64Value(0),
+	audit.KeyCompareReportedExtra:    attribute.Int64Value(0),
+	audit.KeyAssertedCauseAPIGroup:   attribute.StringValue("example.krateo.io"),
+	audit.KeyAssertedCauseAPIVersion: attribute.StringValue("v1alpha1"),
+	audit.KeyAssertedCauseResource:   attribute.StringValue("examples"),
+	audit.KeyAssertedCauseNamespace:  attribute.StringValue("example-ns"),
+	audit.KeyAssertedCauseName:       attribute.StringValue("example"),
+	audit.KeyAssertedCauseUID:        attribute.StringValue("00000000-0000-4000-8000-0000000000dd"),
+	audit.KeyAssertedCauseGeneration: attribute.Int64Value(3),
 	// the identity provider's events (v0.27.0).
 	audit.KeySourceEventID:                attribute.StringValue("0a08bb91-090b-411f-95a0-45b6061bccc4"),
 	audit.KeySourceEventType:              attribute.StringValue("EXAMPLE_EVENT"),
@@ -535,6 +542,22 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		)
 	}
 	if w == audit.WriterAction {
+		// v0.30.0: the nightly comparison, each required key present and missing, and a refused read.
+		cmp := setKey(rich, s(audit.KeyAction, audit.ActionAuditCompare), s(audit.KeyOutcome, audit.OutcomeSuccess))
+		dropOne := func(attrs []attribute.KeyValue, key string) []attribute.KeyValue {
+			return dropKeys(attrs, func(k string) bool { return k == key })
+		}
+		rows = append(rows, fixtureRow{"a comparison", cmp})
+		for _, k := range []string{audit.KeyCompareDay, audit.KeyCompareCountA, audit.KeyCompareCountB, audit.KeyCompareFetchedAgain, audit.KeyCompareStillMissing, audit.KeyCompareReportedExtra} {
+			rows = append(rows, fixtureRow{"a comparison without " + k, dropOne(cmp, k)})
+		}
+		read := setKey(rich, s(audit.KeyAction, audit.ActionGroupRead), s(audit.KeyRecordPhase, audit.RecordPhaseResult))
+		rows = append(rows,
+			fixtureRow{"a group read refused", setKey(read, s(audit.KeyOutcome, audit.OutcomeDenied))},
+			fixtureRow{"a group read, success", setKey(read, s(audit.KeyOutcome, audit.OutcomeSuccess))},
+			fixtureRow{"a group read refused, no group", dropOne(setKey(read, s(audit.KeyOutcome, audit.OutcomeDenied)), audit.KeyMembershipGroup)})
+	}
+	if w == audit.WriterAction {
 		// v0.28.0: error.type, as for the controller writer.
 		failed := dropKeys(setKey(rich, s(audit.KeyOutcome, audit.OutcomeFailure)), func(k string) bool { return k == audit.KeyDenialReason })
 		rows = append(rows,
@@ -555,6 +578,14 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"a stream's close with error.type", setKey(req, s(audit.KeyRecordPhase, audit.RecordPhaseClose), s(audit.KeyErrorType, audit.ErrorTypeNoAnswer))},
 			fixtureRow{"a request success with error.type", setKey(req, s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyErrorType, audit.ErrorTypeTransport))},
 		)
+	}
+	if w == audit.WriterController {
+		// v0.30.0: a write delegated to a RESTAction names it, and then needs no verb. The rich row names one, so
+		// the verb is excused there; these rows drop the verb with and without the name.
+		noVerb := dropKeys(rich, func(k string) bool { return k == audit.KeyVerb })
+		rows = append(rows,
+			fixtureRow{"a delegated write, no verb", noVerb},
+			fixtureRow{"a write, no RESTAction, no verb", dropKeys(noVerb, func(k string) bool { return k == audit.KeyRESTActionName || k == audit.KeyRESTActionNamespace })})
 	}
 	if w == audit.WriterController {
 		// v0.23.0: the CRM provider is allowed on the CRM actions only. The rich

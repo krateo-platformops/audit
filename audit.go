@@ -290,6 +290,20 @@ type Event struct {
 	// nanoseconds since the Unix epoch. Zero omits it. Only on
 	// ActionAuthnSessionEnd, optional.
 	SessionIssuedBefore time.Time
+	// CompareDay is the day an ActionAuditCompare record covers
+	// (krateo.audit.compare.day, v0.30.0): YYYY-MM-DD in UTC (format iso_day).
+	// Only on ActionAuditCompare, where it is required; Emit leaves it out
+	// anywhere else and when it is not of that form.
+	CompareDay string
+	// CompareCountA is how many events the first source holds for the day,
+	// CompareCountB how many of them the audit table holds, CompareFetchedAgain
+	// how many that were missing were fetched again, CompareStillMissing how
+	// many are still missing after that, and CompareReportedExtra (optional) how
+	// many the audit table holds that the first source no longer has
+	// (krateo.audit.compare.*, v0.30.0). A nil pointer is "not stated"; a
+	// pointer to 0 is written, because 0 is the answer of a good day. Only on
+	// ActionAuditCompare; a negative count is left out.
+	CompareCountA, CompareCountB, CompareFetchedAgain, CompareStillMissing, CompareReportedExtra *int64
 	// AssertedCause is what the caller of ActionAuthnSessionEnd or
 	// ActionAuthnSessionUnblock said caused the call
 	// (krateo.audit.asserted.cause_ref.*, v0.29.0), exactly as the caller
@@ -744,6 +758,10 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// Ending a sign-in (v0.29.0) is the request writer's: any other declared writer has none of these keys.
 		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return sessionKeys[string(kv.Key)] })
 	}
+	if e.writer != WriterAction && e.writer != "" {
+		// The comparison (v0.30.0) is the action writer's: any other declared writer has none of these keys.
+		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return compareKeys[string(kv.Key)] })
+	}
 	if e.writer == WriterIdentityProvider {
 		// The provider's event was no request of ours: it has no trace and no
 		// session, and Emit adds neither.
@@ -1070,6 +1088,20 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 		}
 		if !ev.SessionIssuedBefore.IsZero() {
 			attrs = append(attrs, attribute.Int64(KeySessionIssuedBefore, ev.SessionIssuedBefore.UnixNano()))
+		}
+	}
+	if ev.Action == ActionAuditCompare {
+		if ValidISODay(ev.CompareDay) {
+			add(KeyCompareDay, ev.CompareDay)
+		}
+		for _, c := range []struct {
+			k string
+			v *int64
+		}{{KeyCompareCountA, ev.CompareCountA}, {KeyCompareCountB, ev.CompareCountB}, {KeyCompareFetchedAgain, ev.CompareFetchedAgain},
+			{KeyCompareStillMissing, ev.CompareStillMissing}, {KeyCompareReportedExtra, ev.CompareReportedExtra}} {
+			if c.v != nil && *c.v >= 0 {
+				attrs = append(attrs, attribute.Int64(c.k, *c.v))
+			}
 		}
 	}
 	if ev.Preview != PreviewUnknown {

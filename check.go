@@ -467,7 +467,12 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondGroupDelete:
 		return actionIs(present, ActionGroupDelete), true
 	case CondGroupKnown:
-		return actionIs(present, groupActions...) && !refusedBeforeKnown(present), true
+		return actionIs(present, groupActions...) && !actionIs(present, ActionGroupRead) && !refusedBeforeKnown(present), true
+	case CondCompareAction:
+		return actionIs(present, ActionAuditCompare), true
+	case CondRESTActionCalled:
+		_, ok := present.Get(KeyRESTActionName)
+		return ok, true
 	case CondPersonKnown:
 		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave) && !excusesPerson(present), true
 	case CondGroupDeleteCounted:
