@@ -30,11 +30,14 @@ Build one `Emitter` at startup from the process `LoggerProvider` and inject it.
 A nil `*Emitter`, or one built with a nil logger, is a no-op, so a component
 with OTLP logs switched off needs no guard at each call site.
 
-**Build it with `audit.WithWriter`.** A key that belongs to one writer's rules
-(`error.type`, `krateo.audit.reserved_for.claim`, the keys of ending a sign-in
-from v0.29.0, and others) is written only by an Emitter that names its writer.
-An Emitter built without it drops every such key without a word, and the record
-still conforms, so nothing fails. The test that catches it is
+**Build it with `audit.WithWriter`.** An Emitter built without it still writes
+most keys, but four things differ, and none of them fails: it leaves out
+`error.type` (only the controller, action and pam writers have a list of values);
+it writes no `dry_run=false` and mints no request id for a record with a phase;
+it marks a gap only when every writer class that can write the key would have to,
+so a record can look complete when it is not. An Emitter that names another
+*declared* writer drops the keys of ending a sign-in (v0.29.0), which are the
+request writer's. The test that catches a key left out is
 `audittest.AssertNothingLeftOut` (see "Testing a writer").
 
 ## When to emit
@@ -1439,7 +1442,7 @@ three denial reasons, one for the controller writer, and a test helper.
 `audit.ActionAuthnSessionUnblock` (`authn.session.unblock`;
 `audit.SessionActions()` lists both). The actor is the service that called
 authn, never the person: the person is `Event.AffectedUser`
-(`krateo.audit.affected_user.name`), required on both actions on every outcome.
+(`krateo.audit.affected_user.name`), required on both actions with outcome `success`; on a denied or failed record it is optional, written when known and never a placeholder (the caller may not be mapped, the body may be unreadable or have no username).
 
 | Event field | Key | Rule |
 |---|---|---|
@@ -1492,8 +1495,8 @@ always meant: the request could not be formed, no rule forbade it.
 `audittest.AssertNothingLeftOut(t, ev, rec)` compares the keys the fields set on
 `ev` ask for (`audit.KeysAskedFor`) with the record and fails, naming each key
 that is missing and never a value. `audittest.AllowOmitted(keys...)` accepts a
-key left out on purpose. It catches an Emitter built without `WithWriter` and a
-value set where the writer, the action or the outcome do not allow it. Run it
+key left out on purpose. It catches `error.type` on an Emitter built without
+`WithWriter`, the keys of another declared writer, and a value set where the writer, the action or the outcome do not allow it. Run it
 beside `AssertConformant`, which cannot see a key that was never written.
 
 ## Testing a writer
@@ -1515,7 +1518,7 @@ audittest.AssertEnumsDetected(t, audit.WriterController, r)
 `AssertConformant` cannot see a key that Emit never wrote: a record without an
 optional key conforms. Add `audittest.AssertNothingLeftOut(t, ev, r)` with the
 `Event` you emitted (v0.29.0): it fails, naming the key, when a field you set is
-not on the record, which is what an Emitter built without `WithWriter`, a key
+not on the record, which is what `error.type` on an Emitter built without `WithWriter`, a key
 set on the wrong action and a value of the wrong outcome all do. A key you set
 on purpose where it is not allowed is accepted with `audittest.AllowOmitted`.
 

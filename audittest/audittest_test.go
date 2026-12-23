@@ -481,7 +481,7 @@ func TestAssertNothingLeftOut(t *testing.T) {
 	if msgs := failures(t, func(tb testing.TB) { audittest.AssertNothingLeftOut(tb, failed, withW.Only(t)) }); len(msgs) != 0 {
 		t.Errorf("an emitter with its writer: %q", msgs)
 	}
-	// without it every writer-bound key is silently dropped, and the helper says which
+	// without it error.type is silently left out (no writer, no list of values), and the helper says so
 	noW := emit()
 	msgs := failures(t, func(tb testing.TB) { audittest.AssertNothingLeftOut(tb, failed, noW.Only(t)) })
 	if len(msgs) != 1 || !strings.Contains(msgs[0], audit.KeyErrorType) || !strings.Contains(msgs[0], "audit.WithWriter") {

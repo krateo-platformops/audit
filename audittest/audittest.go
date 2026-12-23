@@ -124,7 +124,8 @@ func AllowOmitted(keys ...string) Option {
 // Emit leaves a key out without a word when its value is not valid or when the
 // emitter's writer, the record's action or its outcome do not fit it (error.type
 // on a success, reserved_for.claim on another action), and an Emitter built
-// WITHOUT audit.WithWriter drops every key bound to a writer: the record still
+// WITHOUT audit.WithWriter leaves out error.type (no writer has a list of values
+// for it) and keys of another declared writer are dropped: the record still
 // conforms, so AssertConformant stays silent. This one compares the keys ev asks
 // for (audit.KeysAskedFor) with the record and names each missing key, never a
 // value. A key left out on purpose is accepted with AllowOmitted.

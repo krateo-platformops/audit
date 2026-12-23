@@ -279,7 +279,7 @@ func TestV29_EachRuleHasABadRecord(t *testing.T) {
 		{"the good ones: refused", refused, nil},
 		{"end without the person", without(end, KeyAffectedUser), []Violation{v(KeyAffectedUser, ReasonMissing)}},
 		{"unblock without the person", without(unblock, KeyAffectedUser), []Violation{v(KeyAffectedUser, ReasonMissing)}},
-		{"refused without the person", without(refused, KeyAffectedUser), []Violation{v(KeyAffectedUser, ReasonMissing)}},
+		{"refused without the person: written when known", without(refused, KeyAffectedUser), nil},
 		{"end without signin_blocked", without(end, KeySessionSigninBlocked), []Violation{v(KeySessionSigninBlocked, ReasonMissing)}},
 		{"end without credentials_removed", without(end, KeySessionCredentialsRemoved), []Violation{v(KeySessionCredentialsRemoved, ReasonMissing)}},
 		{"removed some, without the claim", without(end, KeyAffectedUserClaim), []Violation{v(KeyAffectedUserClaim, ReasonMissing)}},
@@ -525,5 +525,43 @@ func TestV29_KeysAskedFor(t *testing.T) {
 	// a pointer to false or to 0 asks for its key: both are written
 	if got := KeysAskedFor(Event{SessionSigninBlocked: ptrBool(false)}); !slices.Equal(got, []string{KeySessionSigninBlocked}) {
 		t.Errorf("a *bool false asks for %v", got)
+	}
+}
+
+// The person's name is required only with outcome success (v0.29.0): a denied
+// or failed record without it conforms and carries no mark; a success without
+// it is reported; a denied record with it conforms.
+func TestV29_PersonNameRequiredOnlyOnSuccess(t *testing.T) {
+	for _, action := range SessionActions() {
+		for _, c := range []struct {
+			outcome string
+			named   bool
+			report  bool
+		}{
+			{OutcomeDenied, false, false}, {OutcomeFailure, false, false}, {OutcomeDenied, true, false},
+			{OutcomeFailure, true, false}, {OutcomeSuccess, true, false}, {OutcomeSuccess, false, true},
+		} {
+			ev := sessionEvent(action, c.outcome)
+			if c.outcome == OutcomeDenied {
+				ev.DenialReason = DenialReasonSessionEndNotAllowed
+			}
+			if !c.named {
+				ev.AffectedUser = ""
+			}
+			got, _ := emitSessionErr(t, ev)
+			_, marked := got[KeyIncomplete]
+			var bad []Violation
+			for _, v := range Check(WriterRequest, kvs(got)) {
+				if v.Key == KeyAffectedUser {
+					bad = append(bad, v)
+				}
+			}
+			if c.report != (len(bad) > 0) {
+				t.Errorf("%s %s named=%v: violations on the name %v, want reported=%v", action, c.outcome, c.named, bad, c.report)
+			}
+			if !c.report && marked {
+				t.Errorf("%s %s named=%v: the record is marked incomplete (%v)", action, c.outcome, c.named, got[KeyIncomplete])
+			}
+		}
 	}
 }

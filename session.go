@@ -24,7 +24,7 @@ const ActionAuthnDelegate = "authn.delegate"
 var sessionActions = []string{ActionAuthnSessionEnd, ActionAuthnSessionUnblock}
 
 // SessionActions returns authn.session.end and authn.session.unblock (v0.29.0):
-// the actions that name the person in krateo.audit.affected_user.name (required)
+// the actions that name the person in krateo.audit.affected_user.name (required with outcome success, otherwise written when known)
 // and may carry krateo.audit.affected_user.claim, the asserted cause
 // (krateo.audit.asserted.cause_ref.*) and the denial reason
 // session_end_not_allowed.

@@ -264,7 +264,7 @@ type Event struct {
 	// format identity_claim (ValidIdentityClaim): otherwise, or when malformed,
 	// Emit leaves it out. Required on an ActionAuthnSessionEnd with Outcome
 	// success when SessionCredentialsRemoved is at least 1; Check then reports it
-	// missing. The person's name is AffectedUser, required on both actions.
+	// missing. The person's name is AffectedUser, required on both actions with Outcome success and otherwise written when known, never a placeholder.
 	AffectedUserClaim string
 	// SessionSigninBlocked says whether ending the sign-in also blocked the
 	// person from signing in again (krateo.audit.session.signin_blocked,

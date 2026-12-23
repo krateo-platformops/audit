@@ -100,6 +100,7 @@ var conditionSQL = map[audit.Condition]string{
 		" OR " + attr(audit.KeyDenialReason) + " IN " + inList(nameReasons()) + "))",
 	audit.CondNoChangeAllowed:     "(" + attr(audit.KeyAction) + " IN " + inList(audit.NoChangeActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondSessionAction:       "(" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + ")",
+	audit.CondSessionSucceeded:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondSessionEnd:          "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + ")",
 	audit.CondSessionEndSucceeded: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondSessionEndCounted:   "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeSuccess) + ", " + lit(audit.OutcomeFailure) + "))",

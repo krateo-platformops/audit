@@ -16,7 +16,7 @@ timestamp: 2026-12-22T00:00:00Z
     `authn.session.end` and `authn.session.unblock` (`audit.SessionActions()`).
     The actor is the service that called authn; the person is
     `krateo.audit.affected_user.name`, now allowed on these actions (the new
-    condition `affected_user_named`) and required on both, on every outcome.
+    condition `affected_user_named`) and required with outcome success only; on a denied or failed record it is optional, written when known, never a placeholder (new condition `session_succeeded`).
     New keys: `krateo.audit.affected_user.claim` (format `identity_claim`,
     required on an end with success when `credentials_removed` is at least 1),
     `krateo.audit.session.signin_blocked` (bool, required on an end with
@@ -58,7 +58,9 @@ timestamp: 2026-12-22T00:00:00Z
     `audit.KeysAskedFor`) fails when a field set on an `Event` is not on the
     emitted record, naming the key: Emit leaves a key out when the writer, the
     action or the outcome do not fit it, and an Emitter built without
-    `WithWriter` drops every writer-bound key. A test fails when `Event` gains a
+    `WithWriter` leaves out `error.type` (and marks fewer gaps, writes no
+    `dry_run=false` and mints no request id for a phased record), while the keys
+    of another declared writer are dropped. A test fails when `Event` gains a
     field the key table does not know. docs/usage.md now says at the top that
     `WithWriter` is needed for those keys.
 

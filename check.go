@@ -570,6 +570,8 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return actionIs(present, noChangeActions...) && strOf(present, KeyOutcome) == OutcomeSuccess, true
 	case CondSessionAction:
 		return actionIs(present, sessionActions...), true
+	case CondSessionSucceeded:
+		return actionIs(present, sessionActions...) && strOf(present, KeyOutcome) == OutcomeSuccess, true
 	case CondSessionEnd:
 		return actionIs(present, ActionAuthnSessionEnd), true
 	case CondSessionEndSucceeded:
