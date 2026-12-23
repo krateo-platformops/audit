@@ -1368,7 +1368,7 @@ keys:
       person whose sign-in was ended or unblocked, as stored.
       The actor of those records is the service that called authn.
     writers:
-      request: {level: conditional, when: the action is authn.session.end or authn.session.unblock and the outcome is success (otherwise optional: written when known), check: session_succeeded, only_when: affected_user_named}
+      request: {level: conditional, when: "the action is authn.session.end or authn.session.unblock and the outcome is success (otherwise optional: written when known)", check: session_succeeded, only_when: affected_user_named}
       gateway: not_applicable
       action: optional
       controller: {level: conditional, when: the object is about a user}
