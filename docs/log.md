@@ -25,10 +25,26 @@ timestamp: 2026-12-22T00:00:00Z
     mark it; `server.address` is snowplow's; the outcome is failure as soon as
     snowplow lists one failed stage. A record without the name is as before.
   - **The nightly comparison.** `audit.compare` (action writer,
-    `audit.ActionAuditCompare`) with `krateo.audit.compare.day` (new format
-    `iso_day`), `count_a`, `count_b`, `fetched_again`, `still_missing` and
-    optionally `reported_extra`; numbers and the day only. Retention class is
-    decided where records are stored.
+    `audit.ActionAuditCompare`), one record per realm and source every night:
+    `krateo.audit.compare.day` (new format `iso_day`), `.final`, `.source`
+    (`user_events` or `admin_events`) and the realm
+    (`krateo.audit.identity_provider.realm`, now also the action writer's on
+    this action) always; seven counts (`at_source`, `in_trail`, `fetched_again`,
+    `still_missing`, `only_in_trail`, `refused`, `unknown_type`) when the stream
+    could be compared, with outcome success; or `.not_comparable_reason`
+    (`events_off`, `type_not_enabled`, `retention_too_short`,
+    `source_unreachable`), outcome failure and none of the counts (new
+    condition `compare_comparable`). Closed words and numbers only. The
+    retention class is decided where records are stored.
+  - **An access review decision.** `campaign.decide` (controller writer) with
+    `krateo.audit.review.decision` (keep or revoke) and
+    `krateo.audit.review.decided_by` (person, deadline or person_unattested),
+    both required there; decided_by person requires the actor class human,
+    the other two controller (new conditions `campaign_decide` and
+    `review_actor_mismatch`).
+  - **Marking a namespace.** `access.mark.set` and `access.mark.remove`
+    (controller writer): `krateo.audit.affected_user.name` is required on both
+    (new condition `access_mark`); no new key.
   - **Corrected texts.** `helm.uninstall` is the deletion of a release's
     objects, by helm or by the controller before it. docs/usage.md says that a
     repeated 409 is counted, not recorded.

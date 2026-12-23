@@ -102,8 +102,10 @@ func TestV30_CompareRecord(t *testing.T) {
 	good := func(mod func(*Event)) Event {
 		ev := Event{
 			UserName: "example-compare", ActorClass: ClassController, Action: ActionAuditCompare, Verb: "get", Outcome: OutcomeSuccess,
-			ServerAddress: "idp.example.com", CompareDay: "2026-12-22",
-			CompareCountA: ptrInt(12), CompareCountB: ptrInt(12), CompareFetchedAgain: ptrInt(0), CompareStillMissing: ptrInt(0),
+			ServerAddress: "idp.example.com", CompareDay: "2026-12-22", CompareSource: "user_events", CompareFinal: ptrBool(false),
+			IdentityProvider: IdentityProvider{Realm: "example-realm"},
+			CompareAtSource:  ptrInt(12), CompareInTrail: ptrInt(12), CompareFetchedAgain: ptrInt(0), CompareStillMissing: ptrInt(0),
+			CompareOnlyInTrail: ptrInt(0), CompareRefused: ptrInt(0), CompareUnknownType: ptrInt(0),
 		}
 		if mod != nil {
 			mod(&ev)
@@ -123,48 +125,91 @@ func TestV30_CompareRecord(t *testing.T) {
 		}
 		return false
 	}
-	keys := []string{KeyCompareDay, KeyCompareCountA, KeyCompareCountB, KeyCompareFetchedAgain, KeyCompareStillMissing, KeyCompareReportedExtra}
+	numbers := []string{KeyCompareAtSource, KeyCompareInTrail, KeyCompareFetchedAgain, KeyCompareStillMissing, KeyCompareOnlyInTrail, KeyCompareRefused, KeyCompareUnknownType}
+	always := []string{KeyCompareDay, KeyCompareFinal, KeyCompareSource, KeyIdentityProviderRealm}
+	keys := append(append([]string{KeyCompareNotComparableReason}, always...), numbers...)
+	violations := func(rec []attribute.KeyValue) []Violation { return Check(WriterAction, rec) }
+	// a comparable record: every key, 0 written, a missing one reported, still_missing above 0 conforms
 	got := emit(WriterAction, good(nil))
-	for _, k := range keys[:5] {
+	for _, k := range append(slices.Clone(always), numbers...) {
 		if _, ok := got[k]; !ok {
 			t.Errorf("%s is not on the record", k)
 		}
 	}
+	if _, ok := got[KeyCompareNotComparableReason]; ok {
+		t.Error("a reason on a comparable record")
+	}
 	if v := got[KeyCompareStillMissing]; v.AsInt64() != 0 {
 		t.Errorf("a good day's 0 is not written: %v", v)
 	}
-	if _, ok := got[KeyCompareReportedExtra]; ok {
-		t.Error("reported_extra written though not stated")
+	if v := got[KeyCompareFinal]; v.AsBool() {
+		t.Errorf("final false was written as true")
 	}
-	// left out where it does not belong, and for another declared writer
-	if g := emit(WriterAction, good(func(e *Event) { e.Action = "tool.call" })); any(g, keys) {
-		t.Errorf("on another action: %v", presence(g, keys...))
-	}
-	if g := emit(WriterController, good(nil)); any(g, keys) {
-		t.Errorf("for the controller writer: %v", presence(g, keys...))
-	}
-	// a day that is not a day, a negative count
-	if g := emit(WriterAction, good(func(e *Event) { e.CompareDay = "22-12-2026" })); any(g, keys[:1]) {
-		t.Error("a bad day was written")
-	}
-	if g := emit(WriterAction, good(func(e *Event) { e.CompareCountA = ptrInt(-1) })); any(g, keys[1:2]) {
-		t.Error("a negative count was written")
-	}
-	// each required key missing is reported; the optional one is not
-	rec := kvs(emit(WriterAction, good(func(e *Event) { e.CompareReportedExtra = ptrInt(2) })))
-	if _, ok := attrsOf(rec)[KeyCompareReportedExtra]; !ok {
-		t.Error("reported_extra not written when stated")
-	}
-	for _, k := range keys[:5] {
-		if v := Check(WriterAction, without(rec, k)); !slices.Contains(v, vio(k, ReasonMissing)) {
+	rec := kvs(got)
+	for _, k := range append(slices.Clone(always), numbers...) {
+		if v := violations(without(rec, k)); !slices.Contains(v, vio(k, ReasonMissing)) {
 			t.Errorf("without %s: %v", k, v)
 		}
 	}
-	if v := Check(WriterAction, without(rec, KeyCompareReportedExtra)); slices.ContainsFunc(v, func(x Violation) bool { return x.Key == KeyCompareReportedExtra }) {
-		t.Errorf("reported_extra is required: %v", v)
+	missing := kvs(emit(WriterAction, good(func(e *Event) { e.CompareStillMissing = ptrInt(3) })))
+	if v := violations(missing); slices.ContainsFunc(v, func(x Violation) bool { return x.Key == KeyCompareStillMissing || x.Key == KeyOutcome }) {
+		t.Errorf("still_missing above 0 with a success: %v", v)
+	}
+	if v := violations(with(without(rec, KeyOutcome), attribute.String(KeyOutcome, OutcomeFailure))); !slices.Contains(v, vio(KeyOutcome, ReasonUnexpected)) {
+		t.Errorf("a comparable record with a failure: %v", v)
+	}
+	// a second look is written too
+	if g := emit(WriterAction, good(func(e *Event) { e.CompareFinal = ptrBool(true) })); !g[KeyCompareFinal].AsBool() {
+		t.Error("final true was not written")
+	}
+	// a stream that could not be compared: the reason, the failure, and none of the numbers
+	for _, reason := range []string{"events_off", "type_not_enabled", "retention_too_short", "source_unreachable"} {
+		nc := emit(WriterAction, good(func(e *Event) { e.CompareNotComparableReason = reason; e.Outcome = OutcomeFailure }))
+		if any(nc, numbers) {
+			t.Errorf("%s: a number was written: %v", reason, presence(nc, numbers...))
+		}
+		if nc[KeyCompareNotComparableReason].AsString() != reason {
+			t.Errorf("%s: the reason is not on the record", reason)
+		}
+		if v := violations(kvs(nc)); len(v) != 0 {
+			t.Errorf("%s: %v", reason, v)
+		}
+	}
+	nc := kvs(emit(WriterAction, good(func(e *Event) { e.CompareNotComparableReason = "events_off"; e.Outcome = OutcomeFailure })))
+	for _, k := range numbers {
+		if v := violations(with(nc, attribute.Int64(k, 0))); !slices.Contains(v, vio(k, ReasonUnexpected)) {
+			t.Errorf("a not comparable record with %s: %v", k, v)
+		}
+	}
+	if v := violations(with(without(nc, KeyOutcome), attribute.String(KeyOutcome, OutcomeSuccess))); !slices.Contains(v, vio(KeyOutcome, ReasonUnexpected)) {
+		t.Errorf("a not comparable record with a success: %v", v)
+	}
+	if v := violations(with(nc, attribute.String(KeyCompareNotComparableReason, "other"))); !slices.Contains(v, vio(KeyCompareNotComparableReason, ReasonBadEnum)) {
+		t.Errorf("a reason of another kind: %v", v)
+	}
+	if v := violations(with(rec, attribute.String(KeyCompareSource, "events"))); !slices.Contains(v, vio(KeyCompareSource, ReasonBadEnum)) {
+		t.Errorf("a source of another kind: %v", v)
+	}
+	// no name, address or id: the realm is the identity provider's, and it has the realm format
+	if v := violations(with(rec, attribute.String(KeyIdentityProviderRealm, "a?b"))); !slices.Contains(v, vio(KeyIdentityProviderRealm, ReasonBadFormat)) {
+		t.Errorf("a realm with a query: %v", v)
+	}
+	// left out where it does not belong, and for another declared writer
+	if g := emit(WriterAction, good(func(e *Event) { e.Action = "tool.call" })); any(g, append(slices.Clone(numbers), KeyCompareDay, KeyCompareFinal, KeyCompareSource, KeyCompareNotComparableReason)) {
+		t.Errorf("on another action: %v", presence(g, keys...))
+	}
+	if g := emit(WriterController, good(nil)); any(g, append(slices.Clone(numbers), KeyCompareDay, KeyCompareFinal, KeyCompareSource, KeyCompareNotComparableReason)) {
+		t.Errorf("for the controller writer: %v", presence(g, keys...))
+	}
+	// a day that is not a day, a negative count
+	if g := emit(WriterAction, good(func(e *Event) { e.CompareDay = "22-12-2026" })); any(g, []string{KeyCompareDay}) {
+		t.Error("a bad day was written")
+	}
+	if g := emit(WriterAction, good(func(e *Event) { e.CompareAtSource = ptrInt(-1) })); any(g, []string{KeyCompareAtSource}) {
+		t.Error("a negative count was written")
 	}
 	// on another action, and for another writer
-	if v := Check(WriterAction, with(without(rec, KeyAction), attribute.String(KeyAction, "tool.call"))); !slices.Contains(v, vio(KeyCompareDay, ReasonUnexpected)) {
+	if v := violations(with(without(rec, KeyAction), attribute.String(KeyAction, "tool.call"))); !slices.Contains(v, vio(KeyCompareDay, ReasonUnexpected)) {
 		t.Errorf("the day on another action: %v", v)
 	}
 	if v := Check(WriterController, with(baseRecord(WriterController), attribute.String(KeyCompareDay, "2026-12-22"))); !slices.Contains(v, vio(KeyCompareDay, ReasonNotForWriter)) {
@@ -178,6 +223,94 @@ func TestV30_CompareRecord(t *testing.T) {
 	for _, d := range []string{"", "2026-13-01", "2026-00-10", "2026-12-32", "2026-12-00", "26-12-22", "2026-1-2", "2026-12-22T00:00", " 2026-12-22"} {
 		if ValidISODay(d) {
 			t.Errorf("%q is accepted", d)
+		}
+	}
+}
+
+func TestV30_ReviewDecision(t *testing.T) {
+	decide := func(by, class string, mod func(*Event)) (Event, Writer) {
+		ev := Event{
+			UserName: "example-actor", ActorClass: Class(class), Action: ActionCampaignDecide, Verb: "update", Outcome: OutcomeSuccess,
+			AffectedUser: "example-person", ReviewDecision: "keep", ReviewDecidedBy: by,
+		}
+		if mod != nil {
+			mod(&ev)
+		}
+		return ev, WriterController
+	}
+	emit := func(ev Event) []attribute.KeyValue {
+		e, rec := newEmitter(t, WithWriter(WriterController))
+		e.Emit(spanCtx(t), ev)
+		return kvs(attrs(rec.records[0]))
+	}
+	for _, by := range []string{"person", "deadline", "person_unattested"} {
+		for _, class := range []string{"human", "controller", "service", "agent"} {
+			ev, _ := decide(by, class, nil)
+			want := (by == "person" && class == "human") || (by != "person" && class == "controller")
+			v := Check(WriterController, emit(ev))
+			mismatch := slices.ContainsFunc(v, func(x Violation) bool { return x.Key == KeyActorClass && x.Reason == ReasonUnexpected })
+			if mismatch == want {
+				t.Errorf("decided_by %s, class %s: the class is reported as %v: %v", by, class, mismatch, v)
+			}
+			for _, x := range v {
+				if x.Key == KeyReviewDecision || x.Key == KeyReviewDecidedBy {
+					t.Errorf("decided_by %s, class %s: %v", by, class, x)
+				}
+			}
+		}
+	}
+	// both keys are required on a decision, refused elsewhere, and of a closed set
+	ev, _ := decide("person", "human", nil)
+	rec := emit(ev)
+	for _, k := range []string{KeyReviewDecision, KeyReviewDecidedBy} {
+		if v := Check(WriterController, without(rec, k)); !slices.Contains(v, vio(k, ReasonMissing)) {
+			t.Errorf("without %s: %v", k, v)
+		}
+		if v := Check(WriterController, with(without(rec, KeyAction), attribute.String(KeyAction, "example.action"))); !slices.Contains(v, vio(k, ReasonUnexpected)) {
+			t.Errorf("%s on another action: %v", k, v)
+		}
+	}
+	if v := Check(WriterController, with(rec, attribute.String(KeyReviewDecision, "maybe"))); !slices.Contains(v, vio(KeyReviewDecision, ReasonBadEnum)) {
+		t.Errorf("a decision of another kind: %v", v)
+	}
+	if v := Check(WriterController, with(rec, attribute.String(KeyReviewDecidedBy, "someone"))); !slices.Contains(v, vio(KeyReviewDecidedBy, ReasonBadEnum)) {
+		t.Errorf("decided_by of another kind: %v", v)
+	}
+	for _, d := range []string{"keep", "revoke"} {
+		e2, _ := decide("deadline", "controller", func(e *Event) { e.ReviewDecision = d })
+		if got := attrsOf(emit(e2))[KeyReviewDecision]; got.AsString() != d {
+			t.Errorf("decision %s: %v", d, got)
+		}
+	}
+	// another writer has neither key, and Emit leaves them out there
+	e3, _ := decide("person", "human", nil)
+	e, r := newEmitter(t, WithWriter(WriterAction))
+	e.Emit(spanCtx(t), e3)
+	if g := attrs(r.records[0]); presence(g, KeyReviewDecision, KeyReviewDecidedBy)[KeyReviewDecision] || presence(g, KeyReviewDecidedBy)[KeyReviewDecidedBy] {
+		t.Errorf("for the action writer: %v", presence(g, KeyReviewDecision, KeyReviewDecidedBy))
+	}
+	if v := Check(WriterAction, with(baseRecord(WriterAction), attribute.String(KeyReviewDecision, "keep"))); !slices.Contains(v, vio(KeyReviewDecision, ReasonNotForWriter)) {
+		t.Errorf("the decision for the action writer: %v", v)
+	}
+}
+
+func TestV30_AccessMark(t *testing.T) {
+	for _, action := range AccessMarkActions() {
+		ev := Event{UserName: "example-controller", ActorClass: ClassController, Action: action, Verb: "update", Outcome: OutcomeSuccess, AffectedUser: "example-person"}
+		e, rec := newEmitter(t, WithWriter(WriterController))
+		e.Emit(spanCtx(t), ev)
+		r := kvs(attrs(rec.records[0]))
+		if v := Check(WriterController, without(r, KeyAffectedUser)); !slices.Contains(v, vio(KeyAffectedUser, ReasonMissing)) {
+			t.Errorf("%s without the person: %v", action, v)
+		}
+		if v := Check(WriterController, r); slices.ContainsFunc(v, func(x Violation) bool { return x.Key == KeyAffectedUser }) {
+			t.Errorf("%s with the person: %v", action, v)
+		}
+		if v := Check(WriterController, with(without(r, KeyAction), attribute.String(KeyAction, "example.action"), attribute.String(KeyAffectedUser, "example-person"))); slices.ContainsFunc(v, func(x Violation) bool { return x.Key == KeyAffectedUser }) {
+			t.Errorf("the person on another action is optional: %v", v)
+		}
+		if v := Check(WriterController, without(with(without(r, KeyAction), attribute.String(KeyAction, "example.action")), KeyAffectedUser)); slices.ContainsFunc(v, func(x Violation) bool { return x.Key == KeyAffectedUser }) {
+			t.Errorf("no person on another action: %v", v)
 		}
 	}
 }

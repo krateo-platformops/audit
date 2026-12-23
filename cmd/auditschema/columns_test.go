@@ -116,12 +116,20 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeySessionCredentialsRemaining: attribute.Int64Value(1),
 	audit.KeySessionIssuedBefore:         attribute.Int64Value(1700000000000000000),
 	// the nightly comparison (v0.30.0)
-	audit.KeyCompareDay:              attribute.StringValue("2026-12-22"),
-	audit.KeyCompareCountA:           attribute.Int64Value(12),
-	audit.KeyCompareCountB:           attribute.Int64Value(11),
-	audit.KeyCompareFetchedAgain:     attribute.Int64Value(1),
-	audit.KeyCompareStillMissing:     attribute.Int64Value(0),
-	audit.KeyCompareReportedExtra:    attribute.Int64Value(0),
+	audit.KeyCompareDay:                 attribute.StringValue("2026-12-22"),
+	audit.KeyCompareFinal:               attribute.BoolValue(false),
+	audit.KeyCompareSource:              attribute.StringValue("user_events"),
+	audit.KeyCompareNotComparableReason: attribute.StringValue("events_off"),
+	audit.KeyCompareAtSource:            attribute.Int64Value(12),
+	audit.KeyCompareInTrail:             attribute.Int64Value(11),
+	audit.KeyCompareFetchedAgain:        attribute.Int64Value(1),
+	audit.KeyCompareStillMissing:        attribute.Int64Value(0),
+	audit.KeyCompareOnlyInTrail:         attribute.Int64Value(0),
+	audit.KeyCompareRefused:             attribute.Int64Value(0),
+	audit.KeyCompareUnknownType:         attribute.Int64Value(0),
+	// the decision of an access review (v0.30.0)
+	audit.KeyReviewDecision:          attribute.StringValue("keep"),
+	audit.KeyReviewDecidedBy:         attribute.StringValue("person"),
 	audit.KeyAssertedCauseAPIGroup:   attribute.StringValue("example.krateo.io"),
 	audit.KeyAssertedCauseAPIVersion: attribute.StringValue("v1alpha1"),
 	audit.KeyAssertedCauseResource:   attribute.StringValue("examples"),
@@ -543,12 +551,19 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 	}
 	if w == audit.WriterAction {
 		// v0.30.0: the nightly comparison, each required key present and missing, and a refused read.
-		cmp := setKey(rich, s(audit.KeyAction, audit.ActionAuditCompare), s(audit.KeyOutcome, audit.OutcomeSuccess))
 		dropOne := func(attrs []attribute.KeyValue, key string) []attribute.KeyValue {
 			return dropKeys(attrs, func(k string) bool { return k == key })
 		}
-		rows = append(rows, fixtureRow{"a comparison", cmp})
-		for _, k := range []string{audit.KeyCompareDay, audit.KeyCompareCountA, audit.KeyCompareCountB, audit.KeyCompareFetchedAgain, audit.KeyCompareStillMissing, audit.KeyCompareReportedExtra} {
+		numbers := []string{audit.KeyCompareAtSource, audit.KeyCompareInTrail, audit.KeyCompareFetchedAgain, audit.KeyCompareStillMissing,
+			audit.KeyCompareOnlyInTrail, audit.KeyCompareRefused, audit.KeyCompareUnknownType}
+		cmp := dropOne(setKey(rich, s(audit.KeyAction, audit.ActionAuditCompare), s(audit.KeyOutcome, audit.OutcomeSuccess)), audit.KeyCompareNotComparableReason)
+		notComparable := setKey(dropKeys(cmp, func(k string) bool { return slices.Contains(numbers, k) }),
+			s(audit.KeyOutcome, audit.OutcomeFailure), s(audit.KeyCompareNotComparableReason, "events_off"))
+		rows = append(rows, fixtureRow{"a comparison", cmp}, fixtureRow{"a stream that could not be compared", notComparable},
+			fixtureRow{"a stream that could not be compared, with a number", setKey(notComparable, attribute.Int64(audit.KeyCompareAtSource, 0))},
+			fixtureRow{"a stream that could not be compared, outcome success", setKey(notComparable, s(audit.KeyOutcome, audit.OutcomeSuccess))},
+			fixtureRow{"a comparison, outcome failure", setKey(cmp, s(audit.KeyOutcome, audit.OutcomeFailure))})
+		for _, k := range append([]string{audit.KeyCompareDay, audit.KeyCompareFinal, audit.KeyCompareSource, audit.KeyIdentityProviderRealm}, numbers...) {
 			rows = append(rows, fixtureRow{"a comparison without " + k, dropOne(cmp, k)})
 		}
 		read := setKey(rich, s(audit.KeyAction, audit.ActionGroupRead), s(audit.KeyRecordPhase, audit.RecordPhaseResult))
@@ -586,6 +601,25 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		rows = append(rows,
 			fixtureRow{"a delegated write, no verb", noVerb},
 			fixtureRow{"a write, no RESTAction, no verb", dropKeys(noVerb, func(k string) bool { return k == audit.KeyRESTActionName || k == audit.KeyRESTActionNamespace })})
+		// v0.30.0: the decision of an access review, each decided_by with each class, and the keys missing.
+		decide := func(by, class string) []attribute.KeyValue {
+			return setKey(rich, s(audit.KeyAction, audit.ActionCampaignDecide), s(audit.KeyReviewDecision, "keep"), s(audit.KeyReviewDecidedBy, by), s(audit.KeyActorClass, class))
+		}
+		for _, by := range []string{"person", "deadline", "person_unattested"} {
+			for _, class := range []string{"human", "controller", "service"} {
+				rows = append(rows, fixtureRow{"a decision " + by + " by " + class, decide(by, class)})
+			}
+		}
+		rows = append(rows,
+			fixtureRow{"a decision without a decision", dropKeys(decide("person", "human"), func(k string) bool { return k == audit.KeyReviewDecision })},
+			fixtureRow{"a decision without decided_by", dropKeys(decide("person", "human"), func(k string) bool { return k == audit.KeyReviewDecidedBy })},
+			fixtureRow{"a decision without a class", dropKeys(decide("person", "human"), func(k string) bool { return k == audit.KeyActorClass })},
+			fixtureRow{"a decision of another kind", setKey(decide("person", "human"), s(audit.KeyReviewDecidedBy, "someone"))},
+			fixtureRow{"an access mark set", setKey(rich, s(audit.KeyAction, audit.ActionAccessMarkSet))},
+			fixtureRow{"an access mark removed", setKey(rich, s(audit.KeyAction, audit.ActionAccessMarkRemove))},
+			fixtureRow{"an access mark set, no person", dropKeys(setKey(rich, s(audit.KeyAction, audit.ActionAccessMarkSet)), func(k string) bool { return k == audit.KeyAffectedUser })},
+			fixtureRow{"an access mark removed, no person", dropKeys(setKey(rich, s(audit.KeyAction, audit.ActionAccessMarkRemove)), func(k string) bool { return k == audit.KeyAffectedUser })},
+			fixtureRow{"a write on another action, no person", dropKeys(rich, func(k string) bool { return k == audit.KeyAffectedUser })})
 	}
 	if w == audit.WriterController {
 		// v0.23.0: the CRM provider is allowed on the CRM actions only. The rich

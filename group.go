@@ -166,5 +166,16 @@ func outcomePhaseConflict(present *record.Record) bool {
 	if ok && actionIs(present, ActionGroupRead) && (o.Type() != attribute.STRING || o.AsString() != OutcomeDenied) {
 		return true // only a refused read is recorded (v0.30.0)
 	}
+	if ok && actionIs(present, ActionAuditCompare) {
+		// A comparison that could not be made is a failure, one that was made a success (v0.30.0).
+		_, notComparable := present.Get(KeyCompareNotComparableReason)
+		want := OutcomeSuccess
+		if notComparable {
+			want = OutcomeFailure
+		}
+		if o.Type() != attribute.STRING || o.AsString() != want {
+			return true
+		}
+	}
 	return ok && o.Type() == attribute.STRING && o.AsString() == OutcomeUnknown && !phaseIs(present, RecordPhaseResult)
 }

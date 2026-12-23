@@ -293,6 +293,9 @@ func TestV27A_RefusedKeys(t *testing.T) {
 		for _, k := range []string{KeySourceEventID, KeySourceEventType, KeyIdentityProviderRealm, KeyIdentityProviderActorRealm, KeyIdentityProviderClientID,
 			KeyIdentityProviderBroker, KeyIdentityProviderErrorCode, KeyIdentityProviderResourceType, KeyIdentityProviderResourcePath,
 			KeyUserID, KeyCredentialType, KeyChangedFields, KeyRequiredActions} {
+			if k == KeyIdentityProviderRealm && w == WriterAction {
+				continue // v0.30.0: the action writer names the realm on audit.compare (TestV30_CompareRecord)
+			}
 			spec, _ := LookupKey(k)
 			var kv attribute.KeyValue
 			if spec.Type == TypeStringSlice {

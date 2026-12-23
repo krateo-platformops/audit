@@ -688,27 +688,75 @@ const (
 	// KeyCompareDay is "krateo.audit.compare.day". The day the comparison covered,
 	// YYYY-MM-DD, in UTC. Required on audit.compare; refused anywhere else.
 	KeyCompareDay = "krateo.audit.compare.day"
-	// KeyCompareCountA is "krateo.audit.compare.count_a". How many events the
-	// first source (the identity provider) holds for the day, of the types that
-	// must have a record. Required on audit.compare; 0 or more.
-	KeyCompareCountA = "krateo.audit.compare.count_a"
-	// KeyCompareCountB is "krateo.audit.compare.count_b". How many of those events
-	// the audit table holds, found by the event id each record carries. Required
-	// on audit.compare; 0 or more.
-	KeyCompareCountB = "krateo.audit.compare.count_b"
+	// KeyCompareAtSource is "krateo.audit.compare.at_source". How many events the
+	// source (the identity provider) holds for the day, of the types that must
+	// have a record. Required on an audit.compare record that could be compared; 0
+	// or more; refused on one that could not (not_comparable_reason).
+	KeyCompareAtSource = "krateo.audit.compare.at_source"
+	// KeyCompareInTrail is "krateo.audit.compare.in_trail". How many of those
+	// events the audit table holds, found by the event id each record carries.
+	// Required on an audit.compare record that could be compared; 0 or more;
+	// refused on one that could not (not_comparable_reason).
+	KeyCompareInTrail = "krateo.audit.compare.in_trail"
 	// KeyCompareFetchedAgain is "krateo.audit.compare.fetched_again". How many
-	// events missing from the audit table were fetched again. Required on
-	// audit.compare; 0 or more.
+	// events missing from the audit table were fetched again. Required on an
+	// audit.compare record that could be compared; 0 or more; refused on one that
+	// could not (not_comparable_reason).
 	KeyCompareFetchedAgain = "krateo.audit.compare.fetched_again"
 	// KeyCompareStillMissing is "krateo.audit.compare.still_missing". How many
-	// events are still missing after fetching again. Required on audit.compare; 0
-	// or more. A value above 0 is the alert, not a failure of the comparison: the
-	// record is a success.
+	// events are still missing after fetching again. A value above 0 is the
+	// alert's business, not a failure of the comparison: the record is a success.
+	// Required on an audit.compare record that could be compared; 0 or more;
+	// refused on one that could not (not_comparable_reason).
 	KeyCompareStillMissing = "krateo.audit.compare.still_missing"
-	// KeyCompareReportedExtra is "krateo.audit.compare.reported_extra". How many
-	// events the audit table holds that the first source no longer has. They are
-	// never deleted, only reported. Optional on audit.compare; 0 or more.
-	KeyCompareReportedExtra = "krateo.audit.compare.reported_extra"
+	// KeyCompareOnlyInTrail is "krateo.audit.compare.only_in_trail". How many
+	// events the audit table holds that the source no longer has. They are never
+	// deleted, only reported. Required on an audit.compare record that could be
+	// compared; 0 or more; refused on one that could not (not_comparable_reason).
+	KeyCompareOnlyInTrail = "krateo.audit.compare.only_in_trail"
+	// KeyCompareRefused is "krateo.audit.compare.refused". How many events of the
+	// day the writer refused to record, as a closed count. Required on an
+	// audit.compare record that could be compared; 0 or more; refused on one that
+	// could not (not_comparable_reason).
+	KeyCompareRefused = "krateo.audit.compare.refused"
+	// KeyCompareUnknownType is "krateo.audit.compare.unknown_type". How many
+	// events of the day were of a type the comparison does not know. Required on
+	// an audit.compare record that could be compared; 0 or more; refused on one
+	// that could not (not_comparable_reason).
+	KeyCompareUnknownType = "krateo.audit.compare.unknown_type"
+	// KeyCompareSource is "krateo.audit.compare.source". Which stream of the
+	// identity provider the record compares: user_events or admin_events. Required
+	// on audit.compare; one record per realm and source, every night.
+	KeyCompareSource = "krateo.audit.compare.source"
+	// KeyCompareNotComparableReason is "krateo.audit.compare.not_comparable_reason".
+	// Why the stream could not be compared: events_off (the realm records none),
+	// type_not_enabled (a type that must have a record is not switched on),
+	// retention_too_short (the source keeps events for less than the comparison
+	// needs) or source_unreachable. When it is set the outcome is failure and none
+	// of the numbers may be written, so that no one reads 0 and 0 as complete.
+	// Optional on audit.compare; refused anywhere else.
+	KeyCompareNotComparableReason = "krateo.audit.compare.not_comparable_reason"
+	// KeyCompareFinal is "krateo.audit.compare.final". Whether this is the second
+	// look at the day (true) or the first (false). Both are written. Required on
+	// audit.compare, always, also when the stream could not be compared; refused
+	// anywhere else.
+	KeyCompareFinal = "krateo.audit.compare.final"
+	// KeyReviewDecision is "krateo.audit.review.decision". What was decided about
+	// the person's access: keep or revoke. Required on campaign.decide; refused
+	// anywhere else.
+	KeyReviewDecision = "krateo.audit.review.decision"
+	// KeyReviewDecidedBy is "krateo.audit.review.decided_by". Who decided, as a
+	// closed set. person: a person, attested at admission; the actor is that
+	// person (class human) and krateo.audit.asserted.cause_ref names the
+	// AccessReviewDecision. deadline: the program decided at the end of the
+	// campaign; the actor is the program's service account (class controller) and
+	// the cause names the AccessReviewCampaign. person_unattested: the decision
+	// was written into the campaign itself; the actor is the program's service
+	// account (class controller), the cause is the campaign, and the name someone
+	// claimed is not written anywhere in the record. Required on campaign.decide;
+	// refused anywhere else. The library cannot check that the cause names the
+	// right kind of object; the usage text says it.
+	KeyReviewDecidedBy = "krateo.audit.review.decided_by"
 	// KeyIncomplete is "krateo.audit.incomplete". The comma-separated markers of
 	// the facts this record lacks, in a fixed order. A gap is recorded, never
 	// hidden.
@@ -879,8 +927,9 @@ const (
 	KeySourceEventType = "krateo.audit.source_event.type"
 	// KeyIdentityProviderRealm is "krateo.audit.identity_provider.realm". The
 	// realm or directory of the identity provider the event belongs to, 1 to 128
-	// printable characters and no ? (format realm_name). identity_provider's only
-	// (v0.27.0).
+	// printable characters and no ? (format realm_name). identity_provider's
+	// (v0.27.0), and the action writer's on audit.compare (v0.30.0), where it
+	// names the realm compared and is required.
 	KeyIdentityProviderRealm = "krateo.audit.identity_provider.realm"
 	// KeyIdentityProviderActorRealm is "krateo.audit.identity_provider.actor_realm".
 	// The realm the ACTOR belongs to, when it is not the realm of the event (an
@@ -2000,6 +2049,21 @@ const (
 	CondGroupDeleteCounted Condition = "group_delete_counted"
 	// CondCompareAction: krateo.action is audit.compare.
 	CondCompareAction Condition = "compare_action"
+	// CondCompareComparable: krateo.action is audit.compare and
+	// krateo.audit.compare.not_comparable_reason is absent: the stream could be
+	// compared, so every number is required and the outcome is success. With the
+	// reason present none of the numbers may be written and the outcome is
+	// failure.
+	CondCompareComparable Condition = "compare_comparable"
+	// CondCampaignDecide: krateo.action is campaign.decide.
+	CondCampaignDecide Condition = "campaign_decide"
+	// CondReviewActorMismatch: krateo.action is campaign.decide and
+	// krateo.audit.actor_class does not fit krateo.audit.review.decided_by: person
+	// requires the class human; deadline and person_unattested require controller.
+	// False while either key is absent (the absent key is reported as missing).
+	CondReviewActorMismatch Condition = "review_actor_mismatch"
+	// CondAccessMark: krateo.action is access.mark.set or access.mark.remove.
+	CondAccessMark Condition = "access_mark"
 	// CondRESTActionCalled: krateo.restaction.name is present: the controller's
 	// record is of a call to a RESTAction, which did the writing in stages of its
 	// own. The controller sent its request to snowplow and not to the endpoint, so
@@ -2013,7 +2077,9 @@ const (
 	// and has no outcome), or krateo.audit.outcome is unknown and the phase is not
 	// result (unknown says that the call was sent and no answer came, which only a
 	// result can say), or krateo.action is group.read (v0.30.0) and the outcome is
-	// not denied (a successful read is not recorded, on purpose).
+	// not denied (a successful read is not recorded, on purpose), or krateo.action
+	// is audit.compare and the outcome is not failure with a
+	// not_comparable_reason, or not success without one.
 	CondOutcomePhaseConflict Condition = "outcome_phase_conflict"
 	// CondCallerKnown: The record does not say that the caller was unknown: it
 	// carries no krateo.audit.denial_reason, or one that is not bad_credentials,
@@ -2335,7 +2401,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM, WriterIdentityProvider}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondCompareAction, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondCompareAction, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondAccessMark, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -2560,7 +2626,7 @@ var schemaKeys = []KeySpec{
 			WriterRequest:          {Level: LevelConditional, When: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown, Values: []string{"human", "agent", "controller", "service", "public"}},
 			WriterGateway:          {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
 			WriterAction:           {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
-			WriterController:       {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
+			WriterController:       {Level: LevelRequired, NotWhen: CondReviewActorMismatch, Values: []string{"human", "agent", "controller", "service"}},
 			WriterPAM:              {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
 			WriterIdentityProvider: {Level: LevelConditional, When: "an actor is known (user.id) and the reader could establish its class; otherwise it omits the key and marks it", Check: CondIDPActorKnown, Markable: true, NotWhen: CondIDPNoActor, Values: []string{"human", "agent", "controller", "service"}},
 		},
@@ -2722,7 +2788,7 @@ var schemaKeys = []KeySpec{
 			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end or authn.session.unblock and the outcome is success (otherwise optional: written when known)", Check: CondSessionSucceeded, OnlyWhen: CondAffectedUserNamed},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelOptional},
-			WriterController:       {Level: LevelConditional, When: "the object is about a user"},
+			WriterController:       {Level: LevelConditional, When: "the action is access.mark.set or access.mark.remove (v0.30.0: required), or the object is about a user", Check: CondAccessMark},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelOptional, OnlyWhen: CondIDPAccount, Format: "printable_text"},
 		},
@@ -4618,7 +4684,7 @@ var schemaKeys = []KeySpec{
 		},
 	},
 	{
-		Name:           KeyCompareCountA,
+		Name:           KeyCompareAtSource,
 		Type:           TypeInt,
 		Semconv:        "none",
 		Values:         nil,
@@ -4629,23 +4695,23 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondCompareAction,
+		OnlyWhen:       CondCompareComparable,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            minOf(0),
 		LessThan:       "",
-		Description:    "How many events the first source (the identity provider) holds for the day, of the types that must have a record. Required on audit.compare; 0 or more.",
+		Description:    "How many events the source (the identity provider) holds for the day, of the types that must have a record. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
-			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare", Check: CondCompareAction},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
 			WriterController:       {Level: LevelNotApplicable},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
 	{
-		Name:           KeyCompareCountB,
+		Name:           KeyCompareInTrail,
 		Type:           TypeInt,
 		Semconv:        "none",
 		Values:         nil,
@@ -4656,16 +4722,16 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondCompareAction,
+		OnlyWhen:       CondCompareComparable,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            minOf(0),
 		LessThan:       "",
-		Description:    "How many of those events the audit table holds, found by the event id each record carries. Required on audit.compare; 0 or more.",
+		Description:    "How many of those events the audit table holds, found by the event id each record carries. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
-			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare", Check: CondCompareAction},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
 			WriterController:       {Level: LevelNotApplicable},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
@@ -4683,16 +4749,16 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondCompareAction,
+		OnlyWhen:       CondCompareComparable,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            minOf(0),
 		LessThan:       "",
-		Description:    "How many events missing from the audit table were fetched again. Required on audit.compare; 0 or more.",
+		Description:    "How many events missing from the audit table were fetched again. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
-			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare", Check: CondCompareAction},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
 			WriterController:       {Level: LevelNotApplicable},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
@@ -4710,12 +4776,120 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondCompareAction,
+		OnlyWhen:       CondCompareComparable,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            minOf(0),
 		LessThan:       "",
-		Description:    "How many events are still missing after fetching again. Required on audit.compare; 0 or more. A value above 0 is the alert, not a failure of the comparison: the record is a success.",
+		Description:    "How many events are still missing after fetching again. A value above 0 is the alert's business, not a failure of the comparison: the record is a success. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareOnlyInTrail,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareComparable,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "How many events the audit table holds that the source no longer has. They are never deleted, only reported. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareRefused,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareComparable,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "How many events of the day the writer refused to record, as a closed count. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareUnknownType,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareComparable,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "How many events of the day were of a type the comparison does not know. Required on an audit.compare record that could be compared; 0 or more; refused on one that could not (not_comparable_reason).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare and it could be compared", Check: CondCompareComparable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareSource,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"user_events", "admin_events"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareAction,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "Which stream of the identity provider the record compares: user_events or admin_events. Required on audit.compare; one record per realm and source, every night.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -4726,8 +4900,35 @@ var schemaKeys = []KeySpec{
 		},
 	},
 	{
-		Name:           KeyCompareReportedExtra,
-		Type:           TypeInt,
+		Name:           KeyCompareNotComparableReason,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"events_off", "type_not_enabled", "retention_too_short", "source_unreachable"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCompareAction,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "Why the stream could not be compared: events_off (the realm records none), type_not_enabled (a type that must have a record is not switched on), retention_too_short (the source keeps events for less than the comparison needs) or source_unreachable. When it is set the outcome is failure and none of the numbers may be written, so that no one reads 0 and 0 as complete. Optional on audit.compare; refused anywhere else.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyCompareFinal,
+		Type:           TypeBool,
 		Semconv:        "none",
 		Values:         nil,
 		Format:         "",
@@ -4740,14 +4941,68 @@ var schemaKeys = []KeySpec{
 		OnlyWhen:       CondCompareAction,
 		NotWhen:        "",
 		CredentialFree: false,
-		Min:            minOf(0),
+		Min:            nil,
 		LessThan:       "",
-		Description:    "How many events the audit table holds that the first source no longer has. They are never deleted, only reported. Optional on audit.compare; 0 or more.",
+		Description:    "Whether this is the second look at the day (true) or the first (false). Both are written. Required on audit.compare, always, also when the stream could not be compared; refused anywhere else.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
-			WriterAction:           {Level: LevelOptional},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare", Check: CondCompareAction},
 			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyReviewDecision,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"keep", "revoke"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCampaignDecide,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "What was decided about the person's access: keep or revoke. Required on campaign.decide; refused anywhere else.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the action is campaign.decide", Check: CondCampaignDecide},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyReviewDecidedBy,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"person", "deadline", "person_unattested"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondCampaignDecide,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "Who decided, as a closed set. person: a person, attested at admission; the actor is that person (class human) and krateo.audit.asserted.cause_ref names the AccessReviewDecision. deadline: the program decided at the end of the campaign; the actor is the program's service account (class controller) and the cause names the AccessReviewCampaign. person_unattested: the decision was written into the campaign itself; the actor is the program's service account (class controller), the cause is the campaign, and the name someone claimed is not written anywhere in the record. Required on campaign.decide; refused anywhere else. The library cannot check that the cause names the right kind of object; the usage text says it.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the action is campaign.decide", Check: CondCampaignDecide},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
@@ -5525,11 +5780,11 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The realm or directory of the identity provider the event belongs to, 1 to 128 printable characters and no ? (format realm_name). identity_provider's only (v0.27.0).",
+		Description:    "The realm or directory of the identity provider the event belongs to, 1 to 128 printable characters and no ? (format realm_name). identity_provider's (v0.27.0), and the action writer's on audit.compare (v0.30.0), where it names the realm compared and is required.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
-			WriterAction:           {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare", Check: CondCompareAction, OnlyWhen: CondCompareAction, Format: "realm_name"},
 			WriterController:       {Level: LevelNotApplicable},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelRequired, Format: "realm_name"},

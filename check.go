@@ -470,6 +470,15 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return actionIs(present, groupActions...) && !actionIs(present, ActionGroupRead) && !refusedBeforeKnown(present), true
 	case CondCompareAction:
 		return actionIs(present, ActionAuditCompare), true
+	case CondCampaignDecide:
+		return actionIs(present, ActionCampaignDecide), true
+	case CondReviewActorMismatch:
+		return reviewActorMismatch(present), true
+	case CondAccessMark:
+		return actionIs(present, ActionAccessMarkSet, ActionAccessMarkRemove), true
+	case CondCompareComparable:
+		_, reason := present.Get(KeyCompareNotComparableReason)
+		return actionIs(present, ActionAuditCompare) && !reason, true
 	case CondRESTActionCalled:
 		_, ok := present.Get(KeyRESTActionName)
 		return ok, true

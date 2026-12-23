@@ -1459,13 +1459,45 @@ result.
   and is not marked, and `server.address`, when you write it, is snowplow's.
   The outcome is `failure` as soon as snowplow lists one failed stage; the
   message says the RESTAction was called, never that an external write
-  succeeded. snowplow records each stage that wrote, as `restaction`. A record
-  without the name stays as it was.
-- **`audit.compare`** (action writer): the nightly comparison, one record a
-  day, with `CompareDay` (`YYYY-MM-DD`, UTC) and the counts. Outcome `success`
-  when the comparison ran, whatever it found; verb `get`. A count of events
-  still missing above 0 is for an alert, not a failure of the comparison. The
-  retention class is decided where records are stored.
+  succeeded. snowplow records each stage that wrote, as `restaction`. The verb
+  must be left out, not only may be: the controller did not perform it, snowplow
+  did, so a record with both the name and a verb is reported as unexpected. A
+  record without the name stays as it was.
+- **`audit.compare`** (action writer): the nightly comparison of one stream of
+  the identity provider's events with the audit table, one record per realm and
+  per source (`CompareSource`: `user_events` or `admin_events`) every night,
+  also when all is well. Always: `CompareDay` (`YYYY-MM-DD`, UTC, by event
+  time), `CompareFinal` (false for the first look, true for the second; a
+  pointer to false is written), `IdentityProvider.Realm` (the realm is not a
+  person). When the stream could be compared the outcome is `success`,
+  whatever was found, and all seven counts are required (`CompareAtSource`,
+  `CompareInTrail`, `CompareFetchedAgain`, `CompareStillMissing`,
+  `CompareOnlyInTrail`, `CompareRefused`, `CompareUnknownType`; a pointer to 0
+  is written). A count of events still missing above 0 is for an alert, not a
+  failure of the comparison. When it could not be compared, set
+  `CompareNotComparableReason` (`events_off`, `type_not_enabled`,
+  `retention_too_short` or `source_unreachable`): the outcome is then
+  `failure` and no count may be written, so that no one reads 0 and 0 as
+  complete. No name, address or id goes into it. Verb `get`. The retention
+  class is decided where records are stored.
+- **`campaign.decide`** (controller writer): one decision of an access review.
+  The object is the binding, `AffectedUser` the person whose access is
+  concerned, `ReviewDecision` is `keep` or `revoke` and `ReviewDecidedBy` is one
+  of `person` (attested at admission: the actor is that person, class human,
+  and the cause, `AssertedCause`, names the AccessReviewDecision), `deadline`
+  (the program decided at the end of the campaign: the actor is the program's
+  service account, class controller, and the cause names the
+  AccessReviewCampaign) and `person_unattested` (the decision was written into
+  the campaign itself: the actor is the program's service account, class
+  controller, the cause is the campaign, and the name someone claimed is not
+  written anywhere in the record). Check requires the class human for `person`
+  and controller for the other two; that the cause names the right kind of
+  object is for the writer, the library cannot check it.
+- **`access.mark.set` and `access.mark.remove`** (controller writer): the
+  namespace of a person was marked as without access, or the mark was removed.
+  The object is the namespace, `AffectedUser` the person (required), and the
+  cause the UserLifecycle object. Write one record per real change, not one per
+  pass of the controller.
 - **Texts.** `helm.uninstall` is the deletion of a release's objects, by helm or
   by the controller before it. `group.describe` is the change of a group's
   description (corrected in v0.29.0).

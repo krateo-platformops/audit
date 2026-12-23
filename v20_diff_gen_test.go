@@ -77,8 +77,11 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	"krateo.audit.asserted.cause_ref.namespace", "krateo.audit.asserted.cause_ref.name", "krateo.audit.asserted.cause_ref.uid",
 	"krateo.audit.asserted.cause_ref.generation",
 	// v0.30.0: the nightly comparison.
-	"krateo.audit.compare.day", "krateo.audit.compare.count_a", "krateo.audit.compare.count_b", "krateo.audit.compare.fetched_again",
-	"krateo.audit.compare.still_missing", "krateo.audit.compare.reported_extra"}
+	"krateo.audit.compare.day", "krateo.audit.compare.final", "krateo.audit.compare.source", "krateo.audit.compare.not_comparable_reason",
+	"krateo.audit.compare.at_source", "krateo.audit.compare.in_trail", "krateo.audit.compare.fetched_again", "krateo.audit.compare.still_missing",
+	"krateo.audit.compare.only_in_trail", "krateo.audit.compare.refused", "krateo.audit.compare.unknown_type",
+	// v0.30.0: the decision of an access review.
+	"krateo.audit.review.decision", "krateo.audit.review.decided_by"}
 
 // diffUsesNewAction reports whether the record is one of the two exchanges,
 // whose success the release makes stricter (the audience, the approver).
