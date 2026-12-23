@@ -565,3 +565,62 @@ func TestV29_PersonNameRequiredOnlyOnSuccess(t *testing.T) {
 		}
 	}
 }
+
+// Credentials older than the claim hold none: an end that removed them has no
+// claim to write. The gap is named, never filled and never silent (authn#260).
+func TestV29_AnEndWithoutAClaimIsMarked(t *testing.T) {
+	end := func(mod func(*Event)) Event {
+		ev := sessionEvent(ActionAuthnSessionEnd, OutcomeSuccess)
+		mod(&ev)
+		return ev
+	}
+	for _, c := range []struct {
+		name   string
+		ev     Event
+		marked bool
+	}{
+		{"removed two, no claim", end(func(e *Event) { e.AffectedUserClaim = "" }), true},
+		{"removed one, no claim", end(func(e *Event) { e.AffectedUserClaim, e.SessionCredentialsRemoved = "", ptrInt(1) }), true},
+		{"removed two, a malformed claim", end(func(e *Event) { e.AffectedUserClaim = "example-user" }), true},
+		{"removed two, a claim of two elements", end(func(e *Event) { e.AffectedUserClaim = `["oidc","https://idp.example.com"]` }), true},
+		{"removed two, with the claim", end(func(*Event) {}), false},
+		{"a repeat that removed none, no claim", end(func(e *Event) { e.AffectedUserClaim, e.SessionCredentialsRemoved = "", ptrInt(0) }), false},
+		{"a partial removal, no claim (optional there)", func() Event {
+			ev := sessionEvent(ActionAuthnSessionEnd, OutcomeFailure)
+			ev.SessionCredentialsRemoved, ev.SessionCredentialsRemaining = ptrInt(1), ptrInt(1)
+			return ev
+		}(), false},
+		{"an unblock, no claim (optional there)", sessionEvent(ActionAuthnSessionUnblock, OutcomeSuccess), false},
+	} {
+		got := emitSession(t, c.ev)
+		var want []Violation
+		if c.marked {
+			want = []Violation{{Key: KeyAffectedUserClaim, Reason: ReasonIncomplete}}
+			if _, ok := got[KeyAffectedUserClaim]; ok {
+				t.Errorf("%s: a claim was written", c.name)
+			}
+		}
+		if m := got[KeyIncomplete].AsString(); (m == MarkerAffectedUserClaim) != c.marked || (!c.marked && m != "") {
+			t.Errorf("%s: %s = %q, marked want %v", c.name, KeyIncomplete, m, c.marked)
+		}
+		if v := Check(WriterRequest, kvs(got)); !slices.Equal(v, want) {
+			t.Errorf("%s: Check = %v, want %v", c.name, v, want)
+		}
+	}
+
+	// A record that lacks the claim and does not say so is missing it.
+	silent := emitSession(t, end(func(e *Event) { e.AffectedUserClaim = "" }))
+	delete(silent, KeyIncomplete)
+	if v := Check(WriterRequest, kvs(silent)); !slices.Equal(v, []Violation{{Key: KeyAffectedUserClaim, Reason: ReasonMissing}}) {
+		t.Errorf("no claim and no mark: Check = %v", v)
+	}
+	// A mark beside a claim contradicts it.
+	both := emitSession(t, end(func(*Event) {}))
+	both[KeyIncomplete] = attribute.StringValue(MarkerAffectedUserClaim)
+	if v := Check(WriterRequest, kvs(both)); !slices.Contains(v, Violation{Key: KeyAffectedUserClaim, Reason: ReasonMarkedButPresent}) {
+		t.Errorf("a claim and the mark: Check = %v", v)
+	}
+	if MarkerAllowed(MarkerAffectedUserClaim, WriterController) || !MarkerAllowed(MarkerAffectedUserClaim, WriterRequest) {
+		t.Error("the marker is the request writer's only")
+	}
+}

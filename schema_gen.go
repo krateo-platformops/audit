@@ -192,8 +192,11 @@ const (
 	// subject), as authn holds it on the credential it removed, never from what
 	// the caller typed. Required on authn.session.end with the outcome success
 	// when krateo.audit.session.credentials_removed is at least 1: credentials of
-	// an identity were removed, so the record says which. Optional otherwise, also
-	// on authn.session.unblock. Refused on any other action.
+	// an identity were removed, so the record says which. When those credentials
+	// hold no claim (they are older than the claim), or a malformed one, the key
+	// is omitted and the record is marked affected_user_claim, never filled from
+	// what the caller typed. Optional otherwise, also on authn.session.unblock.
+	// Refused on any other action.
 	KeyAffectedUserClaim = "krateo.audit.affected_user.claim"
 	// KeySessionSigninBlocked is "krateo.audit.session.signin_blocked". Whether
 	// the person was blocked from signing in again on this installation by ending
@@ -2276,7 +2279,7 @@ var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterC
 
 var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
-var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
+var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
 var schemaTarget = TargetRule{
 	Marker: "target",
@@ -2347,20 +2350,21 @@ var schemaWriterActions = map[Writer][]string{
 // schemaMarkerWriters holds, for each marker only some writers may raise, the
 // writers that may.
 var schemaMarkerWriters = map[string][]Writer{
-	"approver":           {WriterRequest},
-	"affected_user_uid":  {WriterController},
-	"crm_provider":       {WriterController},
-	"membership_group":   {WriterController},
-	"audience":           {WriterRequest},
-	"subresource":        {WriterPAM},
-	"source_ips":         {WriterPAM},
-	"received_time":      {WriterPAM},
-	"stream_id":          {WriterPAM},
-	"grant_id":           {WriterPAM},
-	"content_object_key": {WriterPAM},
-	"content_hash":       {WriterPAM},
-	"refused_value":      {WriterPAM, WriterIdentityProvider},
-	"writer":             {WriterPAM},
+	"approver":            {WriterRequest},
+	"affected_user_uid":   {WriterController},
+	"affected_user_claim": {WriterRequest},
+	"crm_provider":        {WriterController},
+	"membership_group":    {WriterController},
+	"audience":            {WriterRequest},
+	"subresource":         {WriterPAM},
+	"source_ips":          {WriterPAM},
+	"received_time":       {WriterPAM},
+	"stream_id":           {WriterPAM},
+	"grant_id":            {WriterPAM},
+	"content_object_key":  {WriterPAM},
+	"content_hash":        {WriterPAM},
+	"refused_value":       {WriterPAM, WriterIdentityProvider},
+	"writer":              {WriterPAM},
 }
 
 var schemaLegacyControls = []Population{
@@ -2806,7 +2810,7 @@ var schemaKeys = []KeySpec{
 		Semconv:        "none",
 		Values:         nil,
 		Format:         "identity_claim",
-		Marker:         "",
+		Marker:         "affected_user_claim",
 		Identity:       true,
 		Asserted:       false,
 		ReplacedBy:     "",
@@ -2817,9 +2821,9 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The claim of the identity whose sign-in was ended or unblocked, in the form of krateo.audit.identity.claim: authn's storage.EncodeClaim(strategy, issuer, subject), as authn holds it on the credential it removed, never from what the caller typed. Required on authn.session.end with the outcome success when krateo.audit.session.credentials_removed is at least 1: credentials of an identity were removed, so the record says which. Optional otherwise, also on authn.session.unblock. Refused on any other action.",
+		Description:    "The claim of the identity whose sign-in was ended or unblocked, in the form of krateo.audit.identity.claim: authn's storage.EncodeClaim(strategy, issuer, subject), as authn holds it on the credential it removed, never from what the caller typed. Required on authn.session.end with the outcome success when krateo.audit.session.credentials_removed is at least 1: credentials of an identity were removed, so the record says which. When those credentials hold no claim (they are older than the claim), or a malformed one, the key is omitted and the record is marked affected_user_claim, never filled from what the caller typed. Optional otherwise, also on authn.session.unblock. Refused on any other action.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end, the outcome is success and credentials_removed is at least 1", Check: CondSessionClaimRequired},
+			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end, the outcome is success and credentials_removed is at least 1", Check: CondSessionClaimRequired, Markable: true},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
