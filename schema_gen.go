@@ -1923,8 +1923,8 @@ const (
 	CondCRMAction Condition = "crm_action"
 	// CondGroupAction: krateo.action is group.create, group.describe,
 	// group.delete, membership.join or membership.leave: the record is of a group
-	// being read, created, deleted, or of a person added to one or removed from
-	// one.
+	// being created, described anew or deleted, or of a person added to one or
+	// removed from one.
 	CondGroupAction Condition = "group_action"
 	// CondGroupDelete: krateo.action is group.delete.
 	CondGroupDelete Condition = "group_delete"

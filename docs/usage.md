@@ -1451,6 +1451,8 @@ authn, never the person: the person is `Event.AffectedUser`
 | `NoChange` | `krateo.audit.no_change` | now also on an unblock with success: nothing was blocked. Emit then leaves out the status code and the object uid, as for a reservation |
 | `AssertedCause` (`CauseRef`) | `krateo.audit.asserted.cause_ref.{api_group,api_version,resource,namespace,name,uid,generation}` | what the caller said caused the call, optional, both actions |
 
+A nil pointer means "not stated" and the key is left out; a pointer to `false` or to `0` is written, because `signin_blocked=false` and `credentials_removed=0` are both meaningful on a success.
+
 `AssertedCause` is the caller's statement and authn does not verify it. It is
 never read as `Cause` (`krateo.audit.cause_ref.*`), which a controller
 establishes itself and which sets the retention class of a record: the asserted

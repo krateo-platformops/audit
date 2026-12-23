@@ -222,7 +222,7 @@ listed matches the resource and every subresource of it.
 - `grant_exchange_approver`: krateo.action is grant.exchange, and krateo.audit.outcome is success or krateo.audit.denial_reason is grant_not_approved: an exchange that issued a credential bound to a grant, or that refused a grant whose approval was missing or was the requester's own.
 - `membership_change`: krateo.action is membership.join or membership.leave: the record is of a user added to a group, or removed from one.
 - `crm_action`: krateo.action is crm.request_copy, crm.outcome_update or accessrequest.crm_cleanup: the record is of a call to a CRM system.
-- `group_action`: krateo.action is group.create, group.describe, group.delete, membership.join or membership.leave: the record is of a group being read, created, deleted, or of a person added to one or removed from one.
+- `group_action`: krateo.action is group.create, group.describe, group.delete, membership.join or membership.leave: the record is of a group being created, described anew or deleted, or of a person added to one or removed from one.
 - `group_delete`: krateo.action is group.delete.
 - `group_known`: The record is of a group action (group_action) and is not a refusal made before the group could be named: krateo.audit.denial_reason is not not_administrator, human_required, group_names_not_full, step_up_required or origin_not_allowed.
 - `person_known`: krateo.action is membership.join or membership.leave and the person's id is expected: krateo.audit.denial_reason is not one of the five refusals made before the group could be named (not_administrator, human_required, group_names_not_full, step_up_required, origin_not_allowed) and not group_protected, which names the group but may come before the person is looked up.
@@ -513,7 +513,7 @@ declares must be registered.
 | `request` | `authn.session.unblock` | a service lifts the block of a person who can no longer sign in because of authn.session.end (v0.29.0, authn#260); the person is `krateo.audit.affected_user.name` (required); `krateo.audit.no_change` says nothing was blocked |
 | `request` | `debug.shadowParity` | snowplow's `POST /debug/shadow-parity`, which toggles a per-process dark parity measurement; its target is the non-resource path, `url.path` (v0.12.0) |
 | `action` | `group.create` | a group of the identity provider was created (v0.25.0); an intent and a result, or one denied result, sharing krateo.audit.request_id |
-| `action` | `group.describe` | a group of the identity provider was read (v0.25.0); an intent and a result, or one denied result |
+| `action` | `group.describe` | the description of a group of the identity provider was changed (v0.25.0); an intent and a result, or one denied result |
 | `action` | `group.delete` | a group of the identity provider was deleted (v0.25.0): an intent with krateo.audit.group.member_count, one membership.leave intent per person, and one result with the count again, all with one krateo.audit.request_id |
 | `action` | `membership.join` | a person was added to a group (v0.25.0, also the controller writer's): an intent and a result, or one denied result; the person is krateo.audit.affected_user.uid |
 | `action` | `membership.leave` | a person was removed from a group (v0.25.0, also the controller writer's): an intent and a result, or one denied result; the person is krateo.audit.affected_user.uid |
