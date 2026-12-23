@@ -69,7 +69,13 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	"krateo.audit.identity_provider.error_code", "krateo.audit.identity_provider.resource_type", "krateo.audit.identity_provider.resource_path",
 	"user.id", "krateo.audit.credential.type", "krateo.audit.changed_fields", "krateo.audit.required_actions",
 	// v0.28.0: the controller writer's why a change did not complete.
-	"error.type"}
+	"error.type",
+	// v0.29.0: ending a sign-in.
+	"krateo.audit.affected_user.claim", "krateo.audit.session.signin_blocked", "krateo.audit.session.credentials_removed",
+	"krateo.audit.session.credentials_remaining", "krateo.audit.session.issued_before_time_unix_nano",
+	"krateo.audit.asserted.cause_ref.api_group", "krateo.audit.asserted.cause_ref.api_version", "krateo.audit.asserted.cause_ref.resource",
+	"krateo.audit.asserted.cause_ref.namespace", "krateo.audit.asserted.cause_ref.name", "krateo.audit.asserted.cause_ref.uid",
+	"krateo.audit.asserted.cause_ref.generation"}
 
 // diffUsesNewAction reports whether the record is one of the two exchanges,
 // whose success the release makes stricter (the audience, the approver).

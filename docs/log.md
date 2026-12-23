@@ -9,6 +9,59 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-23**: v0.29.0 (in preparation, not tagged). Everything is additive:
+  every record valid in v0.28.0 stays valid with the same result (the
+  compatibility corpus draws no key and no action of this release).
+  - **Ending a sign-in (authn#260).** Two actions of the request writer,
+    `authn.session.end` and `authn.session.unblock` (`audit.SessionActions()`).
+    The actor is the service that called authn; the person is
+    `krateo.audit.affected_user.name`, now allowed on these actions (the new
+    condition `affected_user_named`) and required on both, on every outcome.
+    New keys: `krateo.audit.affected_user.claim` (format `identity_claim`,
+    required on an end with success when `credentials_removed` is at least 1),
+    `krateo.audit.session.signin_blocked` (bool, required on an end with
+    success, `true` and `false` both written), `credentials_removed` (0 or
+    more, required on an end with success, allowed with failure for a partial
+    removal), `credentials_remaining` (1 or more, failure only),
+    `issued_before_time_unix_nano` (an end only), and the seven
+    `krateo.audit.asserted.cause_ref.*` keys, the caller's unverified statement
+    of what caused the call, never read as `cause_ref`. `krateo.audit.no_change`
+    is also allowed on an unblock with success (nothing was blocked). New
+    conditions: `session_action`, `session_end`, `session_end_succeeded`,
+    `session_end_counted`, `session_end_failed`, `session_claim_required`,
+    `affected_user_named`, `bound_reason_off_action`; `no_change_allowed` now
+    also holds for the unblock. Event fields: `AffectedUserClaim`,
+    `SessionSigninBlocked`, `SessionCredentialsRemoved`,
+    `SessionCredentialsRemaining`, `SessionIssuedBefore`, `AssertedCause`.
+  - **Denial reasons.** For the request writer: `session_end_not_allowed` (on
+    both session actions), `session_ended` (a token or a sign-in under way
+    refused because the person's sign-in had been ended: `authn.login.*`, the
+    OIDC step-up, `authn.delegate`, `authn.delegate.credential` and both token
+    exchanges) and `account_blocked` (the person is blocked on this
+    installation: `authn.login.*`, the step-up, `authn.delegate` and
+    `authn.delegate.credential`; `account_disabled` stays the identity
+    source's). Check reports each on any other action as `unexpected` through
+    the new condition `bound_reason_off_action`, which replaces
+    `sign_in_reason_off_action` as the key's `not_when` and gives the same
+    result on the eight reasons of v0.26.0 (the old condition stays declared).
+    For the controller writer: `endpoint_not_allowed`, the target host is not
+    on the list of permitted endpoints and nothing was sent. New:
+    `audit.SessionReasons()`, `audit.BoundReasons()`, `audit.NoChangeActions()`,
+    `audit.ActionAuthnDelegate`.
+  - **`error.type` wording.** `validation` no longer says "refused by the
+    writer's own check": it is "the request could not be formed (missing or
+    invalid input); no rule forbade it and nothing was sent". A rule of ours that
+    forbids a call, with nothing sent, is no `error.type`: the record is denied
+    and says why in `krateo.audit.denial_reason`. The schema and docs/usage.md
+    say so.
+  - **`audittest.AssertNothingLeftOut`** (with `audittest.AllowOmitted` and
+    `audit.KeysAskedFor`) fails when a field set on an `Event` is not on the
+    emitted record, naming the key: Emit leaves a key out when the writer, the
+    action or the outcome do not fit it, and an Emitter built without
+    `WithWriter` drops every writer-bound key. A test fails when `Event` gains a
+    field the key table does not know. docs/usage.md now says at the top that
+    `WithWriter` is needed for those keys.
+
 - **2026-12-23**: v0.28.0 (in preparation, not tagged). Everything is additive:
   every record valid in v0.27.0 stays valid with the same result.
   - **`error.type` (`Event.ErrorType`).** Why a change did not complete, one of

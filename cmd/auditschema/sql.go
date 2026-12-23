@@ -98,8 +98,17 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondUsernameReservation:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.UsernameReservationActions()) + ")",
 	audit.CondReservedForRequired: "(" + attr(audit.KeyAction) + " IN " + inList(audit.UsernameReservationActions()) + " AND (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
 		" OR " + attr(audit.KeyDenialReason) + " IN " + inList(nameReasons()) + "))",
-	audit.CondNoChangeAllowed: "(" + attr(audit.KeyAction) + " IN " + inList(audit.UsernameReservationActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
-	audit.CondNoChange:        "(" + attr(audit.KeyNoChange) + " != '')",
+	audit.CondNoChangeAllowed:     "(" + attr(audit.KeyAction) + " IN " + inList(audit.NoChangeActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondSessionAction:       "(" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + ")",
+	audit.CondSessionEnd:          "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + ")",
+	audit.CondSessionEndSucceeded: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondSessionEndCounted:   "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeSuccess) + ", " + lit(audit.OutcomeFailure) + "))",
+	audit.CondSessionEndFailed:    "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + ")",
+	// credentials_removed at least 1: a whole number written without a leading zero, 1 or more (ints are stored as text).
+	audit.CondSessionClaimRequired: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND match(" + attr(audit.KeySessionCredentialsRemoved) + ", '^[1-9][0-9]*$'))",
+	audit.CondAffectedUserNamed:    "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonBadCredentials) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + ")",
+	audit.CondBoundReasonOffAction: boundReasonOffActionSQL(),
+	audit.CondNoChange:             "(" + attr(audit.KeyNoChange) + " != '')",
 	// The identity_provider writer (v0.27.0).
 	audit.CondIDPSignin:              "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPSignin) + ")",
 	audit.CondIDPAccount:             "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAccountActions()) + ")",
@@ -160,6 +169,17 @@ func credentialTargetSQL() string {
 // repeatedSQL is condition repeated: any of the three keys of a summary of
 // repeated attempts.
 const repeatedSQL = "arrayExists(k -> startsWith(k, 'krateo.audit.repeated.'), mapKeys(LogAttributes))"
+
+// boundReasonOffActionSQL is condition bound_reason_off_action: a bound reason
+// (audit.BoundReasons) on an action that may not carry it (audit.ReasonActions),
+// each reason with its own list.
+func boundReasonOffActionSQL() string {
+	var ors []string
+	for _, r := range audit.BoundReasons() {
+		ors = append(ors, "("+attr(audit.KeyDenialReason)+" = "+lit(r)+" AND "+attr(audit.KeyAction)+" NOT IN "+inList(audit.ReasonActions(r))+")")
+	}
+	return "(" + strings.Join(ors, " OR ") + ")"
+}
 
 // callerOptionalSQL is condition caller_optional: a refused exchange whose
 // subject token was not accepted.

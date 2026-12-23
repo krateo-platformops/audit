@@ -124,14 +124,25 @@ func CallerOptionalReasons() []string { return slices.Clone(callerOptionalReason
 // user.name is a gap and needs the marker.
 func CallerOptionalActions() []string { return slices.Clone(callerOptionalActions) }
 
-// ReasonActions returns the krateo.action values a sign-in reason may be written
-// on: SignInActions, and for policy_refused also authn.delegate.credential. It is
-// nil for a reason that is not one of SignInReasons: those are bound to no action.
+// ReasonActions returns the krateo.action values a bound denial reason may be
+// written on, for a reason of BoundReasons; nil for any other (those are bound to
+// no action). For the eight sign-in reasons (v0.26.0) it is SignInActions, and
+// for policy_refused also authn.delegate.credential. For the reasons of v0.29.0:
+// session_end_not_allowed on SessionActions; session_ended on SignInActions (the
+// five logins, the OIDC step-up and both token exchanges) and on authn.delegate
+// and authn.delegate.credential; account_blocked on the logins, the OIDC step-up
+// (MethodsActions) and authn.delegate and authn.delegate.credential.
 func ReasonActions(reason string) []string {
-	if !slices.Contains(signInReasons, reason) {
+	switch {
+	case reason == DenialReasonSessionEndNotAllowed:
+		return slices.Clone(sessionActions)
+	case reason == DenialReasonSessionEnded:
+		return append(slices.Clone(signInActions), ActionAuthnDelegate, ActionAuthnDelegateCredential)
+	case reason == DenialReasonAccountBlocked:
+		return append(slices.Clone(methodsActions), ActionAuthnDelegate, ActionAuthnDelegateCredential)
+	case !slices.Contains(signInReasons, reason):
 		return nil
-	}
-	if reason == DenialReasonPolicyRefused {
+	case reason == DenialReasonPolicyRefused:
 		return append(slices.Clone(signInActions), ActionAuthnDelegateCredential)
 	}
 	return slices.Clone(signInActions)

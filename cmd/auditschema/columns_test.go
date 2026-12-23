@@ -109,6 +109,19 @@ var fixtureValue = map[string]attribute.Value{
 	// authn's reserved names (v0.27.0): the account a name is for, and that nothing was written.
 	audit.KeyReservedForClaim: attribute.StringValue(`["oidc","https://idp.example.com/realms/krateo","00000000-0000-4000-8000-000000000001"]`),
 	audit.KeyNoChange:         attribute.BoolValue(true),
+	// ending a sign-in (v0.29.0), and the caller's unverified statement of the cause.
+	audit.KeyAffectedUserClaim:           attribute.StringValue(`["oidc","https://idp.example.com/realms/krateo","00000000-0000-4000-8000-000000000001"]`),
+	audit.KeySessionSigninBlocked:        attribute.BoolValue(true),
+	audit.KeySessionCredentialsRemoved:   attribute.Int64Value(2),
+	audit.KeySessionCredentialsRemaining: attribute.Int64Value(1),
+	audit.KeySessionIssuedBefore:         attribute.Int64Value(1700000000000000000),
+	audit.KeyAssertedCauseAPIGroup:       attribute.StringValue("example.krateo.io"),
+	audit.KeyAssertedCauseAPIVersion:     attribute.StringValue("v1alpha1"),
+	audit.KeyAssertedCauseResource:       attribute.StringValue("examples"),
+	audit.KeyAssertedCauseNamespace:      attribute.StringValue("example-ns"),
+	audit.KeyAssertedCauseName:           attribute.StringValue("example"),
+	audit.KeyAssertedCauseUID:            attribute.StringValue("00000000-0000-4000-8000-0000000000dd"),
+	audit.KeyAssertedCauseGeneration:     attribute.Int64Value(3),
 	// the identity provider's events (v0.27.0).
 	audit.KeySourceEventID:                attribute.StringValue("0a08bb91-090b-411f-95a0-45b6061bccc4"),
 	audit.KeySourceEventType:              attribute.StringValue("EXAMPLE_EVENT"),
@@ -487,6 +500,38 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"a release refused, name in use, no claim", noClaim(refused)},
 			fixtureRow{"a refusal that is not about the name, no claim", noClaim(setKey(refused, s(audit.KeyDenialReason, audit.DenialReasonUsernameReserveNotAllowed)))},
 			fixtureRow{"a claim and no change on another action", setKey(rich, s(audit.KeyAction, "example.action"), s(audit.KeyOutcome, audit.OutcomeSuccess))},
+		)
+		// v0.29.0: ending a sign-in. The rich row is a refusal of another action;
+		// these rows make each condition of the two session actions hold, with
+		// each key they require present and missing, and the session reasons on
+		// the actions that may and may not carry them.
+		drop := func(attrs []attribute.KeyValue, key string) []attribute.KeyValue {
+			return dropKeys(attrs, func(k string) bool { return k == key })
+		}
+		end := drop(setKey(rich, s(audit.KeyAction, audit.ActionAuthnSessionEnd), s(audit.KeyOutcome, audit.OutcomeSuccess)), audit.KeyDenialReason)
+		unblock := setKey(end, s(audit.KeyAction, audit.ActionAuthnSessionUnblock))
+		failed := setKey(end, s(audit.KeyOutcome, audit.OutcomeFailure))
+		endRefused := setKey(end, s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonSessionEndNotAllowed))
+		rows = append(rows,
+			fixtureRow{"an end that succeeded", end},
+			fixtureRow{"an end, no person", drop(end, audit.KeyAffectedUser)},
+			fixtureRow{"an end, no claim", drop(end, audit.KeyAffectedUserClaim)},
+			fixtureRow{"an end, no signin_blocked", drop(end, audit.KeySessionSigninBlocked)},
+			fixtureRow{"an end, no credentials_removed", drop(end, audit.KeySessionCredentialsRemoved)},
+			fixtureRow{"an end that removed none, no claim", drop(setKey(end, attribute.Int64(audit.KeySessionCredentialsRemoved, 0)), audit.KeyAffectedUserClaim)},
+			fixtureRow{"an end that failed", failed},
+			fixtureRow{"an end that failed, no person", drop(failed, audit.KeyAffectedUser)},
+			fixtureRow{"an unblock that succeeded", unblock},
+			fixtureRow{"an unblock, no person", drop(unblock, audit.KeyAffectedUser)},
+			fixtureRow{"an end refused", endRefused},
+			fixtureRow{"an unblock refused", setKey(endRefused, s(audit.KeyAction, audit.ActionAuthnSessionUnblock))},
+			fixtureRow{"an end refused, no person", drop(endRefused, audit.KeyAffectedUser)},
+			fixtureRow{"session_ended on a login", setKey(endRefused, s(audit.KeyAction, audit.ActionAuthnLoginBasic), s(audit.KeyDenialReason, audit.DenialReasonSessionEnded))},
+			fixtureRow{"session_ended on a token exchange", setKey(endRefused, s(audit.KeyAction, audit.ActionTokenExchange), s(audit.KeyDenialReason, audit.DenialReasonSessionEnded))},
+			fixtureRow{"account_blocked on a login", setKey(endRefused, s(audit.KeyAction, audit.ActionAuthnLoginOIDC), s(audit.KeyDenialReason, audit.DenialReasonAccountBlocked))},
+			fixtureRow{"account_blocked on a token exchange", setKey(endRefused, s(audit.KeyAction, audit.ActionTokenExchange), s(audit.KeyDenialReason, audit.DenialReasonAccountBlocked))},
+			fixtureRow{"account_blocked on an end", setKey(endRefused, s(audit.KeyDenialReason, audit.DenialReasonAccountBlocked))},
+			fixtureRow{"session_end_not_allowed on a call", setKey(endRefused, s(audit.KeyAction, "example.action"))},
 		)
 	}
 	if w == audit.WriterAction {

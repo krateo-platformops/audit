@@ -256,6 +256,48 @@ type Event struct {
 	// StatusCode and ObjectUID out even if they are set (Check refuses them
 	// beside it), and neither is a gap.
 	NoChange bool
+	// AffectedUserClaim is the claim of the identity whose sign-in was ended or
+	// unblocked (krateo.audit.affected_user.claim, v0.29.0), in the form of
+	// IdentityClaim: authn's storage.EncodeClaim(strategy, issuer, subject), as
+	// authn holds it on the credential it removed. Only on ActionAuthnSessionEnd
+	// and ActionAuthnSessionUnblock (SessionActions), and only when it is of
+	// format identity_claim (ValidIdentityClaim): otherwise, or when malformed,
+	// Emit leaves it out. Required on an ActionAuthnSessionEnd with Outcome
+	// success when SessionCredentialsRemoved is at least 1; Check then reports it
+	// missing. The person's name is AffectedUser, required on both actions.
+	AffectedUserClaim string
+	// SessionSigninBlocked says whether ending the sign-in also blocked the
+	// person from signing in again (krateo.audit.session.signin_blocked,
+	// v0.29.0): nil omits it, true and false are both written. Only on
+	// ActionAuthnSessionEnd with Outcome success, where it is required; Emit
+	// leaves it out anywhere else.
+	SessionSigninBlocked *bool
+	// SessionCredentialsRemoved is how many credentials the ending removed
+	// (krateo.audit.session.credentials_removed, v0.29.0): nil omits it, 0 is
+	// written (a repeat, the sign-in was already ended). Only on
+	// ActionAuthnSessionEnd with Outcome success, where it is required, or
+	// failure, where it counts a partial removal; Emit leaves it out anywhere
+	// else and when it is negative.
+	SessionCredentialsRemoved *int64
+	// SessionCredentialsRemaining is how many credentials the ending could not
+	// remove (krateo.audit.session.credentials_remaining, v0.29.0): 1 or more.
+	// Only on ActionAuthnSessionEnd with Outcome failure; Emit leaves it out
+	// anywhere else and when it is below 1. Optional.
+	SessionCredentialsRemaining *int64
+	// SessionIssuedBefore is the time before which every token of the person is
+	// refused once the sign-in is ended
+	// (krateo.audit.session.issued_before_time_unix_nano, v0.29.0), written as
+	// nanoseconds since the Unix epoch. Zero omits it. Only on
+	// ActionAuthnSessionEnd, optional.
+	SessionIssuedBefore time.Time
+	// AssertedCause is what the caller of ActionAuthnSessionEnd or
+	// ActionAuthnSessionUnblock said caused the call
+	// (krateo.audit.asserted.cause_ref.*, v0.29.0), exactly as the caller
+	// stated it. It is NOT verified, and it is never read as Cause
+	// (krateo.audit.cause_ref.*, which a controller establishes itself and which
+	// sets the retention class of a record). Only on SessionActions; Emit leaves
+	// it out anywhere else. Optional.
+	AssertedCause CauseRef
 	// TokenAudience is the audience of the token a /delegate exchange issued,
 	// or the requested audience it refused with
 	// DenialReasonAudienceNotAllowed (krateo.audit.token.audience, v0.15.0),
@@ -698,6 +740,10 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// error.type (v0.28.0): the controller's, the action's and pam's, each with its own list and outcome.
 		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return kv.Key == KeyErrorType })
 	}
+	if e.writer != WriterRequest && e.writer != "" {
+		// Ending a sign-in (v0.29.0) is the request writer's: any other declared writer has none of these keys.
+		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return sessionKeys[string(kv.Key)] })
+	}
 	if e.writer == WriterIdentityProvider {
 		// The provider's event was no request of ours: it has no trace and no
 		// session, and Emit adds neither.
@@ -966,7 +1012,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyHTTPMethodOriginal, original)
 	// A reservation that wrote nothing states so, and then has no status code and no
 	// object uid: Emit never writes what Check refuses beside krateo.audit.no_change.
-	noChange := ev.NoChange && ev.Outcome == OutcomeSuccess && slices.Contains(usernameReservationActions, ev.Action)
+	noChange := ev.NoChange && ev.Outcome == OutcomeSuccess && slices.Contains(noChangeActions, ev.Action)
 	if !noChange {
 		num(KeyHTTPStatusCode, int64(ev.StatusCode))
 	}
@@ -996,6 +1042,35 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	}
 	if noChange {
 		attrs = append(attrs, attribute.Bool(KeyNoChange, true))
+	}
+	// Ending a sign-in (v0.29.0): each key only where its own rule allows it, so
+	// Emit never writes what Check refuses (emit drops them all for a writer other
+	// than the request writer).
+	if slices.Contains(sessionActions, ev.Action) {
+		if ValidIdentityClaim(ev.AffectedUserClaim) {
+			add(KeyAffectedUserClaim, ev.AffectedUserClaim)
+		}
+		add(KeyAssertedCauseAPIGroup, ev.AssertedCause.Group)
+		add(KeyAssertedCauseAPIVersion, ev.AssertedCause.Version)
+		add(KeyAssertedCauseResource, ev.AssertedCause.Resource)
+		add(KeyAssertedCauseNamespace, ev.AssertedCause.Namespace)
+		add(KeyAssertedCauseName, ev.AssertedCause.Name)
+		add(KeyAssertedCauseUID, ev.AssertedCause.UID)
+		num(KeyAssertedCauseGeneration, ev.AssertedCause.Generation)
+	}
+	if ev.Action == ActionAuthnSessionEnd {
+		if ev.Outcome == OutcomeSuccess && ev.SessionSigninBlocked != nil {
+			attrs = append(attrs, attribute.Bool(KeySessionSigninBlocked, *ev.SessionSigninBlocked))
+		}
+		if (ev.Outcome == OutcomeSuccess || ev.Outcome == OutcomeFailure) && ev.SessionCredentialsRemoved != nil && *ev.SessionCredentialsRemoved >= 0 {
+			attrs = append(attrs, attribute.Int64(KeySessionCredentialsRemoved, *ev.SessionCredentialsRemoved))
+		}
+		if ev.Outcome == OutcomeFailure && ev.SessionCredentialsRemaining != nil && *ev.SessionCredentialsRemaining >= 1 {
+			attrs = append(attrs, attribute.Int64(KeySessionCredentialsRemaining, *ev.SessionCredentialsRemaining))
+		}
+		if !ev.SessionIssuedBefore.IsZero() {
+			attrs = append(attrs, attribute.Int64(KeySessionIssuedBefore, ev.SessionIssuedBefore.UnixNano()))
+		}
 	}
 	if ev.Preview != PreviewUnknown {
 		attrs = append(attrs, attribute.Bool(KeyPreview, ev.Preview == PreviewTrue))

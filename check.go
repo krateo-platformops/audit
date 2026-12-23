@@ -567,7 +567,25 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return actionIs(present, usernameReservationActions...) &&
 			(strOf(present, KeyOutcome) == OutcomeSuccess || strings.HasPrefix(strOf(present, KeyDenialReason), "name_")), true
 	case CondNoChangeAllowed:
-		return actionIs(present, usernameReservationActions...) && strOf(present, KeyOutcome) == OutcomeSuccess, true
+		return actionIs(present, noChangeActions...) && strOf(present, KeyOutcome) == OutcomeSuccess, true
+	case CondSessionAction:
+		return actionIs(present, sessionActions...), true
+	case CondSessionEnd:
+		return actionIs(present, ActionAuthnSessionEnd), true
+	case CondSessionEndSucceeded:
+		return actionIs(present, ActionAuthnSessionEnd) && strOf(present, KeyOutcome) == OutcomeSuccess, true
+	case CondSessionEndCounted:
+		o := strOf(present, KeyOutcome)
+		return actionIs(present, ActionAuthnSessionEnd) && (o == OutcomeSuccess || o == OutcomeFailure), true
+	case CondSessionEndFailed:
+		return actionIs(present, ActionAuthnSessionEnd) && strOf(present, KeyOutcome) == OutcomeFailure, true
+	case CondSessionClaimRequired:
+		n, ok := intOf(present, KeySessionCredentialsRemoved)
+		return actionIs(present, ActionAuthnSessionEnd) && strOf(present, KeyOutcome) == OutcomeSuccess && ok && n >= 1, true
+	case CondAffectedUserNamed:
+		return strOf(present, KeyDenialReason) == DenialReasonBadCredentials || actionIs(present, sessionActions...), true
+	case CondBoundReasonOffAction:
+		return boundReasonOffAction(present), true
 	case CondNoChange:
 		return has(KeyNoChange), true
 	case CondGrantExchangeApproved:
