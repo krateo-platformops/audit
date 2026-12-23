@@ -465,3 +465,89 @@ func TestHelpers_NeverPrintAValue(t *testing.T) {
 		}
 	}
 }
+
+// v0.29.0: AssertNothingLeftOut. Emit leaves a key out without a word when the
+// writer, the action or the outcome do not fit it; the helper names it.
+func TestAssertNothingLeftOut(t *testing.T) {
+	failed := audit.Event{Action: "rest.write", Verb: "post", HTTPMethod: "POST", ServerAddress: "h", Outcome: audit.OutcomeFailure,
+		StatusCode: 502, ErrorType: audit.ErrorTypeVendorFailed}
+	emit := func(opts ...audit.Option) *audittest.Recorder {
+		rec := audittest.NewRecorder(t)
+		audit.New(rec.Logger("test/audit"), append([]audit.Option{audit.WithActor(sa, audit.ClassController)}, opts...)...).Emit(spanCtx(t), failed)
+		return rec
+	}
+	// with the writer the key is there
+	withW := emit(audit.WithWriter(audit.WriterController))
+	if msgs := failures(t, func(tb testing.TB) { audittest.AssertNothingLeftOut(tb, failed, withW.Only(t)) }); len(msgs) != 0 {
+		t.Errorf("an emitter with its writer: %q", msgs)
+	}
+	// without it error.type is silently left out (no writer, no list of values), and the helper says so
+	noW := emit()
+	msgs := failures(t, func(tb testing.TB) { audittest.AssertNothingLeftOut(tb, failed, noW.Only(t)) })
+	if len(msgs) != 1 || !strings.Contains(msgs[0], audit.KeyErrorType) || !strings.Contains(msgs[0], "audit.WithWriter") {
+		t.Errorf("an emitter without WithWriter: %q", msgs)
+	}
+	if msgs := failures(t, func(tb testing.TB) {
+		audittest.AssertNothingLeftOut(tb, failed, noW.Only(t), audittest.AllowOmitted(audit.KeyErrorType))
+	}); len(msgs) != 0 {
+		t.Errorf("AllowOmitted(error.type) still fails: %q", msgs)
+	}
+	// a value that does not belong where it is: the claim of a reservation on another action
+	rec := audittest.NewRecorder(t)
+	ev := audit.Event{Action: "call", Verb: "get", ServerAddress: "h", Outcome: audit.OutcomeSuccess, ReservedForClaim: `["a","b","c"]`}
+	audit.New(rec.Logger("test/audit"), audit.WithActor(sa, audit.ClassController), audit.WithWriter(audit.WriterController)).Emit(spanCtx(t), ev)
+	msgs = failures(t, func(tb testing.TB) { audittest.AssertNothingLeftOut(tb, ev, rec.Only(t)) })
+	if len(msgs) != 1 || !strings.Contains(msgs[0], audit.KeyReservedForClaim) {
+		t.Errorf("a claim on another action: %q", msgs)
+	}
+	// the messages name keys, never a value
+	for _, m := range msgs {
+		if strings.Contains(m, `["a","b","c"]`) {
+			t.Errorf("a helper printed a value: %q", m)
+		}
+	}
+}
+
+// v0.29.0: authn's calls that end a sign-in conform, and every key their
+// outcome asks for is load-bearing (the falsifier).
+func TestSessionEndRecordsConformAndEveryRequiredKeyIsDetected(t *testing.T) {
+	claim := `["oidc","https://idp.example.com/realms/krateo","00000000-0000-4000-8000-000000000001"]`
+	base := func(action, outcome string) audit.Event {
+		path := "/sessions/end"
+		if action == audit.ActionAuthnSessionUnblock {
+			path = "/sessions/unblock"
+		}
+		ev := audit.Event{UserName: "example-service", ActorClass: audit.ClassService, Action: action, Verb: "post", HTTPMethod: "POST",
+			Outcome: outcome, AffectedUser: "example-user", URLPath: path, RequestURI: path, SourceIPs: []string{"192.0.2.10"}}
+		if outcome != audit.OutcomeDenied {
+			ev.StatusCode = 200
+		}
+		return ev
+	}
+	n, yes := int64(2), true
+	endOK := base(audit.ActionAuthnSessionEnd, audit.OutcomeSuccess)
+	endOK.SessionSigninBlocked, endOK.SessionCredentialsRemoved, endOK.AffectedUserClaim = &yes, &n, claim
+	partial := base(audit.ActionAuthnSessionEnd, audit.OutcomeFailure)
+	one := int64(1)
+	partial.StatusCode, partial.SessionCredentialsRemoved, partial.SessionCredentialsRemaining, partial.AffectedUserClaim = 500, &one, &one, claim
+	refused := base(audit.ActionAuthnSessionUnblock, audit.OutcomeDenied)
+	refused.DenialReason = audit.DenialReasonSessionEndNotAllowed
+	nothing := base(audit.ActionAuthnSessionUnblock, audit.OutcomeSuccess)
+	nothing.NoChange = true
+	for name, ev := range map[string]audit.Event{
+		"ended": endOK, "partial removal": partial, "unblock refused": refused, "unblock with nothing blocked": nothing,
+		"unblocked": base(audit.ActionAuthnSessionUnblock, audit.OutcomeSuccess),
+	} {
+		rec := audittest.NewRecorder(t)
+		audit.New(rec.Logger("test/audit"), audit.WithWriter(audit.WriterRequest)).Emit(sessionCtx(t), ev)
+		r := rec.Only(t)
+		audittest.AssertConformant(t, audit.WriterRequest, r)
+		audittest.AssertNothingLeftOut(t, ev, r)
+		if msgs := failures(t, func(tb testing.TB) { audittest.AssertRequiredKeysDetected(tb, audit.WriterRequest, r) }); len(msgs) != 0 {
+			t.Errorf("%s: required keys: %q", name, msgs)
+		}
+		if msgs := failures(t, func(tb testing.TB) { audittest.AssertEnumsDetected(tb, audit.WriterRequest, r) }); len(msgs) != 0 {
+			t.Errorf("%s: enums: %q", name, msgs)
+		}
+	}
+}

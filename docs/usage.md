@@ -30,6 +30,16 @@ Build one `Emitter` at startup from the process `LoggerProvider` and inject it.
 A nil `*Emitter`, or one built with a nil logger, is a no-op, so a component
 with OTLP logs switched off needs no guard at each call site.
 
+**Build it with `audit.WithWriter`.** An Emitter built without it still writes
+most keys, but four things differ, and none of them fails: it leaves out
+`error.type` (only the controller, action and pam writers have a list of values);
+it writes no `dry_run=false` and mints no request id for a record with a phase;
+it marks a gap only when every writer class that can write the key would have to,
+so a record can look complete when it is not. An Emitter that names another
+*declared* writer drops the keys of ending a sign-in (v0.29.0), which are the
+request writer's. The test that catches a key left out is
+`audittest.AssertNothingLeftOut` (see "Testing a writer").
+
 ## When to emit
 
 - **One event per write, after the call**, carrying the authority's answer
@@ -1400,7 +1410,8 @@ result record only, as before.
 | `rate_limited` | 429: refused for now, try later |
 | `transport` | the connection never came about, so nothing happened |
 | `no_answer` | the request was sent and no answer came, so the change may or may not have happened |
-| `validation` | refused by the writer's own check before anything was sent |
+| `validation` | the request could not be formed (missing or invalid input); no rule forbade it, and nothing was sent |
+| (no class) | a rule of ours forbids it and nothing was sent: no `error.type`; `Outcome` `denied` plus `DenialReason` |
 | `_OTHER` | any other cause |
 
 The key is optional. It goes only with `Outcome` `failure` or `unknown` (an
@@ -1420,6 +1431,74 @@ not store a link that worked, and what was done with it shows in the
 credential and address events. This is a note and no rule: `success` stays
 allowed.
 
+## Adopting v0.29.0
+
+Everything is additive: every record valid in v0.28.0 stays valid with the same
+result. v0.29.0 adds what authn writes when a service ends a person's sign-in,
+three denial reasons, one for the controller writer, and a test helper.
+
+**Ending a sign-in** (authn#260), the request writer's. Two actions,
+`audit.ActionAuthnSessionEnd` (`authn.session.end`) and
+`audit.ActionAuthnSessionUnblock` (`authn.session.unblock`;
+`audit.SessionActions()` lists both). The actor is the service that called
+authn, never the person: the person is `Event.AffectedUser`
+(`krateo.audit.affected_user.name`), required on both actions with outcome `success`; on a denied or failed record it is optional, written when known and never a placeholder (the caller may not be mapped, the body may be unreadable or have no username).
+
+| Event field | Key | Rule |
+|---|---|---|
+| `AffectedUserClaim` | `krateo.audit.affected_user.claim` | the identity's claim, format `identity_claim`; required on an end with `Outcome` success when `SessionCredentialsRemoved` is at least 1, optional otherwise (an unblock too) |
+| `SessionSigninBlocked` (`*bool`) | `krateo.audit.session.signin_blocked` | required on an end with success; `true` and `false` are both written, `nil` omits it |
+| `SessionCredentialsRemoved` (`*int64`) | `krateo.audit.session.credentials_removed` | 0 or more; required on an end with success (0 is a repeat: the sign-in was already ended); allowed on an end with failure (a partial removal) |
+| `SessionCredentialsRemaining` (`*int64`) | `krateo.audit.session.credentials_remaining` | 1 or more; only on an end with failure, optional |
+| `SessionIssuedBefore` (`time.Time`) | `krateo.audit.session.issued_before_time_unix_nano` | nanoseconds since the Unix epoch; only on an end, optional; the zero time omits it |
+| `NoChange` | `krateo.audit.no_change` | now also on an unblock with success: nothing was blocked. Emit then leaves out the status code and the object uid, as for a reservation |
+| `AssertedCause` (`CauseRef`) | `krateo.audit.asserted.cause_ref.{api_group,api_version,resource,namespace,name,uid,generation}` | what the caller said caused the call, optional, both actions |
+
+A nil pointer means "not stated" and the key is left out; a pointer to `false` or to `0` is written, because `signin_blocked=false` and `credentials_removed=0` are both meaningful on a success.
+
+`AssertedCause` is the caller's statement and authn does not verify it. It is
+never read as `Cause` (`krateo.audit.cause_ref.*`), which a controller
+establishes itself and which sets the retention class of a record: the asserted
+keys live under `krateo.audit.asserted.` for that reason, and nothing reads them
+as a cause. How long a record is kept is decided where the records are stored,
+not here: both actions belong to the class of administrators' actions, kept as
+the sign-ins are, with the address of the caller kept the same way.
+
+Emit leaves out a key where it is not allowed (the claim on another action,
+`signin_blocked` on a failure, `credentials_remaining` on a success, a negative
+count) and for any declared writer other than the request writer; Check reports
+the same key written another way as `unexpected` (or `not-for-writer`, or
+`out-of-range` for a count below its floor).
+
+**Three denial reasons for the request writer**, each only on the actions named
+(`audit.ReasonActions` lists them; Check reports them anywhere else as
+`unexpected`; `audit.SessionReasons()`, `audit.BoundReasons()`):
+
+| Reason | Meaning | Actions |
+|---|---|---|
+| `session_end_not_allowed` | the caller may not end or unblock a sign-in | `authn.session.end`, `authn.session.unblock` |
+| `session_ended` | a token or a sign-in under way was refused because the person's sign-in had been ended | `authn.login.*`, `authn.stepup.oidc`, `authn.delegate`, `authn.delegate.credential`, `token.exchange`, `grant.exchange` |
+| `account_blocked` | the person is blocked on THIS installation | `authn.login.*`, `authn.stepup.oidc`, `authn.delegate`, `authn.delegate.credential` |
+
+`account_disabled` keeps its meaning: the account is disabled at the identity
+source. `account_blocked` is the installation's own block, set by ending a
+sign-in. In all three the caller is known (none is among
+`audit.CallerUnknownReasons()`).
+
+**`endpoint_not_allowed`**, a denial reason of the controller writer: the target
+host is not on the list of permitted endpoints, and nothing was sent. It is a
+rule of ours that forbids the call, so the record is `denied` with this reason
+and has no `error.type` (see the table in v0.28.0). `validation` now says what it
+always meant: the request could not be formed, no rule forbade it.
+
+**A test that fails when Emit left something out.**
+`audittest.AssertNothingLeftOut(t, ev, rec)` compares the keys the fields set on
+`ev` ask for (`audit.KeysAskedFor`) with the record and fails, naming each key
+that is missing and never a value. `audittest.AllowOmitted(keys...)` accepts a
+key left out on purpose. It catches `error.type` on an Emitter built without
+`WithWriter`, the keys of another declared writer, and a value set where the writer, the action or the outcome do not allow it. Run it
+beside `AssertConformant`, which cannot see a key that was never written.
+
 ## Testing a writer
 
 Drive each emit site through the real SDK and assert the record conforms for
@@ -1435,6 +1514,13 @@ audittest.AssertConformant(t, audit.WriterController, r)
 audittest.AssertRequiredKeysDetected(t, audit.WriterController, r)
 audittest.AssertEnumsDetected(t, audit.WriterController, r)
 ```
+
+`AssertConformant` cannot see a key that Emit never wrote: a record without an
+optional key conforms. Add `audittest.AssertNothingLeftOut(t, ev, r)` with the
+`Event` you emitted (v0.29.0): it fails, naming the key, when a field you set is
+not on the record, which is what `error.type` on an Emitter built without `WithWriter`, a key
+set on the wrong action and a value of the wrong outcome all do. A key you set
+on purpose where it is not allowed is accepted with `audittest.AllowOmitted`.
 
 `AssertRequiredKeysDetected` removes each key `Check` requires of that record,
 one at a time, and fails unless `Check` then reports it missing.

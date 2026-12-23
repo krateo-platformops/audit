@@ -749,6 +749,32 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 			rows = append(rows, row)
 		}
 	}
+	// v0.29.0: ending a sign-in. Each action that may carry a bound reason, each
+	// outcome, each of the reasons and each count of credentials removed (none,
+	// 0, 1, more, and the key absent), with and without the person named.
+	for _, act := range append([]string{"", audit.ActionAuthnLoginBasic, audit.ActionAuthnStepupOIDC, audit.ActionTokenExchange, audit.ActionAuthnDelegate,
+		audit.ActionAuthnDelegateCredential, "call"}, audit.SessionActions()...) {
+		for _, o := range []string{"", audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeDenied, audit.OutcomeUnknown} {
+			for _, r := range append([]string{"", audit.DenialReasonBadCredentials, audit.DenialReasonPolicyRefused}, audit.SessionReasons()...) {
+				for _, n := range []int64{-1, 0, 1, 7, 10} {
+					row := []attribute.KeyValue{}
+					if act != "" {
+						row = append(row, s(audit.KeyAction, act))
+					}
+					if o != "" {
+						row = append(row, s(audit.KeyOutcome, o))
+					}
+					if r != "" {
+						row = append(row, s(audit.KeyDenialReason, r))
+					}
+					if n >= 0 {
+						row = append(row, attribute.Int64(audit.KeySessionCredentialsRemoved, n))
+					}
+					rows = append(rows, row)
+				}
+			}
+		}
+	}
 	// Every client key alone, and source beside one other: the client
 	// conditions decide on which key is present.
 	for _, k := range audit.Keys() {

@@ -104,7 +104,44 @@ func Without(attrs []attribute.KeyValue, key string) []attribute.KeyValue {
 // Option relaxes AssertConformant.
 type Option func(*settings)
 
-type settings struct{ allowIncomplete map[string]bool }
+type settings struct{ allowIncomplete, allowOmitted map[string]bool }
+
+// AllowOmitted accepts that Emit left the given keys out of a record although the
+// Event asked for them (AssertNothingLeftOut): use it for a key you set on
+// purpose where it is not allowed, and say why next to it.
+func AllowOmitted(keys ...string) Option {
+	return func(s *settings) {
+		if s.allowOmitted == nil {
+			s.allowOmitted = map[string]bool{}
+		}
+		for _, k := range keys {
+			s.allowOmitted[k] = true
+		}
+	}
+}
+
+// AssertNothingLeftOut fails t when a field set on ev is not on rec (v0.29.0).
+// Emit leaves a key out without a word when its value is not valid or when the
+// emitter's writer, the record's action or its outcome do not fit it (error.type
+// on a success, reserved_for.claim on another action), and an Emitter built
+// WITHOUT audit.WithWriter leaves out error.type (no writer has a list of values
+// for it) and keys of another declared writer are dropped: the record still
+// conforms, so AssertConformant stays silent. This one compares the keys ev asks
+// for (audit.KeysAskedFor) with the record and names each missing key, never a
+// value. A key left out on purpose is accepted with AllowOmitted.
+func AssertNothingLeftOut(t testing.TB, ev audit.Event, rec sdklog.Record, opts ...Option) {
+	t.Helper()
+	var s settings
+	for _, o := range opts {
+		o(&s)
+	}
+	attrs := Attributes(rec)
+	for _, k := range audit.KeysAskedFor(ev) {
+		if !carries(attrs, k) && !s.allowOmitted[k] {
+			t.Errorf("audittest: the Event asked for %s and Emit left it out (does the emitter have audit.WithWriter, and do the writer, the action and the outcome allow the key?)", k)
+		}
+	}
+}
 
 // AllowIncomplete accepts a record marked krateo.audit.incomplete for the
 // given keys (or audit.RuleTarget): use it for a site whose record cannot

@@ -12,7 +12,7 @@ import (
 )
 
 // The krateo.action literals of group management (v0.25.0). They are generic:
-// any writer that creates, reads or deletes a group in an identity provider,
+// any writer that creates, describes anew or deletes a group in an identity provider,
 // or adds a person to one or removes them, may use them, whatever the
 // provider. The action writer writes all five; the controller writer keeps
 // ActionMembershipJoin and ActionMembershipLeave. The schema holds them
@@ -21,7 +21,8 @@ import (
 const (
 	// ActionGroupCreate: a group was created.
 	ActionGroupCreate = "group.create"
-	// ActionGroupDescribe: a group was read.
+	// ActionGroupDescribe: the description of a group was changed (an intent and
+	// a result, or one denied result). It is not a read.
 	ActionGroupDescribe = "group.describe"
 	// ActionGroupDelete: a group was deleted.
 	ActionGroupDelete = "group.delete"

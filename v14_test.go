@@ -497,7 +497,7 @@ func TestKeptExistingValue_TextMatchesTheEmitter(t *testing.T) {
 	}
 	yaml := read("schema/v1.yaml")
 	start := strings.Index(yaml, "# kept_existing_value (v0.14.0)")
-	end := strings.Index(yaml, "controller: {level: optional, values: [kept_resource_policy, kept_existing_value]}")
+	end := strings.Index(yaml, "controller: {level: optional, values: [kept_resource_policy, kept_existing_value, endpoint_not_allowed]}")
 	if start < 0 || end < start {
 		t.Fatal("no kept_existing_value comment in schema/v1.yaml")
 	}

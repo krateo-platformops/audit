@@ -89,7 +89,7 @@ func TestParse_RefusesABrokenSchema(t *testing.T) {
 		"unknown only_when":    {"    only_when: method_other\n", "    only_when: method_othr\n", `only_when "method_othr" is not a declared condition`},
 		// A `when` with an unquoted comma splits into a second, unknown field.
 		"unquoted comma in when":    {`when: "a successful, non-dry-run write"}`, `when: a successful, non-dry-run write}`, `requirement field "non-dry-run write" is not one of`},
-		"unknown requirement field": {"controller: {level: optional, values: [kept_resource_policy, kept_existing_value]}", "controller: {level: optional, values: [kept_resource_policy], colour: red}", `requirement field "colour" is not one of`},
+		"unknown requirement field": {"controller: {level: optional, values: [kept_resource_policy, kept_existing_value, endpoint_not_allowed]}", "controller: {level: optional, values: [kept_resource_policy], colour: red}", `requirement field "colour" is not one of`},
 		// Per-action values (v0.9.0, audit#23): a closed set per krateo.action,
 		// declared by every writer that may write the key, and by no other.
 		"per-action and per-writer values":  {"request: {level: optional, actions: {authn.username.check:", "request: {level: optional, values: [x], actions: {authn.username.check:", "per-writer values and per-action values exclude each other"},
@@ -104,15 +104,15 @@ func TestParse_RefusesABrokenSchema(t *testing.T) {
 		"malformed per-action value":  {"authn.username.check: [available,", "authn.username.check: [Available,", `value "Available" is malformed`},
 		"duplicate per-action value":  {"authn.username.check: [available,", "authn.username.check: [available, available,", `value "available" is malformed (lower_snake_case) or duplicate`},
 		// Per-writer values: a closed set for every writer that may write the key, and for no other.
-		"per-writer values, a writer without":             {"controller: {level: optional, values: [kept_resource_policy, kept_existing_value]}", "controller: optional", `key "krateo.audit.denial_reason", writer "controller": every writer that may write`},
+		"per-writer values, a writer without":             {"controller: {level: optional, values: [kept_resource_policy, kept_existing_value, endpoint_not_allowed]}", "controller: optional", `key "krateo.audit.denial_reason", writer "controller": every writer that may write`},
 		"per-writer values on a writer that cannot write": {"      gateway: not_applicable\n      # The group service's refusals", "      gateway: {level: not_applicable, values: [x]}\n      # The group service's refusals", `writer "gateway": every writer that may write`},
 		"per-writer and key-level values":                 {"    only_when: denied\n", "    only_when: denied\n    values: [x]\n", "per-writer values and key-level values exclude each other"},
 		// Every other writer not_applicable: only the type rule can refuse it.
 		"per-writer values on a non-string": {"delegation_refused]}}\n      identity_provider: not_applicable\n\n  - name: krateo.audit.check_result", "delegation_refused]}}\n      identity_provider: not_applicable\n\n  - name: x.int\n    go: XInt\n    type: int\n    semconv: none\n    description: d\n    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: {level: optional, values: [one]}, pam: not_applicable, identity_provider: not_applicable}\n\n  - name: krateo.audit.check_result", `key "x.int": per-writer values need a string key, not int`},
-		"malformed per-writer value":        {"values: [kept_resource_policy, kept_existing_value]}", "values: [Kept-Resource-Policy]}", `value "Kept-Resource-Policy" is malformed`},
-		"duplicate per-writer value":        {"values: [kept_resource_policy, kept_existing_value]}", "values: [kept_resource_policy, kept_resource_policy, kept_existing_value]}", `value "kept_resource_policy" is malformed (lower_snake_case) or duplicate`},
+		"malformed per-writer value":        {"values: [kept_resource_policy, kept_existing_value, endpoint_not_allowed]}", "values: [Kept-Resource-Policy]}", `value "Kept-Resource-Policy" is malformed`},
+		"duplicate per-writer value":        {"values: [kept_resource_policy, kept_existing_value, endpoint_not_allowed]}", "values: [kept_resource_policy, kept_resource_policy, kept_existing_value]}", `value "kept_resource_policy" is malformed (lower_snake_case) or duplicate`},
 		// a_b1 and a_b_1 are both well formed, and both make DenialReasonAB1.
-		"two values, one constant":   {"values: [kept_resource_policy, kept_existing_value]}", "values: [kept_resource_policy, a_b1, a_b_1]}", "both make the constant DenialReasonAB1"},
+		"two values, one constant":   {"values: [kept_resource_policy, kept_existing_value, endpoint_not_allowed]}", "values: [kept_resource_policy, a_b1, a_b_1]}", "both make the constant DenialReasonAB1"},
 		"duplicate population scope": {"  - scope: github.com/krateo-platformops/authn/audit/controller\n", "  - scope: github.com/krateo-platformops/authn/audit\n", `population "github.com/krateo-platformops/authn/audit": duplicate scope`},
 		// v0.6.0: not_when, credential_free, the int bounds, the new formats and the client prefix.
 		"unknown not_when":            {"    not_when: denied\n", "    not_when: denid\n", `not_when "denid" is not a declared condition`},

@@ -306,7 +306,8 @@ conditions:
     description: >-
       krateo.action is group.create, group.describe, group.delete,
       membership.join or membership.leave: the record is of a group being
-      read, created, deleted, or of a person added to one or removed from one.
+      created, described anew or deleted, or of a person added to one or
+      removed from one.
   - id: group_delete
     go: CondGroupDelete
     description: krateo.action is group.delete.
@@ -404,7 +405,11 @@ conditions:
       authn.login.oidc, authn.login.oauth, authn.login.serviceaccount,
       authn.stepup.oidc, token.exchange, grant.exchange; policy_refused may
       also be written on authn.delegate.credential and no other reason may,
-      audit.ReasonActions), or the record has no krateo.action.
+      audit.ReasonActions), or the record has no krateo.action. From v0.29.0
+      no key uses this condition: krateo.audit.denial_reason uses
+      bound_reason_off_action, which also covers the three reasons of v0.29.0
+      and gives the same result on these eight. It stays declared and
+      evaluated, so audit.CondSignInReasonOffAction keeps its meaning.
   - id: methods_allowed
     go: CondMethodsAllowed
     description: >-
@@ -510,13 +515,67 @@ conditions:
   - id: no_change_allowed
     go: CondNoChangeAllowed
     description: >-
-      krateo.action is authn.username.reserve or authn.username.release and
-      the outcome is success: krateo.audit.no_change may be written.
+      krateo.action is authn.username.reserve or authn.username.release, or
+      (v0.29.0) authn.session.unblock, and the outcome is success:
+      krateo.audit.no_change may be written (audit.NoChangeActions).
   - id: no_change
     go: CondNoChange
     description: >-
       krateo.audit.no_change is present: the action succeeded and nothing was
       written, so the record carries no status code and no object uid.
+  # v0.29.0 (ending a sign-in, authn#260).
+  - id: session_action
+    go: CondSessionAction
+    description: >-
+      krateo.action is authn.session.end or authn.session.unblock
+      (audit.SessionActions).
+  - id: session_succeeded
+    go: CondSessionSucceeded
+    description: >-
+      krateo.action is authn.session.end or authn.session.unblock and
+      krateo.audit.outcome is success: the person's sign-in was ended or
+      unblocked, so the record names the person.
+  - id: session_end
+    go: CondSessionEnd
+    description: krateo.action is authn.session.end.
+  - id: session_end_succeeded
+    go: CondSessionEndSucceeded
+    description: >-
+      krateo.action is authn.session.end and krateo.audit.outcome is success:
+      the sign-in was ended, and the record says how many credentials went and
+      whether the person can sign in again.
+  - id: session_end_counted
+    go: CondSessionEndCounted
+    description: >-
+      krateo.action is authn.session.end and krateo.audit.outcome is success or
+      failure: the call got as far as removing credentials, so it can say how
+      many it removed (also when it removed some and failed on the rest).
+  - id: session_end_failed
+    go: CondSessionEndFailed
+    description: >-
+      krateo.action is authn.session.end and krateo.audit.outcome is failure.
+  - id: session_claim_required
+    go: CondSessionClaimRequired
+    description: >-
+      krateo.action is authn.session.end, krateo.audit.outcome is success and
+      krateo.audit.session.credentials_removed is at least 1: credentials of an
+      identity were removed, so the record must name that identity.
+  - id: affected_user_named
+    go: CondAffectedUserNamed
+    description: >-
+      krateo.audit.affected_user.name may be written by the request writer:
+      krateo.audit.denial_reason is bad_credentials (account_named: a refused
+      sign-in that named an account that exists), or krateo.action is
+      authn.session.end or authn.session.unblock (session_action: the person
+      whose sign-in was ended or unblocked).
+  - id: bound_reason_off_action
+    go: CondBoundReasonOffAction
+    description: >-
+      krateo.audit.denial_reason is one of the reasons bound to actions
+      (audit.BoundReasons: the eight of sign_in_reason_off_action and, from
+      v0.29.0, session_end_not_allowed, session_ended and account_blocked) and
+      krateo.action is not one of the actions that may carry that reason
+      (audit.ReasonActions), or the record has no krateo.action.
   # v0.19.0.
   - id: pam_timed
     go: CondPAMTimed
@@ -1301,8 +1360,15 @@ keys:
       time it fetched, never taken from the event (what was typed is never
       written); when the account no longer exists only the id remains, and
       nothing marks that.
+      The request writer (v0.29.0) also writes it on authn.session.end and
+      authn.session.unblock, where it is required with outcome success only
+      and written when known on a denied or failed record, never a placeholder
+      (authn cannot always name the person: the caller is not mapped or not
+      allowed, the body cannot be read, or it has no username): the name of the
+      person whose sign-in was ended or unblocked, as stored.
+      The actor of those records is the service that called authn.
     writers:
-      request: {level: optional, only_when: account_named}
+      request: {level: conditional, when: "the action is authn.session.end or authn.session.unblock and the outcome is success (otherwise optional: written when known)", check: session_succeeded, only_when: affected_user_named}
       gateway: not_applicable
       action: optional
       controller: {level: conditional, when: the object is about a user}
@@ -1455,13 +1521,253 @@ keys:
     description: >-
       true when the action succeeded and nothing was written: the same
       account reserves a name it already holds, or there was nothing to
-      release. An explicit statement, because a missing status code or object
-      uid would read as a gap. Only the value true, only on
-      authn.username.reserve and authn.username.release with the outcome
-      success. With it krateo.audit.object_ref.uid and http.response.status_code
+      release. From v0.29.0 also: there was nothing blocked to unblock
+      (authn.session.unblock). An explicit statement, because a missing status
+      code or object uid would read as a gap. Only the value true, only on
+      authn.username.reserve, authn.username.release and
+      authn.session.unblock with the outcome success. With it krateo.audit.object_ref.uid and http.response.status_code
       are refused; without it, on a success, both are expected as on any
       write. The verb and the method say what would have been written.
     only_when: no_change_allowed
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  # --- v0.29.0: ending a sign-in (authn#260) ------------------------------
+  # Two calls to authn from a service: authn.session.end removes the
+  # credentials of a person's sign-in and may block the person from signing in
+  # again, authn.session.unblock lifts the block. The actor is the service that
+  # called authn; the person is krateo.audit.affected_user.name.
+  - name: krateo.audit.affected_user.claim
+    go: AffectedUserClaim
+    type: string
+    semconv: none
+    identity: true
+    format: identity_claim
+    only_when: session_action
+    description: >-
+      The claim of the identity whose sign-in was ended or unblocked, in the
+      form of krateo.audit.identity.claim: authn's
+      storage.EncodeClaim(strategy, issuer, subject), as authn holds it on the
+      credential it removed, never from what the caller typed. Required on
+      authn.session.end with the outcome success when
+      krateo.audit.session.credentials_removed is at least 1: credentials of
+      an identity were removed, so the record says which. Optional otherwise,
+      also on authn.session.unblock. Refused on any other action.
+    writers:
+      request: {level: conditional, when: "the action is authn.session.end, the outcome is success and credentials_removed is at least 1", check: session_claim_required}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.session.signin_blocked
+    go: SessionSigninBlocked
+    type: bool
+    semconv: none
+    only_when: session_end_succeeded
+    description: >-
+      Whether the person was blocked from signing in again on this
+      installation by ending the sign-in: true or false, both are written.
+      Required on authn.session.end with the outcome success; refused
+      anywhere else.
+    writers:
+      request: {level: conditional, when: the action is authn.session.end and the outcome is success, check: session_end_succeeded}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.session.credentials_removed
+    go: SessionCredentialsRemoved
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: session_end_counted
+    description: >-
+      How many credentials the ending removed: 0 or more (0 when the sign-in
+      had already been ended, a repeat). Required on authn.session.end with
+      the outcome success; allowed on authn.session.end with the outcome
+      failure, where it says how many went before the failure (a partial
+      removal); refused anywhere else.
+    writers:
+      request: {level: conditional, when: the action is authn.session.end and the outcome is success, check: session_end_succeeded}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.session.credentials_remaining
+    go: SessionCredentialsRemaining
+    type: int
+    semconv: none
+    minimum: 1
+    only_when: session_end_failed
+    description: >-
+      How many credentials the ending could not remove: 1 or more. Only on
+      authn.session.end with the outcome failure, optional, written when
+      authn knows.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.session.issued_before_time_unix_nano
+    go: SessionIssuedBefore
+    type: int
+    semconv: none
+    only_when: session_end
+    description: >-
+      The time, in nanoseconds since the Unix epoch, before which every token
+      of the person is refused once the sign-in is ended: the bound authn
+      set. Only on authn.session.end, optional.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  # What the caller said caused the call, as the caller stated it. NOT
+  # verified by authn: the keys are asserted (under krateo.audit.asserted.),
+  # never read as krateo.audit.cause_ref.* (which a controller establishes
+  # itself, and which sets the retention class of a record).
+  - name: krateo.audit.asserted.cause_ref.api_group
+    go: AssertedCauseAPIGroup
+    type: string
+    semconv: none
+    asserted: true
+    only_when: session_action
+    description: >-
+      The API group of the object the caller says caused the call. Omitted for the core group. The caller's statement, as authn
+      received it on authn.session.end and authn.session.unblock: not
+      verified, never an identity, never read as krateo.audit.cause_ref.api_group
+      (a controller's own, which sets the retention class). Optional.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.asserted.cause_ref.api_version
+    go: AssertedCauseAPIVersion
+    type: string
+    semconv: none
+    asserted: true
+    only_when: session_action
+    description: >-
+      The API version of the object the caller says caused the call. The caller's statement, as authn
+      received it on authn.session.end and authn.session.unblock: not
+      verified, never an identity, never read as krateo.audit.cause_ref.api_version
+      (a controller's own, which sets the retention class). Optional.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.asserted.cause_ref.resource
+    go: AssertedCauseResource
+    type: string
+    semconv: none
+    asserted: true
+    only_when: session_action
+    description: >-
+      The resource, the plural, of the object the caller says caused the call. The caller's statement, as authn
+      received it on authn.session.end and authn.session.unblock: not
+      verified, never an identity, never read as krateo.audit.cause_ref.resource
+      (a controller's own, which sets the retention class). Optional.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.asserted.cause_ref.namespace
+    go: AssertedCauseNamespace
+    type: string
+    semconv: none
+    asserted: true
+    only_when: session_action
+    description: >-
+      The namespace of the object the caller says caused the call. The caller's statement, as authn
+      received it on authn.session.end and authn.session.unblock: not
+      verified, never an identity, never read as krateo.audit.cause_ref.namespace
+      (a controller's own, which sets the retention class). Optional.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.asserted.cause_ref.name
+    go: AssertedCauseName
+    type: string
+    semconv: none
+    asserted: true
+    only_when: session_action
+    description: >-
+      The name of the object the caller says caused the call. The caller's statement, as authn
+      received it on authn.session.end and authn.session.unblock: not
+      verified, never an identity, never read as krateo.audit.cause_ref.name
+      (a controller's own, which sets the retention class). Optional.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.asserted.cause_ref.uid
+    go: AssertedCauseUID
+    type: string
+    semconv: none
+    asserted: true
+    only_when: session_action
+    description: >-
+      The uid of the object the caller says caused the call. The caller's statement, as authn
+      received it on authn.session.end and authn.session.unblock: not
+      verified, never an identity, never read as krateo.audit.cause_ref.uid
+      (a controller's own, which sets the retention class). Optional.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.asserted.cause_ref.generation
+    go: AssertedCauseGeneration
+    type: int
+    semconv: none
+    asserted: true
+    only_when: session_action
+    description: >-
+      The generation of the object the caller says caused the call. The caller's statement, as authn
+      received it on authn.session.end and authn.session.unblock: not
+      verified, never an identity, never read as krateo.audit.cause_ref.generation
+      (a controller's own, which sets the retention class). Optional.
     writers:
       request: optional
       gateway: not_applicable
@@ -1623,7 +1929,15 @@ keys:
       closed values its writer class declares, never free text. The caller's
       answer can stay opaque while the audit reader gets the reason. Optional:
       a denied record without it conforms. A writer class with no declared
-      value cannot write it.
+      value cannot write it. account_disabled means the account is disabled at
+      the identity source; account_blocked (v0.29.0) means the person is
+      blocked on this installation by authn.session.end, which is another
+      thing. session_ended (v0.29.0): a token or a sign-in under way was
+      refused because the person's sign-in had been ended.
+      session_end_not_allowed (v0.29.0): the caller of authn.session.end or
+      authn.session.unblock may not do it. endpoint_not_allowed (v0.29.0, the
+      controller writer): the target host is not on the list of permitted
+      endpoints, so nothing was sent.
     only_when: denied
     writers:
       # authn's refusals; authn owns each value's meaning. The first six are
@@ -1861,8 +2175,10 @@ keys:
       #   ambiguous_account: the sign-in matched more than one account.
       #   code_rejected: the identity provider refused the authorization code.
       #   id_token_rejected: the ID token did not verify.
-      #   account_disabled: the account exists, was identified and is disabled:
-      #   the caller is known, and the record has an actor as usual.
+      #   account_disabled: the account exists, was identified and is disabled
+      #   AT THE IDENTITY SOURCE: the caller is known, and the record has an
+      #   actor as usual. A person blocked on this installation is
+      #   account_blocked (v0.29.0), not this.
       #   policy_refused: a policy refused the sign-in; the record carries the
       #   policy's code in krateo.audit.policy_code.
       #   sign_in_method_not_allowed (authn#255): the account is known and the
@@ -1880,6 +2196,20 @@ keys:
       #   reserved. (A name held by another account is name_claimed, as
       #   before.) The record carries the account the release was asked for
       #   in krateo.audit.reserved_for.claim.
+      # Ending a sign-in (v0.29.0, authn#260). authn owns each meaning. The
+      # caller is known in each, and none of them is in CallerUnknownReasons.
+      #   session_end_not_allowed: the caller of authn.session.end or
+      #   authn.session.unblock may not do it. On those two actions only.
+      #   session_ended: a token or a sign-in under way was refused because
+      #   the person's sign-in had been ended. On authn.login.*, the OIDC
+      #   step-up, authn.delegate and authn.delegate.credential, token.exchange
+      #   and grant.exchange.
+      #   account_blocked: the person is blocked on THIS installation (by
+      #   authn.session.end), as against account_disabled, which is the
+      #   identity source's. On authn.login.*, the OIDC step-up, authn.delegate
+      #   and authn.delegate.credential.
+      # Check reports each of the three on any other action
+      # (bound_reason_off_action).
       # CALLER UNKNOWN: with bad_credentials, unknown_account,
       # ambiguous_account, code_rejected and id_token_rejected no one was
       # identified. user.name, user.roles, krateo.audit.actor_class,
@@ -1893,7 +2223,7 @@ keys:
       # krateo.audit.actor_class or not, and a missing one is no gap and needs
       # no marker (the condition caller_optional); on any other action a
       # missing name is a gap as before.
-      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy, grant_not_found, grant_expired, grant_revoked, grant_not_active, grant_not_approved, requester_mismatch, credential_grant_mismatch, bad_credentials, unknown_account, ambiguous_account, code_rejected, id_token_rejected, account_disabled, policy_refused, sign_in_method_not_allowed, reserved_group, username_reserve_not_allowed, name_in_use], not_when: sign_in_reason_off_action}
+      request: {level: optional, values: [name_reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, system_group, group_not_allowed, delegation_not_allowed, delegation_too_deep, platform_group, name_missing, subject_token_expired, subject_token_invalid, stepup_not_enabled, insufficient_assurance, stale_authentication, no_mapping, ambiguous_mapping, not_a_service_account, username_check_not_allowed, invalid_request, name_not_issued, destination_refused, per_user_credential_ref, endpoint_ref_malformed, internal_identity_context, write_refused, dry_run_not_executed, dependency_failed, uaf_on_write_verb, invalid_path, template_error, session_credential_missing, step_up_required, rbac_not_allowed, subject_not_signed_in, audience_not_allowed, subject_not_a_person, audience_mismatch, namespace_not_allowed, namespace_unavailable, ttl_exceeds_policy, grant_not_found, grant_expired, grant_revoked, grant_not_active, grant_not_approved, requester_mismatch, credential_grant_mismatch, bad_credentials, unknown_account, ambiguous_account, code_rejected, id_token_rejected, account_disabled, policy_refused, sign_in_method_not_allowed, reserved_group, username_reserve_not_allowed, name_in_use, session_end_not_allowed, session_ended, account_blocked], not_when: bound_reason_off_action}
       gateway: not_applicable
       # The group service's refusals (v0.25.0), the action writer's. A refusal
       # is ONE record: record_phase result, outcome denied, no intent.
@@ -1917,6 +2247,9 @@ keys:
       #   origin_not_allowed: the request came from an origin the service
       #   does not admit.
       action: {level: optional, values: [group_protected, group_declared, group_in_use, group_too_large, group_changed, group_names_not_full, not_administrator, human_required, step_up_required, origin_not_allowed]}
+      # endpoint_not_allowed (v0.29.0): the target host is not on the list of
+      # permitted endpoints, so nothing was sent. A refusal of the writer's
+      # own rule: outcome denied, no error.type, no status code.
       # kept_resource_policy: helm declined a delete because the object carries
       # helm.sh/resource-policy: keep (verb delete, outcome denied).
       # kept_existing_value (v0.14.0): the writer declined to overwrite an
@@ -1936,7 +2269,7 @@ keys:
       # certificate proves is left as found. The backfill compares those keys
       # only with exact naming on (backfill.go:157, exactUsernames.enabled,
       # off by default), so authn writes no such record on its default path.
-      controller: {level: optional, values: [kept_resource_policy, kept_existing_value]}
+      controller: {level: optional, values: [kept_resource_policy, kept_existing_value, endpoint_not_allowed]}
       # The grant exchange's refusals (the release after v0.19.0, authn#226):
       # a person asks to exchange a credential for one bound to a grant, an
       # approval object that authorises privileged access. Seven values,
@@ -2408,9 +2741,11 @@ keys:
       5xx, or an answer that cannot be used). rate_limited: refused for now,
       try later (429). transport: the connection never came about, so nothing
       happened. no_answer: the request was sent and no answer came, so the
-      change may or may not have happened. validation: the change was refused
-      by the writer's own check before it was sent, because what it asked for
-      is not valid. _OTHER: any other cause. Optional, and only on a record
+      change may or may not have happened. validation: the request
+      could not be formed (missing or invalid input); no rule forbade it and
+      nothing was sent. A rule of ours that forbids it, with nothing sent, is
+      no error.type: the record is denied and says why in
+      krateo.audit.denial_reason. _OTHER: any other cause. Optional, and only on a record
       whose krateo.audit.outcome is failure or unknown: with success or denied
       (denied is the writer's own refusal, krateo.audit.denial_reason says
       why) the key is unexpected, and Emit never writes it there. The

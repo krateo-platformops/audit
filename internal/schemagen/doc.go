@@ -573,10 +573,13 @@ var actionLiterals = []actionLiteral{
 	{"request", "authn.login.oauth", "a login through an OAuth provider (v0.26.0: a refusal is a record, with a sign-in reason)"},
 	{"request", "authn.login.serviceaccount", "a ServiceAccount's login (v0.26.0: a refusal is a record, with a sign-in reason)"},
 	{"request", "authn.stepup.oidc", "an OpenID Connect step-up of a signed-in session (v0.26.0: a refusal is a record, with a sign-in reason)"},
+	// Ending a sign-in (v0.29.0, authn#260). The actor is the service that called authn; the person is krateo.audit.affected_user.name.
+	{"request", "authn.session.end", "a service ends a person's sign-in (v0.29.0, authn#260): authn removes the credentials of the sign-in and may block the person from signing in again; the person is `krateo.audit.affected_user.name` (required on a success, otherwise written when known), the identity `krateo.audit.affected_user.claim` (required when credentials were removed), and a success says `krateo.audit.session.signin_blocked` and `krateo.audit.session.credentials_removed`; a call that failed after removing some credentials says how many (`credentials_removed`, `credentials_remaining`)"},
+	{"request", "authn.session.unblock", "a service lifts the block of a person who can no longer sign in because of authn.session.end (v0.29.0, authn#260); the person is `krateo.audit.affected_user.name` (required on a success, otherwise written when known); `krateo.audit.no_change` says nothing was blocked"},
 	{"request", "debug.shadowParity", "snowplow's `POST /debug/shadow-parity`, which toggles a per-process dark parity measurement; its target is the non-resource path, `url.path` (v0.12.0)"},
 	// The group service's actions (v0.25.0). krateo.audit.record_phase declares them for the action writer, per action.
 	{"action", "group.create", "a group of the identity provider was created (v0.25.0); an intent and a result, or one denied result, sharing krateo.audit.request_id"},
-	{"action", "group.describe", "a group of the identity provider was read (v0.25.0); an intent and a result, or one denied result"},
+	{"action", "group.describe", "the description of a group of the identity provider was changed (v0.25.0); an intent and a result, or one denied result"},
 	{"action", "group.delete", "a group of the identity provider was deleted (v0.25.0): an intent with krateo.audit.group.member_count, one membership.leave intent per person, and one result with the count again, all with one krateo.audit.request_id"},
 	{"action", "membership.join", "a person was added to a group (v0.25.0, also the controller writer's): an intent and a result, or one denied result; the person is krateo.audit.affected_user.uid"},
 	{"action", "membership.leave", "a person was removed from a group (v0.25.0, also the controller writer's): an intent and a result, or one denied result; the person is krateo.audit.affected_user.uid"},

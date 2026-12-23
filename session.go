@@ -1,0 +1,80 @@
+package audit
+
+import (
+	"slices"
+
+	"github.com/krateo-platformops/audit/internal/record"
+)
+
+// The krateo.action of authn's calls that end a sign-in (v0.29.0, authn#260):
+// authn.session.end removes the credentials of a person's sign-in and may block
+// the person from signing in again, authn.session.unblock lifts the block. The
+// record's actor is the service that called authn; the person is
+// krateo.audit.affected_user.name. SessionActions lists both.
+const (
+	ActionAuthnSessionEnd     = "authn.session.end"
+	ActionAuthnSessionUnblock = "authn.session.unblock"
+)
+
+// ActionAuthnDelegate is the krateo.action of authn's /delegate exchange of a
+// token (it has been written since v0.7.0; the constant is new in v0.29.0). A
+// /delegate that works on a credential is ActionAuthnDelegateCredential.
+const ActionAuthnDelegate = "authn.delegate"
+
+var sessionActions = []string{ActionAuthnSessionEnd, ActionAuthnSessionUnblock}
+
+// SessionActions returns authn.session.end and authn.session.unblock (v0.29.0):
+// the actions that name the person in krateo.audit.affected_user.name (required with outcome success, otherwise written when known)
+// and may carry krateo.audit.affected_user.claim, the asserted cause
+// (krateo.audit.asserted.cause_ref.*) and the denial reason
+// session_end_not_allowed.
+func SessionActions() []string { return slices.Clone(sessionActions) }
+
+// noChangeActions are the actions krateo.audit.no_change may be written on.
+var noChangeActions = append(slices.Clone(usernameReservationActions), ActionAuthnSessionUnblock)
+
+// NoChangeActions returns the krateo.action values krateo.audit.no_change may be
+// written on, with the outcome success: authn.username.reserve and
+// authn.username.release (v0.27.0) and authn.session.unblock (v0.29.0, nothing
+// was blocked).
+func NoChangeActions() []string { return slices.Clone(noChangeActions) }
+
+// sessionReasons are the denial reasons v0.29.0 adds for the request writer's
+// records about ending a sign-in. The caller is known in each of them.
+var sessionReasons = []string{DenialReasonSessionEndNotAllowed, DenialReasonSessionEnded, DenialReasonAccountBlocked}
+
+// boundReasons are the denial reasons that may be written on certain actions
+// only: the eight sign-in reasons and the three of v0.29.0.
+var boundReasons = append(slices.Clone(signInReasons), sessionReasons...)
+
+// SessionReasons returns the three denial reasons v0.29.0 adds for the request
+// writer about ending a sign-in: session_end_not_allowed (on SessionActions),
+// session_ended (a token or a sign-in under way refused because the person's
+// sign-in had been ended) and account_blocked (the person is blocked on this
+// installation; account_disabled keeps meaning disabled at the identity
+// source). ReasonActions says on which actions each may be written.
+func SessionReasons() []string { return slices.Clone(sessionReasons) }
+
+// BoundReasons returns the denial reasons that may be written on certain actions
+// only (ReasonActions): SignInReasons and SessionReasons. On any other action
+// Check reports them unexpected (the condition bound_reason_off_action).
+func BoundReasons() []string { return slices.Clone(boundReasons) }
+
+// boundReasonOffAction reports whether the record carries a bound reason on an
+// action that may not carry that reason (ReasonActions).
+func boundReasonOffAction(rec *record.Record) bool {
+	r := strOf(rec, KeyDenialReason)
+	if !slices.Contains(boundReasons, r) {
+		return false
+	}
+	return !actionIs(rec, ReasonActions(r)...)
+}
+
+// sessionKeys are the keys of v0.29.0 that only the request writer has, on the
+// actions of SessionActions: Emit drops them for any other declared writer.
+var sessionKeys = map[string]bool{
+	KeyAffectedUserClaim: true, KeySessionSigninBlocked: true, KeySessionCredentialsRemoved: true,
+	KeySessionCredentialsRemaining: true, KeySessionIssuedBefore: true,
+	KeyAssertedCauseAPIGroup: true, KeyAssertedCauseAPIVersion: true, KeyAssertedCauseResource: true,
+	KeyAssertedCauseNamespace: true, KeyAssertedCauseName: true, KeyAssertedCauseUID: true, KeyAssertedCauseGeneration: true,
+}
