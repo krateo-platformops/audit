@@ -1445,6 +1445,35 @@ not store a link that worked, and what was done with it shows in the
 credential and address events. This is a note and no rule: `success` stays
 allowed.
 
+## Adopting v0.31.0
+
+Everything is additive: every record valid in v0.30.0 stays valid with the same
+result.
+
+- **`authn.logout`** (request writer): a person ends their own access. The
+  actor is the person, so `ActorClass` is `ClassHuman` (a refused logout of a
+  caller that is not a person may carry another class) and no one else is named:
+  leave out `AffectedUser`, `SessionSigninBlocked` and `AssertedCause`, Check
+  reports them. A success sets `SessionCredentialsRemoved` (0 or more) and
+  `SessionIssuedBefore`, both required, and `NoChange` when nothing of the
+  sign-in was left (then no status code). A failure (status 503) may set
+  `SessionCredentialsRemoved` and `SessionCredentialsRemaining`. A refusal
+  carries `DenialReasonSubjectNotAPerson` or `DenialReasonSessionEnded`, never
+  `session_end_not_allowed`. A token that is expired or invalid leaves no
+  record that names a person. `SessionActions()` does not contain it; it is
+  `LogoutActions()`.
+
+- **`authn.username.lookup`** (request writer): which platform names belong
+  to an identity. On a success set `LookupIdentityClaim` (what was asked
+  for) and `LookupNamesFound` (0 or more), both required. `AffectedUserClaim`
+  may be set only when `LookupNamesFound` is at least 1. On a refusal set
+  neither.
+- **`session_ended`** is now also allowed on `call`, `call.dryRun`, `export`,
+  `debug.shadowParity` and `restaction` (not `restaction.dryRun`): the token
+  was issued before the moment the person's sign-in was ended. A token that is
+  unreadable, without an issue time, or no credential at all stays
+  `session_credential_missing`.
+
 ## Adopting v0.30.0
 
 Everything is additive: every record valid in v0.29.0 stays valid with the same

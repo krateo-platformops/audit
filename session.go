@@ -28,6 +28,32 @@ const ActionAuthnDelegate = "authn.delegate"
 
 var sessionActions = []string{ActionAuthnSessionEnd, ActionAuthnSessionUnblock}
 
+// ActionAuthnLogout is the krateo.action of a person ending their own access
+// (v0.31.0): the actor is the person (class human), no one else is named, so
+// affected_user.*, session.signin_blocked and asserted.cause_ref.* are refused.
+// It is not one of SessionActions, which all name an affected person; it is
+// one of LogoutActions and, with authn.session.end, of the actions that count
+// the credentials they removed.
+const ActionAuthnLogout = "authn.logout"
+
+var logoutActions = []string{ActionAuthnLogout}
+
+// ActionAuthnUsernameLookup is the krateo.action of authn's lookup of which
+// platform names belong to an identity (v0.31.0). The record says what was
+// asked for (krateo.audit.lookup.identity_claim) and how many names were
+// found (krateo.audit.lookup.names_found), both required with the outcome
+// success; the identity's claim as authn holds it
+// (krateo.audit.affected_user.claim) may be written only when at least one name
+// was found. It names no person and gives no example of one.
+const ActionAuthnUsernameLookup = "authn.username.lookup"
+
+// LogoutActions returns authn.logout (v0.31.0).
+func LogoutActions() []string { return slices.Clone(logoutActions) }
+
+// removalActions are the actions that remove the credentials of a sign-in and
+// say how many: authn.session.end and authn.logout.
+var removalActions = []string{ActionAuthnSessionEnd, ActionAuthnLogout}
+
 // SessionActions returns authn.session.end and authn.session.unblock (v0.29.0):
 // the actions that name the person in krateo.audit.affected_user.name (required with outcome success, otherwise written when known)
 // and may carry krateo.audit.affected_user.claim, the asserted cause
@@ -36,12 +62,12 @@ var sessionActions = []string{ActionAuthnSessionEnd, ActionAuthnSessionUnblock}
 func SessionActions() []string { return slices.Clone(sessionActions) }
 
 // noChangeActions are the actions krateo.audit.no_change may be written on.
-var noChangeActions = append(slices.Clone(usernameReservationActions), ActionAuthnSessionUnblock)
+var noChangeActions = append(slices.Clone(usernameReservationActions), ActionAuthnSessionUnblock, ActionAuthnLogout)
 
 // NoChangeActions returns the krateo.action values krateo.audit.no_change may be
 // written on, with the outcome success: authn.username.reserve and
-// authn.username.release (v0.27.0) and authn.session.unblock (v0.29.0, nothing
-// was blocked).
+// authn.username.release (v0.27.0), authn.session.unblock (v0.29.0, nothing
+// was blocked) and authn.logout (v0.31.0, nothing of the sign-in was left).
 func NoChangeActions() []string { return slices.Clone(noChangeActions) }
 
 // sessionReasons are the denial reasons v0.29.0 adds for the request writer's
@@ -78,6 +104,7 @@ func boundReasonOffAction(rec *record.Record) bool {
 // sessionKeys are the keys of v0.29.0 that only the request writer has, on the
 // actions of SessionActions: Emit drops them for any other declared writer.
 var sessionKeys = map[string]bool{
+	KeyLookupIdentityClaim: true, KeyLookupNamesFound: true,
 	KeyAffectedUserClaim: true, KeySessionSigninBlocked: true, KeySessionCredentialsRemoved: true,
 	KeySessionCredentialsRemaining: true, KeySessionIssuedBefore: true,
 	KeyAssertedCauseAPIGroup: true, KeyAssertedCauseAPIVersion: true, KeyAssertedCauseResource: true,

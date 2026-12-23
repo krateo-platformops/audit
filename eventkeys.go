@@ -60,6 +60,8 @@ var eventFieldKeys = map[string][]string{
 	"CompareOnlyInTrail":               {KeyCompareOnlyInTrail},
 	"CompareRefused":                   {KeyCompareRefused},
 	"CompareUnknownType":               {KeyCompareUnknownType},
+	"LookupIdentityClaim":              {KeyLookupIdentityClaim},
+	"LookupNamesFound":                 {KeyLookupNamesFound},
 	"ReviewDecision":                   {KeyReviewDecision},
 	"ReviewDecidedBy":                  {KeyReviewDecidedBy},
 	"ReviewSubjectKind":                {KeyReviewSubjectKind},

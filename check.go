@@ -591,14 +591,27 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondSessionSucceeded:
 		return actionIs(present, sessionActions...) && strOf(present, KeyOutcome) == OutcomeSuccess, true
 	case CondSessionEnd:
-		return actionIs(present, ActionAuthnSessionEnd), true
+		return actionIs(present, removalActions...), true
 	case CondSessionEndSucceeded:
 		return actionIs(present, ActionAuthnSessionEnd) && strOf(present, KeyOutcome) == OutcomeSuccess, true
 	case CondSessionEndCounted:
 		o := strOf(present, KeyOutcome)
-		return actionIs(present, ActionAuthnSessionEnd) && (o == OutcomeSuccess || o == OutcomeFailure), true
+		return actionIs(present, removalActions...) && (o == OutcomeSuccess || o == OutcomeFailure), true
 	case CondSessionEndFailed:
-		return actionIs(present, ActionAuthnSessionEnd) && strOf(present, KeyOutcome) == OutcomeFailure, true
+		return actionIs(present, removalActions...) && strOf(present, KeyOutcome) == OutcomeFailure, true
+	case CondLookupSucceeded:
+		return actionIs(present, ActionAuthnUsernameLookup) && strOf(present, KeyOutcome) == OutcomeSuccess, true
+	case CondAffectedClaimAllowed:
+		n, ok := intOf(present, KeyLookupNamesFound)
+		return actionIs(present, sessionActions...) ||
+			(actionIs(present, ActionAuthnUsernameLookup) && strOf(present, KeyOutcome) == OutcomeSuccess && ok && n >= 1), true
+	case CondSessionRemovalSucceeded:
+		return actionIs(present, removalActions...) && strOf(present, KeyOutcome) == OutcomeSuccess, true
+	case CondLogoutSucceeded:
+		return actionIs(present, ActionAuthnLogout) && strOf(present, KeyOutcome) == OutcomeSuccess, true
+	case CondLogoutActorNotHuman:
+		c, ok := present.Get(KeyActorClass)
+		return actionIs(present, ActionAuthnLogout) && strOf(present, KeyOutcome) != OutcomeDenied && ok && c.Type() == attribute.STRING && c.AsString() != string(ClassHuman), true
 	case CondSessionClaimRequired:
 		n, ok := intOf(present, KeySessionCredentialsRemoved)
 		return actionIs(present, ActionAuthnSessionEnd) && strOf(present, KeyOutcome) == OutcomeSuccess && ok && n >= 1, true

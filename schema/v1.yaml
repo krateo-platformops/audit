@@ -571,7 +571,7 @@ conditions:
     go: CondNoChangeAllowed
     description: >-
       krateo.action is authn.username.reserve or authn.username.release, or
-      (v0.29.0) authn.session.unblock, and the outcome is success:
+      (v0.29.0) authn.session.unblock, or (v0.31.0) authn.logout, and the outcome is success:
       krateo.audit.no_change may be written (audit.NoChangeActions).
   - id: no_change
     go: CondNoChange
@@ -579,6 +579,18 @@ conditions:
       krateo.audit.no_change is present: the action succeeded and nothing was
       written, so the record carries no status code and no object uid.
   # v0.29.0 (ending a sign-in, authn#260).
+  - id: lookup_succeeded
+    go: CondLookupSucceeded
+    description: >-
+      krateo.action is authn.username.lookup and krateo.audit.outcome is
+      success: the record says what was asked for and how many names were found.
+  - id: affected_claim_allowed
+    go: CondAffectedClaimAllowed
+    description: >-
+      krateo.audit.affected_user.claim may be written: krateo.action is
+      authn.session.end or authn.session.unblock (session_action), or
+      authn.username.lookup with the outcome success and
+      krateo.audit.lookup.names_found at least 1 (v0.31.0).
   - id: session_action
     go: CondSessionAction
     description: >-
@@ -592,7 +604,9 @@ conditions:
       unblocked, so the record names the person.
   - id: session_end
     go: CondSessionEnd
-    description: krateo.action is authn.session.end.
+    description: >-
+      krateo.action is authn.session.end or (v0.31.0) authn.logout: the call
+      removes the credentials of a sign-in.
   - id: session_end_succeeded
     go: CondSessionEndSucceeded
     description: >-
@@ -602,13 +616,33 @@ conditions:
   - id: session_end_counted
     go: CondSessionEndCounted
     description: >-
-      krateo.action is authn.session.end and krateo.audit.outcome is success or
-      failure: the call got as far as removing credentials, so it can say how
+      krateo.action is authn.session.end or (v0.31.0) authn.logout and
+      krateo.audit.outcome is success or failure: the call got as far as removing credentials, so it can say how
       many it removed (also when it removed some and failed on the rest).
   - id: session_end_failed
     go: CondSessionEndFailed
     description: >-
-      krateo.action is authn.session.end and krateo.audit.outcome is failure.
+      krateo.action is authn.session.end or (v0.31.0) authn.logout and
+      krateo.audit.outcome is failure.
+  - id: session_removal_succeeded
+    go: CondSessionRemovalSucceeded
+    description: >-
+      krateo.action is authn.session.end or authn.logout and
+      krateo.audit.outcome is success: the credentials were removed, and the
+      record says how many (krateo.audit.session.credentials_removed).
+  - id: logout_succeeded
+    go: CondLogoutSucceeded
+    description: >-
+      krateo.action is authn.logout and krateo.audit.outcome is success: the
+      record says from when the person's tokens are refused
+      (krateo.audit.session.issued_before_time_unix_nano).
+  - id: logout_actor_not_human
+    go: CondLogoutActorNotHuman
+    description: >-
+      krateo.action is authn.logout, the outcome is not denied and
+      krateo.audit.actor_class is present and not human: the actor of a
+      logout that was carried out is the person. A denied logout may be of a
+      caller that is not a person (denial reason subject_not_a_person).
   - id: session_claim_required
     go: CondSessionClaimRequired
     description: >-
@@ -1293,7 +1327,7 @@ keys:
       can still be recognised. Forbidden on idp.account.reset_requested,
       which has no actor.
     writers:
-      request: {level: conditional, when: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", check: caller_required, markable: true, values: [human, agent, controller, service, public], only_when: caller_known}
+      request: {level: conditional, when: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", check: caller_required, markable: true, values: [human, agent, controller, service, public], only_when: caller_known, not_when: logout_actor_not_human}
       gateway: {level: conditional, when: the token carries a known principal claim, markable: true, values: [human, agent, controller, service]}
       action: {level: required, values: [human, agent, controller, service]}
       controller: {level: required, values: [human, agent, controller, service], not_when: review_actor_mismatch}
@@ -1591,10 +1625,11 @@ keys:
       true when the action succeeded and nothing was written: the same
       account reserves a name it already holds, or there was nothing to
       release. From v0.29.0 also: there was nothing blocked to unblock
-      (authn.session.unblock). An explicit statement, because a missing status
+      (authn.session.unblock), and (v0.31.0) nothing of the sign-in was left to
+      remove (authn.logout). An explicit statement, because a missing status
       code or object uid would read as a gap. Only the value true, only on
       authn.username.reserve, authn.username.release and
-      authn.session.unblock with the outcome success. With it krateo.audit.object_ref.uid and http.response.status_code
+      authn.session.unblock and authn.logout with the outcome success. With it krateo.audit.object_ref.uid and http.response.status_code
       are refused; without it, on a success, both are expected as on any
       write. The verb and the method say what would have been written.
     only_when: no_change_allowed
@@ -1619,9 +1654,12 @@ keys:
     format: identity_claim
     marker: affected_user_claim
     marker_only: [request]
-    only_when: session_action
+    only_when: affected_claim_allowed
     description: >-
-      The claim of the identity whose sign-in was ended or unblocked, in the
+      On authn.username.lookup (v0.31.0), allowed with the outcome success
+      only when krateo.audit.lookup.names_found is at least 1, as authn holds
+      it. On authn.session.end and authn.session.unblock: the claim of the
+      identity whose sign-in was ended or unblocked, in the
       form of krateo.audit.identity.claim: authn's
       storage.EncodeClaim(strategy, issuer, subject), as authn holds it on the
       credential it removed, never from what the caller typed. Required on
@@ -1666,12 +1704,12 @@ keys:
     only_when: session_end_counted
     description: >-
       How many credentials the ending removed: 0 or more (0 when the sign-in
-      had already been ended, a repeat). Required on authn.session.end with
-      the outcome success; allowed on authn.session.end with the outcome
-      failure, where it says how many went before the failure (a partial
-      removal); refused anywhere else.
+      had already been ended, a repeat). Required on authn.session.end and
+      authn.logout (v0.31.0) with the outcome success; allowed on both with the
+      outcome failure, where it says how many went before the failure (a
+      partial removal); refused anywhere else.
     writers:
-      request: {level: conditional, when: the action is authn.session.end and the outcome is success, check: session_end_succeeded}
+      request: {level: conditional, when: the action is authn.session.end or authn.logout and the outcome is success, check: session_removal_succeeded}
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
@@ -1686,8 +1724,8 @@ keys:
     only_when: session_end_failed
     description: >-
       How many credentials the ending could not remove: 1 or more. Only on
-      authn.session.end with the outcome failure, optional, written when
-      authn knows.
+      authn.session.end or authn.logout (v0.31.0) with the outcome failure,
+      optional, written when authn knows.
     writers:
       request: optional
       gateway: not_applicable
@@ -1704,9 +1742,10 @@ keys:
     description: >-
       The time, in nanoseconds since the Unix epoch, before which every token
       of the person is refused once the sign-in is ended: the bound authn
-      set. Only on authn.session.end, optional.
+      set. On authn.session.end optional; on authn.logout (v0.31.0) required
+      with the outcome success, optional otherwise.
     writers:
-      request: optional
+      request: {level: conditional, when: the action is authn.logout and the outcome is success, check: logout_succeeded}
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
@@ -2278,7 +2317,12 @@ keys:
       #   session_ended: a token or a sign-in under way was refused because
       #   the person's sign-in had been ended. On authn.login.*, the OIDC
       #   step-up, authn.delegate and authn.delegate.credential, token.exchange
-      #   and grant.exchange.
+      #   and grant.exchange; from v0.31.0 also on authn.logout and on
+      #   snowplow's call, call.dryRun, export, debug.shadowParity and
+      #   restaction (not restaction.dryRun): the token was issued before the
+      #   moment the person's sign-in was ended. A token that is unreadable,
+      #   without an issue time, or no credential at all stays
+      #   session_credential_missing.
       #   account_blocked: the person is blocked on THIS installation (by
       #   authn.session.end), as against account_disabled, which is the
       #   identity source's. On authn.login.*, the OIDC step-up, authn.delegate
@@ -3564,6 +3608,45 @@ keys:
       request: not_applicable
       gateway: not_applicable
       action: {level: conditional, when: the action is audit.compare, check: compare_action}
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  # --- v0.31.0: which platform names belong to an identity ------------------
+  - name: krateo.audit.lookup.identity_claim
+    go: LookupIdentityClaim
+    type: string
+    semconv: none
+    identity: true
+    format: identity_claim
+    only_when: lookup_succeeded
+    description: >-
+      The identity claim the caller asked about (not under krateo.audit.asserted.: that prefix is for keys that are never identity), in the form of
+      krateo.audit.identity.claim, exactly as the caller stated it (it is
+      not verified here). Required on authn.username.lookup with the outcome
+      success; refused anywhere else.
+    writers:
+      request: {level: conditional, when: the action is authn.username.lookup and the outcome is success, check: lookup_succeeded}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.lookup.names_found
+    go: LookupNamesFound
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: lookup_succeeded
+    description: >-
+      How many platform names belong to the identity asked about: 0 or more.
+      Required on authn.username.lookup with the outcome success; refused
+      anywhere else.
+    writers:
+      request: {level: conditional, when: the action is authn.username.lookup and the outcome is success, check: lookup_succeeded}
+      gateway: not_applicable
+      action: not_applicable
       controller: not_applicable
       pam: not_applicable
       identity_provider: not_applicable
