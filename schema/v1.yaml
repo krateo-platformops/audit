@@ -1572,6 +1572,8 @@ keys:
     semconv: none
     identity: true
     format: identity_claim
+    marker: affected_user_claim
+    marker_only: [request]
     only_when: session_action
     description: >-
       The claim of the identity whose sign-in was ended or unblocked, in the
@@ -1580,10 +1582,13 @@ keys:
       credential it removed, never from what the caller typed. Required on
       authn.session.end with the outcome success when
       krateo.audit.session.credentials_removed is at least 1: credentials of
-      an identity were removed, so the record says which. Optional otherwise,
-      also on authn.session.unblock. Refused on any other action.
+      an identity were removed, so the record says which. When those
+      credentials hold no claim (they are older than the claim), or a
+      malformed one, the key is omitted and the record is marked
+      affected_user_claim, never filled from what the caller typed. Optional
+      otherwise, also on authn.session.unblock. Refused on any other action.
     writers:
-      request: {level: conditional, when: "the action is authn.session.end, the outcome is success and credentials_removed is at least 1", check: session_claim_required}
+      request: {level: conditional, when: "the action is authn.session.end, the outcome is success and credentials_removed is at least 1", check: session_claim_required, markable: true}
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable

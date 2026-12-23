@@ -1485,13 +1485,21 @@ authn, never the person: the person is `Event.AffectedUser`
 
 | Event field | Key | Rule |
 |---|---|---|
-| `AffectedUserClaim` | `krateo.audit.affected_user.claim` | the identity's claim, format `identity_claim`; required on an end with `Outcome` success when `SessionCredentialsRemoved` is at least 1, optional otherwise (an unblock too) |
+| `AffectedUserClaim` | `krateo.audit.affected_user.claim` | the identity's claim, format `identity_claim`; required on an end with `Outcome` success when `SessionCredentialsRemoved` is at least 1 (or omitted and marked `affected_user_claim`, see below), optional otherwise (an unblock too) |
 | `SessionSigninBlocked` (`*bool`) | `krateo.audit.session.signin_blocked` | required on an end with success; `true` and `false` are both written, `nil` omits it |
 | `SessionCredentialsRemoved` (`*int64`) | `krateo.audit.session.credentials_removed` | 0 or more; required on an end with success (0 is a repeat: the sign-in was already ended); allowed on an end with failure (a partial removal) |
 | `SessionCredentialsRemaining` (`*int64`) | `krateo.audit.session.credentials_remaining` | 1 or more; only on an end with failure, optional |
 | `SessionIssuedBefore` (`time.Time`) | `krateo.audit.session.issued_before_time_unix_nano` | nanoseconds since the Unix epoch; only on an end, optional; the zero time omits it |
 | `NoChange` | `krateo.audit.no_change` | now also on an unblock with success: nothing was blocked. Emit then leaves out the status code and the object uid, as for a reservation |
 | `AssertedCause` (`CauseRef`) | `krateo.audit.asserted.cause_ref.{api_group,api_version,resource,namespace,name,uid,generation}` | what the caller said caused the call, optional, both actions |
+
+Credentials from before claims have none. An end that removed them succeeds
+without a claim: leave `AffectedUserClaim` empty, and Emit names the gap
+(`krateo.audit.incomplete` = `affected_user_claim`,
+`audit.MarkerAffectedUserClaim`), as it does for a malformed claim. The record is
+marked, never filled with what the caller typed. `Check` reports it as
+`incomplete`; a test of such a record passes with
+`audittest.AllowIncomplete(audit.KeyAffectedUserClaim)`.
 
 A nil pointer means "not stated" and the key is left out; a pointer to `false` or to `0` is written, because `signin_blocked=false` and `credentials_removed=0` are both meaningful on a success.
 
