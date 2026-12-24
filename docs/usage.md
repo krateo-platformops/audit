@@ -1594,6 +1594,9 @@ out and Check reports them `unexpected`. Reading: the hash alone does not identi
 sign-in (one provider session serves many applications and many sign-ins), so
 a page that hides the provider's record uses the hash AND the same client id
 within a window of time, and exports keep both records.
+One value can match several sign-in events of the identity provider: the sign-in
+and each step-up of that session. A failed attempt carries no session value; it
+can only be matched by person, client and time.
 
 `idp.account.provider_linked` and `idp.account.provider_unlinked` (the identity
 provider writer, v0.32.0): an outside identity provider was linked to an account

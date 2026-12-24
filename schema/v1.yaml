@@ -4790,7 +4790,10 @@ keys:
       647036fec4233804e508628db8108f47e818508b2de6b459f56114dccc262c9a. A page
       that hides the provider's record for a sign-in authn also recorded matches on
       this hash AND the same client_id within a window, never on the hash alone:
-      one provider session serves many applications and many sign-ins.
+      one provider session serves many applications and many sign-ins. One value
+      can match several sign-in events of the identity provider: the sign-in and
+      each step-up of that session. A failed attempt carries no session value;
+      it can only be matched by person, client and time.
     writers:
       request: {level: optional, format: sha256_hex, only_when: idp_session_link_actions, not_when: idp_session_hash_null}
       gateway: not_applicable
