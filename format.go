@@ -103,6 +103,10 @@ func formatRule(format string) (rule func(string) bool, ok bool) {
 		}, true
 	case FormatTokenAudience:
 		return func(v string) bool { return validDNSSubdomain(v) || validHTTPSAudience(v) }, true
+	case FormatAccessRecipient:
+		return validAccessRecipient, true
+	case FormatAccessPermission:
+		return validAccessPermission, true
 	}
 	return nil, false
 }

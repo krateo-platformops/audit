@@ -386,8 +386,9 @@ conditions:
       The record is of a person: krateo.action is access.mark.set or
       access.mark.remove, or campaign.decide with krateo.audit.review.subject_kind
       User, or a grant step (grant.request, grant.approve, grant.deny, grant.revoke,
-      grant.expire, v0.32.0). krateo.audit.affected_user.name is then required of the
-      controller writer.
+      grant.expire, v0.32.0), or a role binding with exactly one recipient who is
+      a person (access_person_recipient, v0.33.0). krateo.audit.affected_user.name is
+      then required of the controller writer.
   - id: review_person_unexpected
     go: CondReviewPersonUnexpected
     description: >-
@@ -396,6 +397,133 @@ conditions:
       (any other kind but User counts too), or it is User and
       krateo.audit.affected_user.name differs from
       krateo.audit.review.subject_name. False while the kind is absent.
+  # --- v0.33.0 -------------------------------------------------------------
+  - id: access_binding_write
+    go: CondAccessBindingWrite
+    description: >-
+      The record is a write to a role binding or a cluster role binding:
+      krateo.audit.object_ref.api_group is rbac.authorization.k8s.io,
+      krateo.audit.object_ref.resource is rolebindings or clusterrolebindings
+      and krateo.audit.verb is create, update, patch, delete or deletecollection, and the action
+      is not campaign.decide (a decision of an access review has the binding as
+      its object and is no write of it: it names the role and no recipients).
+  - id: access_role_write
+    go: CondAccessRoleWrite
+    description: >-
+      The record is a write to a role or a cluster role: the same group,
+      krateo.audit.object_ref.resource is roles or clusterroles and the verb
+      is create, update, patch, delete or deletecollection.
+  - id: access_write
+    go: CondAccessWrite
+    description: access_binding_write or access_role_write.
+  - id: access_role_allowed
+    go: CondAccessRoleAllowed
+    description: >-
+      krateo.audit.access.role_kind and role_name may be written: the action
+      is campaign.decide, or the record is a write to a role binding or a
+      cluster role binding (access_binding_write).
+  - id: access_basis_needed
+    go: CondAccessBasisNeeded
+    description: >-
+      krateo.audit.access.basis is required: the record is a write to a role
+      binding or a role (access_write) and it carries any access key
+      (role_kind, role_name, recipients, recipients_before, rules_added or
+      rules_removed). A record with none has no basis.
+  - id: access_basis_contradicts_outcome
+    go: CondAccessBasisContradictsOutcome
+    description: >-
+      krateo.audit.access.basis contradicts the outcome: result with an
+      outcome of failure, denied or unknown, or requested with a success that
+      was not a dry run (krateo.audit.dry_run absent or false). cached
+      contradicts nothing.
+  - id: object_scope_contradicts
+    go: CondObjectScopeContradicts
+    description: >-
+      krateo.audit.object_ref.scope is cluster and the record carries a
+      namespace (k8s.namespace.name), except for the resource namespaces of the
+      core group, where the API server gives the object's own name as its
+      namespace.
+  - id: access_created_by_update
+    go: CondAccessCreatedByUpdate
+    description: >-
+      The write created the role binding: a write to a role binding
+      (access_binding_write) with the verb update or patch, answered with the
+      code 201. There was no binding before, so krateo.audit.access.recipients_before
+      and its count are never written, and the marker access_recipients_before
+      is never needed.
+  - id: access_before_expected
+    go: CondAccessBeforeExpected
+    description: >-
+      krateo.audit.access.recipients_before is written, or marked: a write to
+      a role binding (access_binding_write) with the verb update or patch, the
+      outcome success, krateo.audit.access.basis result or cached, and not
+      created by it (access_created_by_update). A refusal, a failure and a
+      write without a basis are not expected to have one.
+  - id: access_person_recipient
+    go: CondAccessPersonRecipient
+    description: >-
+      A role binding has exactly one recipient and it is a person: the count
+      is 1, the list holds one entry and it is `User/<name>` with a name that
+      does not start with `system:` (components and service accounts bound as
+      User are not persons). krateo.audit.affected_user.name is then required
+      and is that name; it may equal user.name (a person who gives themselves a
+      right is the case an inspector looks for).
+  - id: access_recipients_count_mismatch
+    go: CondAccessRecipientsCountMismatch
+    description: >-
+      The count and the list of recipients contradict each other: an empty list
+      with a count above 0 and no marker access_list_entry (the entries could
+      not be recorded), or a count of 0 with a list that is not empty. A count
+      above the length of a non-empty list is allowed (cut, or an entry left
+      out).
+  - id: approval_step_none_allowed
+    go: CondApprovalStepNoneAllowed
+    description: >-
+      krateo.audit.approval.state may be written: the record is a write to a
+      role binding or a cluster role binding (access_binding_write), the one
+      kind of action the platform has no approval step for.
+  - id: affected_user_required
+    go: CondAffectedUserRequired
+    description: >-
+      krateo.audit.affected_user.name is required of the request writer: the
+      action is authn.session.end or authn.session.unblock and the outcome is
+      success (session_succeeded), or a role binding has exactly one recipient
+      and it is a person (access_person_recipient).
+  - id: v33_signal
+    go: CondV33Signal
+    description: >-
+      The record shows that its writer knows v0.33.0: it carries one of the
+      keys krateo.audit.access.recipients, recipients_count, recipients_before,
+      recipients_before_count, basis, rules_added, rules_removed,
+      rules_added_count, rules_removed_count, rule_names_changed,
+      krateo.audit.approval.state, krateo.audit.authentication.time or
+      krateo.audit.authentication.step_up, or names one of the markers
+      access_role, access_recipients, access_recipients_before,
+      access_rules_added, access_rules_removed, access_list_entry or
+      authentication_methods in krateo.audit.incomplete. A record that was
+      valid in an earlier release shows none of them and stays valid under
+      schema 1: the keys of v0.33.0 are required only of a record that shows
+      the signal. Emit always writes the key or the marker, so a record of this
+      release always shows it; audit.CheckStrict, which audittest uses (and Check evaluated for
+      Emit's own marking) judges every record as if it did.
+  - id: access_binding_expected
+    go: CondAccessBindingExpected
+    description: >-
+      access_binding_write and v33_signal: a write to a role binding that
+      shows v0.33.0. krateo.audit.access.role_kind and recipients are required
+      of it (or marked).
+  - id: access_role_expected
+    go: CondAccessRoleExpected
+    description: >-
+      krateo.action is campaign.decide, or access_binding_expected:
+      krateo.audit.access.role_kind is required of the controller writer there
+      (or marked on a binding write).
+  - id: access_rules_expected
+    go: CondAccessRulesExpected
+    description: >-
+      access_role_write and v33_signal: a write to a role that shows v0.33.0.
+      krateo.audit.access.rules_added and rules_removed are required of it
+      (or marked).
   - id: restaction_called
     go: CondRESTActionCalled
     description: >-
@@ -490,8 +618,9 @@ conditions:
       krateo.audit.authentication.methods may be written: krateo.action is
       authn.login.basic, authn.login.ldap, authn.login.oidc,
       authn.login.oauth, authn.login.serviceaccount or authn.stepup.oidc
-      (audit.MethodsActions), the caller is known (caller_known) and the
-      record is one attempt (individual).
+      (audit.MethodsActions), or, from v0.33.0, call, call.dryRun, restaction
+      or restaction.dryRun; the caller is known (caller_known) and the record
+      is one attempt (individual).
   # v0.27.0.
   - id: idp_signin
     go: CondIDPSignin
@@ -706,7 +835,8 @@ conditions:
       krateo.audit.denial_reason is bad_credentials (account_named: a refused
       sign-in that named an account that exists), or krateo.action is
       authn.session.end or authn.session.unblock (session_action: the person
-      whose sign-in was ended or unblocked).
+      whose sign-in was ended or unblocked), or the record is a write to a role
+      binding or a cluster role binding (access_binding_write, v0.33.0).
   - id: bound_reason_off_action
     go: CondBoundReasonOffAction
     description: >-
@@ -1118,6 +1248,25 @@ formats:
   - id: rfc3339
     go: RFC3339
     description: an RFC 3339 timestamp, with or without fractional seconds.
+  # v0.33.0.
+  - id: access_recipient
+    go: AccessRecipient
+    description: >-
+      One recipient of a role binding: `User/<name>`, `Group/<name>` or
+      `ServiceAccount/<namespace>/<name>`. The name of a user or a group is
+      printable text (1 to 1000 characters, no control character, no line
+      break), so "@", ":", "/", "#" and spaces inside are fine; a service
+      account's namespace is a DNS label and its name a Kubernetes name
+      segment. Split at the first slash; for a service account the second slash
+      splits namespace from name.
+  - id: access_permission
+    go: AccessPermission
+    description: >-
+      One permission of a role: `<verb> <group>/<resource>[/<subresource>]`
+      (the core group is empty before the slash) or `<verb> url:<path>`, with
+      the suffix ` (N named)`, N at least 1, when the permission is limited to
+      named objects. The group is a DNS subdomain, `*` or empty, the resource and
+      the subresource are lowercase letters, digits, `-` or `*`; `*` stays `*`.
   # v0.15.0 (audit#37).
   - id: identity_claim
     go: IdentityClaim
@@ -1262,6 +1411,41 @@ standalone_markers:
       own is marked). Such a record also carries keys another writer may not
       write, so Check never accepts the marker for any other writer: it is the
       reader's cue, on a pam record, that the writer was not declared.
+  - id: value_length
+    description: >-
+      a value of this record was cut, or an entry of a list left out, because of
+      its size (v0.33.0): every value has a limit (a string 4,096 bytes, an
+      entry of a list 512 bytes, a list 32,768 bytes in all). A string is cut at
+      a character boundary; an entry that is too long is never cut, it is left
+      out. The four access lists (recipients, recipients_before, rules_added,
+      rules_removed) name an entry left out as access_list_entry, with the count
+      of what there really is. Any list of strings has a limit in entries and
+      bytes (the general one is 50 entries and 8,192 bytes, the first entries
+      kept). A record is at most 120,000 bytes: when the values together are
+      still too large, free text is cut first (a string to 1,024 bytes, the
+      largest first), then the lists, then the four access lists; the actor, the
+      action, the verb, the object, the outcome and the person are never cut.
+      Any writer may raise it.
+  - id: name_cut
+    description: >-
+      a name in this record (of a person, an object, a host or a group) was longer
+      than 4,096 bytes and was cut (v0.33.0): the name is not complete and is
+      never the name of anybody. The key is present with the beginning of the name.
+  - id: source_ips_cut
+    description: >-
+      krateo.request.source_ips was cut to its last entries (v0.33.0): at most 32
+      entries and 2,048 bytes together, the last entry always kept, in order. A
+      long list keeps its last entries and is marked. The marker source_ips
+      keeps its meaning: the addresses are not known.
+  - id: access_list_entry
+    only: [request, controller]
+    description: >-
+      at least one entry of a list of this record (the recipients before or
+      after, the permissions added or removed, v0.33.0) could not be written
+      because it did not fit the list's format. The list holds the entries that
+      could; the count is the real number, the unrecordable ones included.
+      One odd entry never removes the list: anybody could otherwise hide a
+      right by adding one odd name.
 
 # Where each writer's records land in default.krateo_audit, by the
 # instrumentation scope name of the logger it emits on. Used by
@@ -1615,11 +1799,19 @@ keys:
       on a refusal (replay_own_session and replay_not_allowed included). It is
       never equal to user.name: a viewer who is the person recorded is refused
       as replay_own_session.
+      The request writer and the controller writer (v0.33.0) write it on the
+      writes of role bindings and cluster role bindings (access_binding_write)
+      when the binding has exactly one recipient and it is a person (kind User,
+      a name that does not start with system:): the recipient as bound, AFTER
+      the change, required then; whoever searches for a person reads
+      krateo.audit.access.recipients and recipients_before. Here it may equal
+      user.name: somebody who gives themselves a right is the case an
+      inspector looks for first.
     writers:
-      request: {level: conditional, when: "the action is authn.session.end or authn.session.unblock and the outcome is success (otherwise optional: written when known)", check: session_succeeded, only_when: affected_user_named}
+      request: {level: conditional, when: "the action is authn.session.end or authn.session.unblock and the outcome is success, or a role binding has exactly one recipient and it is a person (otherwise optional: written when known)", check: affected_user_required, only_when: affected_user_named}
       gateway: not_applicable
       action: optional
-      controller: {level: conditional, when: "the action is access.mark.set or access.mark.remove (v0.30.0: required), or the object is about a user", check: person_named, not_when: review_person_unexpected}
+      controller: {level: conditional, when: "the action is access.mark.set or access.mark.remove (v0.30.0: required), or the object is about a user, or a role binding has exactly one recipient and it is a person (v0.33.0)", check: person_named, not_when: review_person_unexpected}
       pam: {level: conditional, when: "the action is pam.replay and the outcome is success (v0.32.0: required; on a failure written when known)", check: pam_replay_person, only_when: pam_replay_answered, format: printable_text}
       identity_provider: {level: optional, only_when: idp_account, format: printable_text}
 
@@ -2468,7 +2660,7 @@ keys:
       #   step-up, authn.delegate and authn.delegate.credential, token.exchange
       #   and grant.exchange; from v0.31.0 also on authn.logout and on
       #   snowplow's call, call.dryRun, export, debug.shadowParity and
-      #   restaction (not restaction.dryRun): the token was issued before the
+      #   restaction; from v0.33.0 also on restaction.dryRun: the token was issued before the
       #   moment the person's sign-in was ended. A token that is unreadable,
       #   without an issue time, or no credential at all stays
       #   session_credential_missing.
@@ -2808,6 +3000,7 @@ keys:
     go: AuthenticationMethods
     type: string[]
     semconv: none
+    marker: authentication_methods
     description: >-
       The ways a person proved who they are at this sign-in: a list of
       password, otp, security_key, external_idp and external_second_factor,
@@ -2831,8 +3024,18 @@ keys:
       From v0.27.0 the identity_provider writer may write it on idp.signin
       only (the provider's own record of how the person signed in, as the
       reader formed it from the event).
+      From v0.33.0 the request writer also writes it on call, call.dryRun,
+      restaction and restaction.dryRun (a person's token), never on a
+      delegated token (no methods, no time, no step-up, no marker: the
+      delegation has its own keys). A claim that is missing is no gap and has
+      no marker. A claim that is unreadable (a wrong type, an empty list, an
+      empty or non-text element) or has a repeated or unknown value leaves the
+      key out and names the marker authentication_methods, never the known rest
+      of it. A proven second factor is otp, security_key or
+      external_second_factor, and only this key proves one: absent never
+      means no second factor.
     writers:
-      request: {level: optional, format: authentication_method, only_when: methods_allowed}
+      request: {level: optional, format: authentication_method, only_when: methods_allowed, not_when: delegated}
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
@@ -3099,6 +3302,32 @@ keys:
       action: {level: conditional, when: Kubernetes target, check: k8s_target}
       controller: {level: conditional, when: Kubernetes target, check: k8s_target, not_when: grant_object_mismatch}
       pam: {level: conditional, when: Kubernetes target, check: k8s_target, format: dns_label, not_when: pam_path_not_read}
+      identity_provider: not_applicable
+
+  - name: krateo.audit.object_ref.scope
+    go: ObjectScope
+    type: string
+    semconv: none
+    values: [cluster, namespaced]
+    not_when: object_scope_contradicts
+    description: >-
+      Where the object lives: cluster (a cluster-scoped object) or namespaced.
+      Absent means not known: no marker, never incomplete. Emit writes
+      namespaced by itself when the event has a namespace and a Kubernetes
+      target, unless the resource is namespaces of the core group. It never
+      guesses cluster: only the writer knows that (the API server's discovery
+      or REST mapping, not an empty namespace). cluster together with a
+      namespace is a contradiction (except namespaces of the core group): Emit
+      leaves the scope out and Check reports it. namespaced without a namespace
+      is allowed (a write across all namespaces, or a namespace that is really
+      missing). Readers: a missing namespace is a gap unless the scope is
+      cluster. Older records stay valid.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: optional
+      controller: optional
+      pam: not_applicable
       identity_provider: not_applicable
 
   - name: krateo.audit.object_ref.subresource
@@ -3913,17 +4142,23 @@ keys:
     type: string
     semconv: none
     values: [ClusterRole, Role]
-    only_when: campaign_decide
+    marker: access_role
+    only_when: access_role_allowed
     description: >-
-      The kind of the role the binding of the decision grants: ClusterRole or
-      Role. With krateo.audit.access.role_name it says which right was removed,
-      so that the trail still says it after the binding is deleted. Required on
-      campaign.decide; refused anywhere else.
+      The kind of the role a role binding grants: ClusterRole or Role (a
+      binding's role cannot be changed in Kubernetes: another role is a
+      deletion and a creation). On campaign.decide it says, with
+      krateo.audit.access.role_name, which right was removed, so that the
+      trail still says it after the binding is deleted; required there. From
+      v0.33.0 also on the writes of role bindings and cluster role bindings:
+      required where the role is known, otherwise absent with the marker
+      access_role (the name goes with it: when the name does not fit, neither
+      is written). Refused anywhere else.
     writers:
-      request: not_applicable
+      request: {level: conditional, when: "a role binding or cluster role binding is written (required, or marked access_role)", check: access_binding_expected, markable: true}
       gateway: not_applicable
       action: not_applicable
-      controller: {level: conditional, when: the action is campaign.decide, check: campaign_decide}
+      controller: {level: conditional, when: "the action is campaign.decide, or a role binding or cluster role binding is written (required, or marked access_role)", check: access_role_expected, markable: true}
       pam: not_applicable
       identity_provider: not_applicable
 
@@ -3932,20 +4167,326 @@ keys:
     type: string
     semconv: none
     format: k8s_name_segment
-    only_when: campaign_decide
+    only_when: access_role_allowed
     description: >-
-      The name of the role the binding of the decision grants (a ClusterRole's
-      name may contain colons; a role's name can also contain a person's
-      name, which is why the key is not marked as identity data). Required on
-      campaign.decide; refused anywhere else for now (v0.33.0 opens it for the
-      writes of role bindings). The keys krateo.audit.access.role_kind and
+      The name of the role a role binding grants (a ClusterRole's name may
+      contain colons; a role's name can also contain a person's name, which is
+      why the key is not marked as identity data). Required on campaign.decide;
+      from v0.33.0 also written on the writes of role bindings and cluster role
+      bindings, where it is absent together with krateo.audit.access.role_kind
+      (marked access_role) when the role is not known or the name does not fit.
+      Refused anywhere else. The keys krateo.audit.access.role_kind and
       role_name were krateo.audit.review.role_kind and role_name before the
       first release.
     writers:
-      request: not_applicable
+      request: optional
       gateway: not_applicable
       action: not_applicable
       controller: {level: conditional, when: the action is campaign.decide, check: campaign_decide}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  # --- v0.33.0: which right a change to a role binding or a role gave ---------
+  - name: krateo.audit.access.recipients
+    go: AccessRecipients
+    type: string[]
+    semconv: none
+    identity: true
+    marker: access_recipients
+    max_items: 50
+    empty_list: true
+    only_when: access_binding_write
+    description: >-
+      Who a role binding gives its role to, after the change (or as asked for,
+      by krateo.audit.access.basis): one entry each, `User/<name>`,
+      `Group/<name>` or `ServiceAccount/<namespace>/<name>` (format
+      access_recipient). The names are identity data. Sorted, each at most once,
+      at most 50: with more, the list is cut and
+      krateo.audit.access.recipients_count says how many there really are (a
+      count above the list's length means: read the binding itself; a person
+      can be missing from a cut list). An empty list means the binding has no
+      recipients, never "not known"; not known is the key's absence with the
+      marker access_recipients. An entry that cannot be recorded is left out of
+      the list, counted all the same, and the marker access_list_entry says that
+      at least one entry of a list of this record was left out. Written on the
+      writes of role bindings and cluster role bindings (create, update, patch,
+      delete). Whoever searches for a person reads this list and
+      krateo.audit.access.recipients_before.
+    writers:
+      request: {level: conditional, when: "a role binding or cluster role binding is written (required, or marked access_recipients)", check: access_binding_expected, markable: true, format: access_recipient}
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: "a role binding or cluster role binding is written (required, or marked access_recipients)", check: access_binding_expected, markable: true, format: access_recipient}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.access.recipients_count
+    go: AccessRecipientsCount
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: access_binding_write
+    not_when: access_recipients_count_mismatch
+    description: >-
+      How many recipients the binding has, the real number: entries that could
+      not be recorded and entries beyond the 50 of the list are counted, a
+      repeated entry once. A count above the length of
+      krateo.audit.access.recipients says the list is cut or lacks an entry.
+      Written with the list. A list of none has the count 0.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: optional
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.access.recipients_before
+    go: AccessRecipientsBefore
+    type: string[]
+    semconv: none
+    identity: true
+    marker: access_recipients_before
+    max_items: 50
+    empty_list: true
+    only_when: access_binding_write
+    not_when: access_created_by_update
+    description: >-
+      Who the binding gave its role to before an update or a patch that the
+      API server accepted: as krateo.audit.access.recipients, from the
+      writer's copy or its own read of the old object, never guessed. Left out,
+      with the marker access_recipients_before, when the writer cannot say
+      (the copy can lag; it is not used when its object differs from the
+      answer's). Never written, and never marked, when the write created the
+      binding (the answer's code is 201: there was no before), nor for a
+      write that was refused or not answered, nor without krateo.audit.access.basis.
+      On records from before this key a missing value with no marker may be
+      either. An empty list says the binding existed without recipients.
+    writers:
+      request: {level: conditional, when: "a role binding is updated or patched, the API server accepted it and it did not create the binding (required, or marked access_recipients_before)", check: access_before_expected, markable: true, format: access_recipient}
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: "a role binding is updated or patched, the API server accepted it and it did not create the binding (required, or marked access_recipients_before)", check: access_before_expected, markable: true, format: access_recipient}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.access.recipients_before_count
+    go: AccessRecipientsBeforeCount
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: access_binding_write
+    not_when: access_created_by_update
+    description: >-
+      The real number of recipients before the change, as
+      krateo.audit.access.recipients_count counts them. Written with
+      krateo.audit.access.recipients_before.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: optional
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.access.basis
+    go: AccessBasis
+    type: string
+    semconv: none
+    values: [result, requested, cached]
+    only_when: access_write
+    not_when: access_basis_contradicts_outcome
+    description: >-
+      Where the values of the access keys (role, recipients, rules) come from.
+      result: the API server's answer to a write it accepted (an accepted dry
+      run too: the answer is the object as it would be). requested: what the
+      call asked for, on a refusal by the API server (outcome failure with its
+      code), on a dry run that was not sent, and on a failure with no code (in
+      that case nothing answered, so the change may have taken effect: the
+      word does not say "not effective"). cached: the writer's copy from before
+      the call; it proves the same object (its uid), not the latest recipients,
+      and can lag. On a delete the answer carries only the uid, so the values
+      come from the copy; the proof that the copy is what was deleted exists
+      only on a success. The values "before" (recipients_before, rules_removed)
+      are always the writer's copy or its own read, whatever the basis says.
+      Required with any access key of a write of a role binding or a role; a
+      record with no access key has none. result is refused on a failure, a
+      refusal or an unknown outcome; requested is refused on a success that
+      was not a dry run.
+    writers:
+      request: {level: conditional, when: "an access key is written on a write of a role binding or a role", check: access_basis_needed}
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: "an access key is written on a write of a role binding or a role", check: access_basis_needed}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.access.rules_added
+    go: AccessRulesAdded
+    type: string[]
+    semconv: none
+    marker: access_rules_added
+    max_items: 200
+    empty_list: true
+    only_when: access_role_write
+    description: >-
+      On a write to a role or a cluster role: the permissions the role has now
+      and did not have, as a difference and never the rules before and after.
+      One entry each, `<verb> <group>/<resource>[/<subresource>]` (the core
+      group is an empty group before the slash), `<verb> url:<path>` for a
+      non-resource path, with the suffix ` (N named)` when the permission is
+      limited to N named objects (the names are never recorded); `*` stays `*`,
+      never expanded (format access_permission). Rules are compared as a set; a
+      permission covered by a wildcard is not worked out, so `*` and `get
+      secrets` stay two entries. Sorted, each at most once, the entries with a
+      `*` first, at most 200; krateo.audit.access.rules_added_count is the real
+      number. A new role has all its permissions here. Only labels changed:
+      an empty list. No copy to compare with: absent, with the marker
+      access_rules_added, never "nothing changed". A role that grants at most
+      10000 single permissions on either side is compared; above that both
+      lists are absent and marked and no count is written.
+    writers:
+      request: {level: conditional, when: "a role or cluster role is written (required, or marked access_rules_added)", check: access_rules_expected, markable: true, format: access_permission}
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: "a role or cluster role is written (required, or marked access_rules_added)", check: access_rules_expected, markable: true, format: access_permission}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.access.rules_removed
+    go: AccessRulesRemoved
+    type: string[]
+    semconv: none
+    marker: access_rules_removed
+    max_items: 200
+    empty_list: true
+    only_when: access_role_write
+    description: >-
+      The permissions the role no longer has, in the form of
+      krateo.audit.access.rules_added. A deleted role has all its permissions
+      here; a created role has an empty list. A permission limited to named
+      objects that becomes unrestricted is `x` in rules_added and `x (N named)`
+      here. Absent, with the marker access_rules_removed, when there is no
+      copy to compare with.
+    writers:
+      request: {level: conditional, when: "a role or cluster role is written (required, or marked access_rules_removed)", check: access_rules_expected, markable: true, format: access_permission}
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: "a role or cluster role is written (required, or marked access_rules_removed)", check: access_rules_expected, markable: true, format: access_permission}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.access.rules_added_count
+    go: AccessRulesAddedCount
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: access_role_write
+    description: >-
+      The real number of permissions in krateo.audit.access.rules_added; a
+      count above the list's length says the list is cut or lacks an entry.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: optional
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.access.rules_removed_count
+    go: AccessRulesRemovedCount
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: access_role_write
+    description: >-
+      The real number of permissions in krateo.audit.access.rules_removed; a
+      count above the list's length says the list is cut or lacks an entry.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: optional
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.access.rule_names_changed
+    go: AccessRuleNamesChanged
+    type: bool
+    semconv: none
+    values: ["true"]
+    only_when: access_role_write
+    description: >-
+      true when the set of object names some permission of the role is limited
+      to changed (a swap of one named object for another would otherwise look
+      like a change of labels only). The names themselves are never recorded.
+      Left out when nothing of the kind changed.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: optional
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.authentication.time
+    go: AuthenticationTime
+    type: string
+    semconv: none
+    format: rfc3339
+    description: >-
+      The identity provider's time of the person's last authentication, not the
+      moment a factor was entered, as RFC 3339. Written on the calls of a
+      person that carry krateo.audit.authentication.methods's conditions
+      (call and restaction, dry runs included, and the sign-ins); never on a
+      delegated token. Absent never means no second factor: only
+      krateo.audit.authentication.methods proves one.
+    writers:
+      request: {level: optional, only_when: methods_allowed, not_when: delegated}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.authentication.step_up
+    go: AuthenticationStepUp
+    type: bool
+    semconv: none
+    values: ["true"]
+    description: >-
+      true when the token comes from a step-up. This alone is never proof of a
+      second factor: the record does not say whether the setting of the
+      sign-in service was to require or only to record one, and the group it
+      comes from repeats what user.roles already holds. Only
+      krateo.audit.authentication.methods proves one. Left out when it is not
+      a step-up; absent never means no second factor. Never on a delegated
+      token.
+    writers:
+      request: {level: optional, only_when: methods_allowed, not_when: delegated}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.approval.state
+    go: ApprovalState
+    type: string
+    semconv: none
+    values: [no_approval_step, approved, not_approved]
+    only_when: approval_step_none_allowed
+    description: >-
+      Whether the platform has an approval step for this kind of action, and
+      what it said. no_approval_step: it has none (a constant for the writes
+      of role bindings today). It never says "not needed": the program cannot
+      know agreements outside the platform. Written on the writes of role
+      bindings and cluster role bindings.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: optional
       pam: not_applicable
       identity_provider: not_applicable
 

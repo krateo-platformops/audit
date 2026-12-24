@@ -55,6 +55,12 @@ const (
 	// krateo.action (Requirement.ActionValues) is written on a record whose
 	// action declares no set for it, or that carries no krateo.action.
 	ReasonNotForAction Reason = "not-for-action"
+	// ReasonTooLong (v0.33.0): a value is longer than the limits allow (MaxValueBytes for a
+	// string, MaxAccessEntryBytes per entry and MaxAccessListBytes in all for a list). Reported
+	// only for a record that shows v0.33.0 (condition v33_signal); an older stored record is
+	// never judged by it. Emit cuts and marks (MarkerValueLength), so a record it wrote is never
+	// reported.
+	ReasonTooLong Reason = "too-long"
 	// ReasonNotForTarget: a credential-free key (KeySpec.CredentialFree) is
 	// written on a record whose Kubernetes target carries a credential
 	// (CredentialTargets), e.g. a content hash of a Secret.
@@ -110,12 +116,28 @@ func (v Violation) String() string { return v.Key + ": " + string(v.Reason) }
 // record conforms.
 //
 // Check sees attributes only. CheckRecord also checks the LogRecord EventName.
-func Check(w Writer, attrs []attribute.KeyValue) []Violation {
+func Check(w Writer, attrs []attribute.KeyValue) []Violation { return checkWith(w, attrs, false) }
+
+// CheckStrict is Check for a record written by the current library (v0.33.0): the keys that
+// v0.33.0 added to a conditional rule are required of every record, as Emit writes them (or
+// marks them), not only of a record that shows it knows v0.33.0 (see the condition v33_signal).
+// It is for the tests of the writers (audittest), which test today's library; stored records
+// are judged by Check.
+func CheckStrict(w Writer, attrs []attribute.KeyValue) []Violation { return checkWith(w, attrs, true) }
+
+// strictSentinel is a key no record carries: Check sets it in its own view to make the condition
+// v33_signal hold on every record.
+const strictSentinel = "\x00strict"
+
+func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 	if !slices.Contains(schemaWriters, w) {
 		return []Violation{{Reason: ReasonUnknownWriter}}
 	}
 	var out []Violation
 	present := map[string]attribute.Value{}
+	if strict {
+		present[strictSentinel] = attribute.BoolValue(true)
+	}
 	view := record.New(present) // what the conditions read; the map is Check's own
 	var perAction []string      // keys whose values depend on the action, with a value that passed checkValue
 	for _, kv := range attrs {
@@ -155,6 +177,13 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 	if acts := schemaWriterActions[w]; len(acts) > 0 {
 		if a, ok := present[KeyAction]; ok && a.Type() == attribute.STRING && !slices.Contains(acts, a.AsString()) {
 			out = append(out, Violation{Key: KeyAction, Reason: ReasonBadEnum})
+		}
+	}
+	if v33Signal(view) {
+		for _, kv := range attrs {
+			if k := string(kv.Key); valueTooLong(k, kv.Value) {
+				out = append(out, Violation{Key: k, Reason: ReasonTooLong})
+			}
 		}
 	}
 	for _, k := range perAction {
@@ -245,7 +274,10 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 			selfChange = act.AsString() == ActionMembershipJoin || act.AsString() == ActionMembershipLeave ||
 				// An identity provider's account action is about an account, also
 				// the actor's own (v0.27.0).
-				w == WriterIdentityProvider && slices.Contains(idpAccountActions, act.AsString())
+				w == WriterIdentityProvider && slices.Contains(idpAccountActions, act.AsString()) ||
+				// A person who gives themselves a right is the case an inspector
+				// looks for first (v0.33.0): the writes of role bindings.
+				accessBindingWriteOf(act.AsString(), strVal(present[KeyObjectAPIGroup]), strVal(present[KeyObjectResource]), strVal(present[KeyVerb]))
 		}
 		if u, ok := present[KeyUserName]; ok && !selfChange && a.Type() == attribute.STRING && a.AsString() == u.AsString() {
 			out = append(out, Violation{Key: KeyAffectedUser, Reason: ReasonAffectedUserIsActor})
@@ -350,7 +382,17 @@ func credentialTarget(present map[string]attribute.Value) bool {
 // CheckRecord is Check plus the LogRecord EventName, which is a record field
 // rather than an attribute.
 func CheckRecord(w Writer, eventName string, attrs []attribute.KeyValue) []Violation {
-	out := Check(w, attrs)
+	return checkRecordWith(w, eventName, attrs, false)
+}
+
+// CheckRecordStrict is CheckRecord for a record written by the current library: as CheckStrict,
+// plus the LogRecord EventName. audittest's Assert functions use it.
+func CheckRecordStrict(w Writer, eventName string, attrs []attribute.KeyValue) []Violation {
+	return checkRecordWith(w, eventName, attrs, true)
+}
+
+func checkRecordWith(w Writer, eventName string, attrs []attribute.KeyValue, strict bool) []Violation {
+	out := checkWith(w, attrs, strict)
 	if eventName != EventName {
 		out = append(out, Violation{Key: KeyLogRecordEventName, Reason: ReasonBadEventName})
 	}
@@ -521,7 +563,7 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondSignInReasonOffAction:
 		return signInOffAction(present), true
 	case CondMethodsAllowed:
-		return actionIs(present, methodsActions...) && !callerUnknown(present) && !present.HasPrefix(repeatedPrefix), true
+		return (actionIs(present, methodsActions...) || actionIs(present, "call", "call.dryRun", "restaction", "restaction.dryRun")) && !callerUnknown(present) && !present.HasPrefix(repeatedPrefix), true
 	case CondPublicActor:
 		c, ok := present.Get(KeyActorClass)
 		return ok && c.Type() == attribute.STRING && c.AsString() == string(ClassPublic), true
@@ -679,9 +721,43 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		n, ok := intOf(present, KeySessionCredentialsRemoved)
 		return actionIs(present, ActionAuthnSessionEnd) && strOf(present, KeyOutcome) == OutcomeSuccess && ok && n >= 1, true
 	case CondAffectedUserNamed:
-		return strOf(present, KeyDenialReason) == DenialReasonBadCredentials || actionIs(present, sessionActions...), true
+		return strOf(present, KeyDenialReason) == DenialReasonBadCredentials || actionIs(present, sessionActions...) || accessBindingWriteRec(present), true
 	case CondBoundReasonOffAction:
 		return boundReasonOffAction(present), true
+	case CondV33Signal:
+		return v33Signal(present), true
+	case CondAccessBindingExpected:
+		return accessBindingWriteRec(present) && v33Signal(present), true
+	case CondAccessRoleExpected:
+		return actionIs(present, ActionCampaignDecide) || (accessBindingWriteRec(present) && v33Signal(present)), true
+	case CondAccessRulesExpected:
+		return accessRoleWriteRec(present) && v33Signal(present), true
+	case CondAccessBindingWrite:
+		return accessBindingWriteRec(present), true
+	case CondAccessRoleWrite:
+		return accessRoleWriteRec(present), true
+	case CondAccessWrite:
+		return accessBindingWriteRec(present) || accessRoleWriteRec(present), true
+	case CondAccessRoleAllowed:
+		return actionIs(present, ActionCampaignDecide) || accessBindingWriteRec(present), true
+	case CondAccessBasisNeeded:
+		return accessBasisNeeded(present), true
+	case CondAccessBasisContradictsOutcome:
+		return accessBasisContradicts(present), true
+	case CondObjectScopeContradicts:
+		return objectScopeContradicts(present), true
+	case CondAccessCreatedByUpdate:
+		return accessCreatedByUpdate(present), true
+	case CondAccessBeforeExpected:
+		return accessBeforeExpected(present), true
+	case CondAccessPersonRecipient:
+		return accessPersonRecipient(present), true
+	case CondAccessRecipientsCountMismatch:
+		return accessRecipientsCountMismatch(present), true
+	case CondApprovalStepNoneAllowed:
+		return accessBindingWriteRec(present), true
+	case CondAffectedUserRequired:
+		return (actionIs(present, sessionActions...) && strOf(present, KeyOutcome) == OutcomeSuccess) || accessPersonRecipient(present), true
 	case CondNoChange:
 		return has(KeyNoChange), true
 	case CondGrantExchangeApproved:
@@ -783,7 +859,7 @@ func markersOf(present map[string]attribute.Value) map[string]bool {
 // them would have to write it here. The target marker is listed when the
 // record names no target.
 func missingMarkers(ws []Writer, attrs []attribute.KeyValue) []string {
-	present := map[string]attribute.Value{}
+	present := map[string]attribute.Value{strictSentinel: attribute.BoolValue(true)} // Emit always marks (v33_signal)
 	for _, kv := range attrs {
 		present[string(kv.Key)] = kv.Value
 	}
@@ -853,8 +929,10 @@ func checkValue(spec *KeySpec, r Requirement, v attribute.Value) (Reason, bool) 
 			return ReasonBadEnum, true
 		}
 	case TypeStringSlice:
-		if len(stringList(v)) == 0 {
+		if n := len(stringList(v)); n == 0 && !spec.EmptyList {
 			return ReasonEmpty, true
+		} else if spec.MaxItems > 0 && n > spec.MaxItems {
+			return ReasonOutOfRange, true
 		}
 	case TypeInt:
 		if spec.Min != nil && v.AsInt64() < *spec.Min {

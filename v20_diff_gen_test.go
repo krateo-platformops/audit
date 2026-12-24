@@ -88,6 +88,11 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	"krateo.audit.identity_provider.session_sha256",
 	// v0.32.0: the right, the campaign and the time of a campaign.decide record.
 	"krateo.audit.access.role_kind", "krateo.audit.access.role_name", "krateo.audit.review.campaign", "krateo.audit.review.decided_at",
+	// v0.33.0: the right a write gave, the scope of the object, the second factor and the approval step.
+	"krateo.audit.object_ref.scope", "krateo.audit.access.recipients", "krateo.audit.access.recipients_count", "krateo.audit.access.recipients_before",
+	"krateo.audit.access.recipients_before_count", "krateo.audit.access.basis", "krateo.audit.access.rules_added", "krateo.audit.access.rules_removed",
+	"krateo.audit.access.rules_added_count", "krateo.audit.access.rules_removed_count", "krateo.audit.access.rule_names_changed",
+	"krateo.audit.authentication.time", "krateo.audit.authentication.step_up", "krateo.audit.approval.state",
 	// v0.32.0: a recording kept in pieces, the replay's check, the source of a step's time and the steps of a grant.
 	"krateo.audit.content.pieces", "krateo.audit.content.head_sha256", "krateo.audit.content.capture_reason", "krateo.audit.content.check",
 	"krateo.audit.content.given_head_sha256", "krateo.audit.time_source", "krateo.audit.grant.scope_name", "krateo.audit.acted_by.name",
@@ -288,6 +293,12 @@ func diffCorpus(t *testing.T, records, events int, mutate func([]attribute.KeyVa
 		var b strings.Builder
 		for i := 0; i < events; i++ {
 			ev := diffEvent(er)
+			if diffEventLongEntry(ev) {
+				// v0.33.0: the one named exception of the size limits. Not "--------": a file of an
+				// older tag has the record, and the comparison treats this mark as equal to it.
+				b.WriteString(diffLongEntryMark)
+				continue
+			}
 			if diffUsesNewAction(ev.Action) || diffEventUsesV25(w, ev) {
 				b.WriteString("--------")
 				continue
@@ -299,6 +310,7 @@ func diffCorpus(t *testing.T, records, events int, mutate func([]attribute.KeyVa
 				lines = append(lines, string(kv.Key)+"="+kv.Value.Emit())
 				return true
 			})
+			lines = diffWithoutOwnScope(lines)
 			slices.Sort(lines)
 			b.WriteString(shortDigest(strings.Join(lines, "\n"), r.Body().String(), r.SeverityText()))
 		}
@@ -397,4 +409,38 @@ func diffEventUsesV25(w Writer, ev Event) bool {
 		return false
 	}
 	return ev.RequestID != "" || ev.RecordPhase != ""
+}
+
+// diffLongEntryMark stands, in a corpus, for a record with an over-long list entry (diffEventLongEntry).
+const diffLongEntryMark = "~~~~~~~~"
+
+// diffEventLongEntry names the one exception of the size limits (v0.33.0): an entry of a list of
+// strings above 512 bytes is left out now (the fields UserRoles, and Delegation as class:subject).
+// The pool's 1,001-character text is such an entry. No other field is excepted: every other text of the pool
+// is under every limit, and a record that differs for another reason still fails the comparison.
+func diffEventLongEntry(ev Event) bool {
+	for _, r := range ev.UserRoles {
+		if len(r) > 512 {
+			return true
+		}
+	}
+	for _, l := range ev.Delegation {
+		if len(string(l.Class))+1+len(l.Subject) > 512 {
+			return true
+		}
+	}
+	return false
+}
+
+// diffWithoutOwnScope takes out of an Emit record exactly the one line v0.33.0
+// adds on its own: krateo.audit.object_ref.scope=namespaced, written where the
+// record has a namespace. Any other line, and the key with any other value or
+// on a record without a namespace, stays and is compared. Written with names,
+// so this file compiles against older tags.
+func diffWithoutOwnScope(lines []string) []string {
+	hasNamespace := slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, "k8s.namespace.name=") })
+	if !hasNamespace {
+		return lines
+	}
+	return slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return l == "krateo.audit.object_ref.scope=namespaced" })
 }

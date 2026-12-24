@@ -9,6 +9,100 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-24**: v0.33.0 (in preparation, not tagged). Everything is additive.
+  - **Keys for changes to role bindings and roles.** The request writer and
+    the controller writer can now say who got a right and what a role allows:
+    `krateo.audit.access.recipients` and `recipients_count` (the recipients
+    after the change, or as asked for), `recipients_before` and its count (the
+    old object), `basis` (`result`, `requested` or `cached`: where the values
+    come from), `rules_added`, `rules_removed`, their counts and
+    `rule_names_changed` (what a role gained and lost, as a difference), and
+    `krateo.audit.access.role_kind` and `role_name` on the writes of role
+    bindings (until now only on `campaign.decide`). `Emit` makes every list the
+    same way for every writer: repeats removed, sorted, cut (50 recipients, 200
+    permissions) and counted. An entry that does not fit the list's format
+    (`access_recipient`, `access_permission`) is left out, counted, and the
+    record names the new marker `access_list_entry`: one odd entry never removes
+    the list. A record that was valid before stays valid: `Check` requires the new
+    keys of a write to a role binding or a role only of a record that shows it knows
+    v0.33.0 (it carries one of the new keys or markers; the condition `v33_signal`),
+    and `Emit` always writes the key or the marker. `audit.CheckStrict` and `audit.CheckRecordStrict`, which
+    `audittest`'s `AssertConformant`, `AssertRemovalDetected` and `AssertEnumsDetected` use, judge every record as if it showed the signal;
+    `Check` and `CheckRecord` keep judging a stored record as before. The text of an entry that is left out appears
+    nowhere. A binding for one person names the person as
+    `krateo.audit.affected_user.name`.
+  - **How many records in one request.** `audit.ExportMaxBatch` (64) is the
+    most records a writer sends in one request: set it with
+    `sdklog.WithExportMaxBatchSize(audit.ExportMaxBatch)`. The collectors take
+    at most 8 MiB (`audit.ExportMaxRequestBytes`) per request; the Go SDK limits a request by
+    the number of records only (default 512). A record with every list full is
+    about 121 kB as JSON, so 512 of them are about 52 MB and 64 about 7.7 MB.
+    `internal/otlpwire`'s `TestExportMaxBatch_FullRecordsFitTheLimit` computes the size
+    from the real encoding (protobuf and OTLP/JSON) of the longest records the size
+    limits allow, so a limit that is raised later turns it red.
+  - **Every value has a size limit.** A string value is at most
+    `audit.MaxValueBytes` (4,096) bytes; a longer one is cut at a character boundary
+    and the record names the new marker `value_length`. The rule is one rule at the
+    end of `Emit`, over every key, and it also covers the body. An entry of the four
+    access lists is at most `audit.MaxAccessEntryBytes` (512) bytes and a list at
+    most `audit.MaxAccessListBytes` (32,768) bytes in all: an entry that is too
+    long is left out, counted and named `access_list_entry` (never cut), and a list
+    stops at the first entry that no longer fits, with the count saying how many there
+    are. Any other list of strings has the same two limits per entry and per list, and
+    is marked `value_length`. The writers cut at the same place by using the
+    constants. `krateo.request.source_ips` has its own limit
+    (`audit.MaxSourceIPs`, 32 entries, and `MaxSourceIPsBytes`, 2,048 bytes): a long
+    list keeps its last entries, in order, the last one always, and the record names
+    the new marker `source_ips_cut` (the marker `source_ips` keeps its meaning, the
+    addresses are not known). Every other list of strings has a general limit
+    (`MaxListEntries`, 50, and `MaxListBytes`, 8,192): the first entries are kept and
+    the record names `value_length`; a test goes over every list key of the schema.
+    In a list every entry counts as its text plus 6 bytes (`audit.MaxAccessListBytes`,
+    `MaxSourceIPsBytes`, `MaxListBytes` are counted so). The 4,096-byte rule covers every
+    text the caller can set, names and the record's body included. A name that was
+    cut (a person, an object, a host, a group) is a name that is not complete, so the
+    record names the new marker `name_cut`, not `value_length`.
+    A record is at most `audit.MaxRecordBytes` (120,000), checked at the end of `Emit`.
+    If the values are still too large together, it cuts in this order: free text
+    (a string of a key that is not protected, the largest first, to 1,024 bytes), then
+    the lists that are not access lists, then the four access lists (the last entries
+    go, one stays and the count says how many there are). The actor, the action, the
+    verb, the object, the outcome and the person are never cut by it. `Check` reports
+    a value above the limits (`too-long`) only on a record that shows v0.33.0; a
+    record stored before stays valid.
+  - **Where the object lives.** `krateo.audit.object_ref.scope` (`cluster` or
+    `namespaced`; request, controller and action writers). Absent means not
+    known, with no marker. `Emit` writes `namespaced` itself when the event has
+    a namespace and a Kubernetes target (not for the core `namespaces`
+    resource); only the writer says `cluster`, from the API server's discovery,
+    never from an empty namespace. `cluster` together with a namespace is a
+    contradiction, except for the core `namespaces`: `Emit` leaves the scope out
+    and `Check` reports it (condition `object_scope_contradicts`). Readers: a
+    missing namespace is a gap unless the scope is `cluster`.
+  - **The second factor and the approval step.** `krateo.audit.authentication.methods`
+    is also written on `call`, `call.dryRun`, `restaction` and
+    `restaction.dryRun`, with the new marker `authentication_methods` for a claim
+    that cannot be read; `authentication.time` and `authentication.step_up` say
+    when and how the person last signed in; `krateo.audit.approval.state` says
+    whether the platform has an approval step for the action. None of them is
+    written on a delegated token.
+  - **session_ended on restaction.dryRun.** `session_ended` is now also allowed
+    on `restaction.dryRun`: a dry run resolves the caller's credential where a
+    real call does, so an ended sign-in is refused and recorded there too.
+    v0.31.0 left it out.
+  - **A combination a writer should not write is counted.** A writer that is
+    not strict (request, gateway, action, controller) writes what it is given;
+    until now only `Check` said when a record broke a rule, and only where it
+    was run. `Emit` now counts such a record under
+    `krateo.audit.records.not_allowed`, by `kind` (`reason_off_action` for a
+    denial reason on an action that may not carry it, `unexpected_key` for any
+    other key outside its condition, with the `key`), `action` and `reason`.
+    The labels come from fixed lists, anything else is `other`, and no value
+    of the record is ever a label. One log line per combination and process,
+    at most 256. The record is unchanged and always written. It is on by
+    default; `WithoutNotAllowedReport()` switches it off. The strict writers
+    refuse such a record in `EmitChecked` and are not counted. The count and
+    `Check` agree: it counts a key exactly when `Check` reports it unexpected.
 - **2026-12-24**: v0.32.0, the identity provider's records (writer
   `identity_provider`) and the link to authn's. Everything is additive.
   - **One sign-in, two records.** New key
@@ -156,7 +250,7 @@ timestamp: 2026-12-22T00:00:00Z
     reports it unexpected (new condition `pam_replay_listing`).
   - The command line stays out of every record; a test emits an exec whose
     command appears in the request URI and the path and finds it nowhere.
-- **2026-12-23**: v0.31.0 (in preparation, not tagged). Everything is additive:
+- **2026-12-23**: v0.31.0. Everything is additive:
   every record valid in v0.30.0 stays valid with the same result.
   - **A person ends their own access.** `authn.logout` (request writer,
     `audit.ActionAuthnLogout`, `audit.LogoutActions()`; not one of
@@ -194,7 +288,7 @@ timestamp: 2026-12-22T00:00:00Z
     the group or the person, so neither is required of it; for the five other
     group actions it is as before.
 
-- **2026-12-23**: v0.30.0 (in preparation, not tagged). Everything is additive:
+- **2026-12-23**: v0.30.0. Everything is additive:
   every record valid in v0.29.0 stays valid with the same result (the
   compatibility corpus draws no key and no action of this release).
   - **A refused read of a group.** `group.read` (action writer,
@@ -240,7 +334,7 @@ timestamp: 2026-12-22T00:00:00Z
     repeated 409 is counted, not recorded.
   - **A stated gap.** docs/coverage.md names that a generated controller's
     record carries no `krateo.audit.preview`, and the way round.
-- **2026-12-23**: v0.29.0 (in preparation, not tagged). Everything is additive:
+- **2026-12-23**: v0.29.0. Everything is additive:
   every record valid in v0.28.0 stays valid with the same result (the
   compatibility corpus draws no key and no action of this release).
   - **Ending a sign-in (authn#260).** Two actions of the request writer,
@@ -299,7 +393,7 @@ timestamp: 2026-12-22T00:00:00Z
     `WithWriter` is needed for those keys.
 
   - **Corrected.** Since v0.25.0 the texts said that `group.describe` means a group was read. It is the change of a group's description, with an intent and a result, or one denied result. Only the wording changed; no record, key or rule did. Read old `group.describe` records as a change.
-- **2026-12-23**: v0.28.0 (in preparation, not tagged). Everything is additive:
+- **2026-12-23**: v0.28.0. Everything is additive:
   every record valid in v0.27.0 stays valid with the same result.
   - **`error.type` (`Event.ErrorType`).** Why a change did not complete, one of
     `delegated_refused`, `delegated_failed`, `vendor_refused`, `vendor_failed`,
@@ -321,7 +415,7 @@ timestamp: 2026-12-22T00:00:00Z
     only with outcome `failure`, because a provider may not store a link that
     worked. No rule changes; success stays allowed.
 
-- **2026-12-23**: v0.27.0 (in preparation). Everything is additive: every record
+- **2026-12-23**: v0.27.0. Everything is additive: every record
   valid in v0.26.0 stays valid with the same result, with one exception:
   `authn.username.reserve` and `authn.username.release`, which v0.26.0 accepted
   as unknown actions without the new key, now need

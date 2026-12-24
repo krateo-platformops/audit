@@ -378,13 +378,13 @@ func TestV29_DenialReasonsAreBoundToTheirActions(t *testing.T) {
 	delegation := []string{ActionAuthnDelegate, ActionAuthnDelegateCredential}
 	exchanges := []string{ActionTokenExchange, ActionGrantExchange}
 	sessions := []string{ActionAuthnSessionEnd, ActionAuthnSessionUnblock}
-	others := []string{"restaction.dryRun", "authn.username.check", ActionAuthnUsernameReserve, "authn.login", "authn.login.saml", ""}
+	others := []string{"authn.username.check", ActionAuthnUsernameReserve, "authn.login", "authn.login.saml", ""}
 	allowed := map[string][]string{
 		DenialReasonSessionEndNotAllowed: sessions,
-		DenialReasonSessionEnded:         slices.Concat(logins, []string{ActionAuthnStepupOIDC}, delegation, exchanges, []string{ActionAuthnLogout, "call", "call.dryRun", "export", "debug.shadowParity", "restaction"}),
+		DenialReasonSessionEnded:         slices.Concat(logins, []string{ActionAuthnStepupOIDC}, delegation, exchanges, []string{ActionAuthnLogout, "call", "call.dryRun", "export", "debug.shadowParity", "restaction", "restaction.dryRun"}),
 		DenialReasonAccountBlocked:       slices.Concat(logins, []string{ActionAuthnStepupOIDC}, delegation),
 	}
-	every := slices.Concat(logins, []string{ActionAuthnStepupOIDC}, delegation, exchanges, sessions, others, []string{ActionAuthnLogout, "call", "call.dryRun", "export", "debug.shadowParity", "restaction"})
+	every := slices.Concat(logins, []string{ActionAuthnStepupOIDC}, delegation, exchanges, sessions, others, []string{ActionAuthnLogout, "call", "call.dryRun", "export", "debug.shadowParity", "restaction", "restaction.dryRun"})
 	for reason, ok := range allowed {
 		got := ReasonActions(reason)
 		slices.Sort(got)

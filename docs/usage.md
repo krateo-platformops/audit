@@ -1565,6 +1565,18 @@ not store a link that worked, and what was done with it shows in the
 credential and address events. This is a note and no rule: `success` stays
 allowed.
 
+## Every value has a size limit (v0.33.0)
+
+A string value of a record is at most `audit.MaxValueBytes` (4,096) bytes. `Emit`
+cuts a longer one at a character boundary and names the marker `value_length`; it
+does this for every key, so a key added later is limited as well. An entry of the
+four access lists is at most `audit.MaxAccessEntryBytes` (512) bytes and a list at
+most `audit.MaxAccessListBytes` (32,768) bytes in all: an entry that is too long is
+left out (never cut), counted and named `access_list_entry`, and a list stops at the
+first entry that no longer fits. A writer that cuts a value itself, for a field of its
+own, cuts at the same place by using these constants. Check reports `too-long` for a
+value above the limits on a record that shows v0.33.0 only.
+
 ## Adopting v0.32.0: the link between a sign-in's two records
 
 A sign-in leaves two records: the identity provider's (`idp.signin`, written by

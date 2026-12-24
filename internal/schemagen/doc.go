@@ -721,6 +721,12 @@ func keyNotes(k key) string {
 	if k.LessThan != "" {
 		notes = append(notes, "Less than `"+k.LessThan+"` on the same record.")
 	}
+	if k.MaxItems > 0 {
+		notes = append(notes, fmt.Sprintf("At most %d entries.", k.MaxItems))
+	}
+	if k.EmptyList {
+		notes = append(notes, "May be an empty list: none, never \"not known\".")
+	}
 	if k.OnlyWhen != "" {
 		notes = append(notes, "**Only when** `"+k.OnlyWhen+"` holds; anywhere else `Check` reports it `unexpected`.")
 	}

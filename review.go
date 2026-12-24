@@ -51,7 +51,7 @@ func AccessMarkActions() []string {
 
 // reviewKeys are the keys of ActionCampaignDecide: only the controller writer
 // has them, and Emit drops them for any other declared writer.
-var reviewKeys = map[string]bool{KeyReviewDecision: true, KeyReviewDecidedBy: true, KeyReviewSubjectKind: true, KeyReviewSubjectName: true, KeyReviewSubjectNamespace: true, KeyAccessRoleKind: true, KeyAccessRoleName: true, KeyReviewCampaign: true, KeyReviewDecidedAt: true}
+var reviewKeys = map[string]bool{KeyReviewDecision: true, KeyReviewDecidedBy: true, KeyReviewSubjectKind: true, KeyReviewSubjectName: true, KeyReviewSubjectNamespace: true, KeyReviewCampaign: true, KeyReviewDecidedAt: true}
 
 var (
 	reviewDecisions    = []string{"keep", "revoke"}
@@ -127,5 +127,5 @@ func reviewDecidedBy(present *record.Record) string {
 
 // personNamed is the condition person_named.
 func personNamed(present *record.Record) bool {
-	return actionIs(present, ActionAccessMarkSet, ActionAccessMarkRemove) || reviewSubjectKind(present) == "User" || grantStep(present)
+	return actionIs(present, ActionAccessMarkSet, ActionAccessMarkRemove) || reviewSubjectKind(present) == "User" || grantStep(present) || accessPersonRecipient(present)
 }

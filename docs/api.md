@@ -227,6 +227,8 @@ element; pass one element. A key that declares no format accepts any value.
 ```go
 func Check(w Writer, attrs []attribute.KeyValue) []Violation
 func CheckRecord(w Writer, eventName string, attrs []attribute.KeyValue) []Violation // + the LogRecord EventName
+func CheckStrict(w Writer, attrs []attribute.KeyValue) []Violation                   // v0.33.0: as Check, for a record of the current library (see below)
+func CheckRecordStrict(w Writer, eventName string, attrs []attribute.KeyValue) []Violation // CheckStrict + the LogRecord EventName
 func RequiredKeys(w Writer, attrs []attribute.KeyValue) []string                   // what Check requires of this record
 func Holds(c Condition, attrs []attribute.KeyValue) bool                            // a condition, as Check evaluates it
 func WriteVerbs() []string                                                          // the verbs that make a record a write (condition write)
@@ -248,6 +250,8 @@ established by, or not applicable to, this writer), `bad-type`, `bad-enum`,
 the content hash, on a credential target), `not-for-action` (a key whose
 values depend on the record's `krateo.action`, `krateo.audit.check_result`,
 on an action that declares no set for it, or on a record with no action),
+`too-long` (v0.33.0: a value above the size limits, on a record that shows
+v0.33.0; `audit.MaxValueBytes`, `MaxAccessEntryBytes`, `MaxAccessListBytes`),
 `out-of-range` (an int below its
 minimum, or not below its `less_than` key: `confirmed_set.op` not below
 `confirmed_set.count`), `two-targets`, `legacy-without-replacement`,
@@ -313,7 +317,7 @@ func (r *Recorder) Reset()
 func Attributes(rec sdklog.Record) []attribute.KeyValue
 func Without(attrs []attribute.KeyValue, key string) []attribute.KeyValue
 
-func AssertConformant(t testing.TB, w audit.Writer, rec sdklog.Record, opts ...Option)
+func AssertConformant(t testing.TB, w audit.Writer, rec sdklog.Record, opts ...Option) // judges with audit.CheckRecordStrict
 func AssertViolation(t testing.TB, w audit.Writer, attrs []attribute.KeyValue, key string)
 func AssertRemovalDetected(t testing.TB, w audit.Writer, rec sdklog.Record, key string, opts ...Option) // the falsifier
 func AssertRequiredKeysDetected(t testing.TB, w audit.Writer, rec sdklog.Record, opts ...Option)       // ... for every required key

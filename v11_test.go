@@ -201,6 +201,20 @@ var formatCases = map[string][]struct {
 		{"master", true}, {"Example Realm", true}, {"example-realm", true}, {"日本語", true}, {strings.Repeat("r", 128), true},
 		{"", false}, {strings.Repeat("r", 129), false}, {"a?b", false}, {"a\nb", false}, {"a\rb", false}, {"a\x00b", false}, {"a\u202eb", false},
 	},
+	// v0.33.0: one recipient and one permission of a right.
+	FormatAccessRecipient: {
+		{"User/example-person", true}, {"Group/example-team", true}, {"User/a@example.org: x/#y", true}, {"ServiceAccount/example-ns/example-sa", true},
+		{"User/" + strings.Repeat("a", 1000), true},
+		{"", false}, {"User", false}, {"User/", false}, {"Role/example", false}, {"ServiceAccount/example-ns", false}, {"ServiceAccount/Bad_NS/x", false},
+		{"/User/x", false}, {" User/x", false}, {"User/a\nb", false}, {"User/" + strings.Repeat("a", 1001), false},
+	},
+	FormatAccessPermission: {
+		{"get /pods", true}, {"list apps/deployments", true}, {"* */*", true}, {"get */pods", true}, {"get apps/deployments/status", true},
+		{"get url:/healthz", true}, {"get /secrets (2 named)", true},
+		{"", false}, {"get", false}, {"get pods", false}, {"Get /pods", false}, {"get /Pods", false}, {"get apps/deployments/status/x", false},
+		{"get url:", false}, {"get /secrets (0 named)", false}, {"get /secrets (02 named)", false}, {"get url:/x (1 named)", false}, {" get /pods", false},
+		{"get Apps/x", false},
+	},
 	FormatResourcePath: {
 		{"users/0a08bb91", true}, {"roles/Team Lead (EU)", true}, {"roles/a%2Fb", true}, {"a", true}, {strings.Repeat("a", 1024), true},
 		{"", false}, {strings.Repeat("a", 1025), false}, {"users?x=1", false}, {"users#x", false}, {"users\n/x", false}, {"users\r/x", false}, {"a\x00b", false}, {"a\u2028b", false},

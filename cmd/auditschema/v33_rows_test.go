@@ -1,0 +1,126 @@
+package main
+
+import (
+	"go.opentelemetry.io/otel/attribute"
+
+	"github.com/krateo-platformops/audit"
+)
+
+// v33Rows are the rows the conditions of v0.33.0 decide on (writes to role
+// bindings and roles, the basis, the recipients): for each, rows that make it
+// true and near misses that make it false.
+func v33Rows() [][]attribute.KeyValue {
+	s := attribute.String
+	var rows [][]attribute.KeyValue
+	add := func(kv ...attribute.KeyValue) { rows = append(rows, kv) }
+	list := func(k string, v ...string) attribute.KeyValue { return attribute.StringSlice(k, v) }
+
+	for _, g := range []string{"", "rbac.authorization.k8s.io", "apps"} {
+		for _, r := range []string{"", "rolebindings", "clusterrolebindings", "roles", "clusterroles", "pods"} {
+			for _, v := range []string{"", "create", "update", "patch", "delete", "deletecollection", "get", "list"} {
+				for _, act := range []string{"", audit.ActionCampaignDecide, "call"} {
+					row := []attribute.KeyValue{}
+					if g != "" {
+						row = append(row, s(audit.KeyObjectAPIGroup, g))
+					}
+					if r != "" {
+						row = append(row, s(audit.KeyObjectResource, r))
+					}
+					if v != "" {
+						row = append(row, s(audit.KeyVerb, v))
+					}
+					if act != "" {
+						row = append(row, s(audit.KeyAction, act))
+					}
+					rows = append(rows, row)
+				}
+			}
+		}
+	}
+	bind := func(v string, more ...attribute.KeyValue) []attribute.KeyValue {
+		return append([]attribute.KeyValue{s(audit.KeyAction, "call"), s(audit.KeyObjectAPIGroup, "rbac.authorization.k8s.io"),
+			s(audit.KeyObjectResource, "rolebindings"), s(audit.KeyVerb, v)}, more...)
+	}
+	// The outcome, the basis, the code and the dry run.
+	for _, v := range []string{"create", "update", "patch", "delete"} {
+		for _, o := range []string{"", audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeDenied, audit.OutcomeUnknown} {
+			for _, b := range []string{"", "result", "requested", "cached", "other"} {
+				for _, code := range []int64{0, 200, 201, 404} {
+					for _, dry := range []string{"", "true", "false"} {
+						row := bind(v)
+						if o != "" {
+							row = append(row, s(audit.KeyOutcome, o))
+						}
+						if b != "" {
+							row = append(row, s(audit.KeyAccessBasis, b))
+						}
+						if code != 0 {
+							row = append(row, attribute.Int64(audit.KeyHTTPStatusCode, code))
+						}
+						if dry != "" {
+							row = append(row, s(audit.KeyDryRun, dry))
+						}
+						rows = append(rows, row)
+					}
+				}
+			}
+		}
+	}
+	// Which access key is there (the basis is needed when any is).
+	for _, g := range []string{"rolebindings", "roles"} {
+		for _, kv := range [][]attribute.KeyValue{
+			nil,
+			{s(audit.KeyAccessRoleKind, "Role")},
+			{s(audit.KeyAccessRoleName, "example-role")},
+			{list(audit.KeyAccessRecipients, "User/example-person")},
+			{list(audit.KeyAccessRecipientsBefore)},
+			{list(audit.KeyAccessRulesAdded, "get /pods")},
+			{list(audit.KeyAccessRulesRemoved)},
+			{s(audit.KeyAccessBasis, "result")},
+		} {
+			add(append([]attribute.KeyValue{s(audit.KeyAction, "call"), s(audit.KeyObjectAPIGroup, "rbac.authorization.k8s.io"),
+				s(audit.KeyObjectResource, g), s(audit.KeyVerb, "create")}, kv...)...)
+		}
+	}
+	// Recipients and their count: one person, a component, a group, several,
+	// none, the entries that could not be written, with and without the marker.
+	for _, l := range [][]string{nil, {}, {"User/example-person"}, {"User/system:example"}, {"Group/example-group"}, {"ServiceAccount/ns/sa"},
+		{"User/example-person", "Group/example-group"}, {"User/example-person-with-a-\"quote"}} {
+		for _, n := range []int64{-1, 0, 1, 2} {
+			for _, mk := range []string{"", "access_list_entry", "access_role,access_list_entry", "access_role"} {
+				row := bind("create")
+				if l != nil {
+					row = append(row, list(audit.KeyAccessRecipients, l...))
+				}
+				if n >= 0 {
+					row = append(row, attribute.Int64(audit.KeyAccessRecipientsCount, n))
+				}
+				if mk != "" {
+					row = append(row, s(audit.KeyIncomplete, mk))
+				}
+				rows = append(rows, row)
+			}
+		}
+	}
+	// object_scope_contradicts: cluster with and without a namespace, core namespaces and not.
+	for _, sc := range []string{"", "cluster", "namespaced", "other"} {
+		for _, ns := range []string{"", "example-ns"} {
+			for _, g := range []string{"", "rbac.authorization.k8s.io"} {
+				for _, r := range []string{"namespaces", "clusterroles", "pods"} {
+					row := []attribute.KeyValue{s(audit.KeyObjectResource, r)}
+					if sc != "" {
+						row = append(row, s(audit.KeyObjectScope, sc))
+					}
+					if ns != "" {
+						row = append(row, s(audit.KeyNamespace, ns))
+					}
+					if g != "" {
+						row = append(row, s(audit.KeyObjectAPIGroup, g))
+					}
+					rows = append(rows, row)
+				}
+			}
+		}
+	}
+	return rows
+}

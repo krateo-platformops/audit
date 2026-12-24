@@ -185,6 +185,64 @@ type Event struct {
 	// caller is unknown, on a summary and on an action that is not a login or a
 	// step-up (MethodsActions): Check reports it there.
 	AuthenticationMethods []string
+	// AuthenticationMethodsUnreadable says the token carried a claim of
+	// methods that could not be read (a wrong type, an empty list, an empty or
+	// non-text element): the key is left out and the record names the marker
+	// authentication_methods (v0.33.0). A missing claim is no gap: leave this
+	// false. Emit sets the same marker itself when it drops a list for a value
+	// that is of no format or repeats. Never on a delegated token.
+	AuthenticationMethodsUnreadable bool
+	// AuthenticationTime is the identity provider's time of the person's last
+	// authentication -> krateo.audit.authentication.time (v0.33.0, RFC 3339):
+	// not the moment a factor was entered. The zero time is left out, with no
+	// marker. Never written on a delegated token. Absent never means no second
+	// factor.
+	AuthenticationTime time.Time
+	// AuthenticationStepUp says the token comes from a step-up ->
+	// krateo.audit.authentication.step_up (v0.33.0). False is left out with no
+	// marker. It alone is never proof of a second factor.
+	AuthenticationStepUp bool
+
+	// The right a write to a role binding, a cluster role binding, a role or a
+	// cluster role gave (v0.33.0; the request writer and the controller
+	// writer). Emit writes every list the same way for every writer: repeats
+	// removed, sorted, cut (50 recipients, 200 permissions) and counted, an entry
+	// that does not fit the list's format left out and counted, and the marker
+	// access_list_entry named. The writer hands over the full list, in any
+	// order. A list that is nil is not known (the key is left out and marked);
+	// one that is empty but not nil is none (count 0).
+	//
+	// AccessRoleKind and AccessRoleName (above, campaign.decide) are also the
+	// role a binding grants; empty is not known (the key is left out and marked
+	// access_role). AccessRecipients are `User/<name>`, `Group/<name>` or
+	// `ServiceAccount/<namespace>/<name>` (format access_recipient), after the
+	// change or as asked for, by AccessBasis; AccessRecipientsBefore are those
+	// of the old object, only from the writer's copy or its own read, and are
+	// left out by Emit when the write created the binding (an update or a
+	// patch answered 201). AccessBasis says where the values come from: result
+	// (the API server's answer), requested (what the call asked for: a refusal,
+	// a failure, a dry run that was not sent) or cached (the writer's copy
+	// from before the call). Neither role nor recipients known: leave it empty.
+	// A delete answered 404 has no role and no recipients: Emit leaves them
+	// out.
+	// An entry of AccessRecipients, AccessRecipientsBefore, AccessRulesAdded or
+	// AccessRulesRemoved that starts with "/" or with a space is never recordable (a subject of
+	// a kind the writer does not know, an ambiguous permission): it is left out, counted, the
+	// record names access_list_entry, and its text appears nowhere.
+	AccessRecipients       []string
+	AccessRecipientsBefore []string
+	AccessBasis            string
+	// AccessRulesAdded and AccessRulesRemoved are what a write to a role or a
+	// cluster role gave and took, as permissions (format access_permission):
+	// a DIFFERENCE, never the rules before and after. AccessRuleNamesChanged:
+	// the set of object names some permission is limited to changed.
+	AccessRulesAdded, AccessRulesRemoved []string
+	AccessRuleNamesChanged               bool
+	// ApprovalState is whether the platform has an approval step for this kind
+	// of action, and what it said -> krateo.audit.approval.state: no_approval_step
+	// (the writes of role bindings today), approved or not_approved. Never
+	// "not needed".
+	ApprovalState string
 	// Repeated, when set, makes the record a summary of repeated attempts
 	// (v0.26.0): krateo.audit.repeated.count, .first_time_unix_nano and
 	// .last_time_unix_nano. A summary is a denied record of the request writer
@@ -386,6 +444,10 @@ type Event struct {
 	Subresource string // krateo.audit.object_ref.subresource
 	Kind        string // krateo.audit.object_ref.kind (optional; never instead of Resource)
 	ObjectName  string // krateo.audit.object_ref.name
+	// ObjectScope says where the object lives: cluster or namespaced
+	// (krateo.audit.object_ref.scope). Empty = not known. Emit sets namespaced
+	// itself when there is a namespace; only the writer knows cluster.
+	ObjectScope string
 
 	// Identity of the object written or acted on — the Option-B join key.
 	ObjectUID             string // krateo.audit.object_ref.uid
@@ -688,6 +750,7 @@ type Emitter struct {
 
 	incomplete metric.Int64Counter
 	unattached metric.Int64Counter
+	notAllowed metric.Int64Counter // nil when WithoutNotAllowedReport
 }
 
 type principal struct {
@@ -703,6 +766,8 @@ type options struct {
 	actor  *principal
 	writer Writer
 	meters metric.MeterProvider
+
+	noNotAllowed bool
 }
 
 // WithActor makes username, of class class, the actor of every record whose
@@ -712,6 +777,22 @@ type options struct {
 func WithActor(username string, class Class) Option {
 	return func(o *options) { o.actor = &principal{name: username, class: class} }
 }
+
+// ExportMaxBatch is the most records a writer sends in one request: set it
+// with sdklog.WithExportMaxBatchSize(audit.ExportMaxBatch) on the batch
+// processor. The collectors take at most ExportMaxRequestBytes (8 MiB) per
+// request, and a request above it is refused, and the Go
+// SDK limits a request by the number of records only (default 512). A record
+// with every list full (v0.33.0: 50 recipients before and after at up to 1000
+// characters each, 200 permissions added and removed) is about 121 kB as
+// JSON; 64 of them stay under the limit, 512 do not (about 52 MB). The lists
+// are not cut in bytes: the audit record is worth more than a smaller request.
+// The test internal/otlpwire TestExportMaxBatch_FullRecordsFitTheLimit
+// computes it from the real encoding, so a longer list later turns it red.
+const (
+	ExportMaxBatch        = 64
+	ExportMaxRequestBytes = 8 << 20
+)
 
 // WithWriter declares the writer class the Emitter records for, so Emit marks
 // every gap that class must mark. Without it, Emit marks a gap only when every
@@ -754,7 +835,12 @@ func New(logger log.Logger, opts ...Option) *Emitter {
 		metric.WithDescription("Audit records emitted marked krateo.audit.incomplete, by marker. actor: the record named no actor."))
 	unattached, _ := m.Int64Counter(MetricRecordedMarkerUnattached, metric.WithUnit("{record}"),
 		metric.WithDescription("Audit records emitted whose krateo.audit.recorded marker reached no trace: no WithRecordedMarker holder, and no recording span on ctx. by reason: no_span, not_recording."))
-	return &Emitter{logger: logger, actor: o.actor, writer: o.writer, incomplete: incomplete, unattached: unattached}
+	em := &Emitter{logger: logger, actor: o.actor, writer: o.writer, incomplete: incomplete, unattached: unattached}
+	if !o.noNotAllowed {
+		em.notAllowed, _ = m.Int64Counter(MetricNotAllowed, metric.WithUnit("{record}"),
+			metric.WithDescription("Audit records a writer that is not strict wrote with a combination its rules do not allow (a denial reason on an action that may not carry it, a key outside its condition), by kind, action, reason. The record is unchanged."))
+	}
+	return em
 }
 
 // Emit writes one canonical AuditEvent. ctx should carry the active span (so the
@@ -866,6 +952,24 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		return timeErr
 	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
+	accessLost := false
+	if e.writer == "" || e.writer == WriterRequest || e.writer == WriterController {
+		// The right a write to a role binding or a role gave (v0.33.0): the
+		// lists are made here, so that every writer writes them the same way.
+		var extra []attribute.KeyValue
+		extra, accessLost = accessAttributes(ev)
+		attrs = append(attrs, extra...)
+	}
+	if e.writer == "" || e.writer == WriterRequest {
+		attrs = append(attrs, authenticationAttributes(ev)...)
+	}
+	if e.writer != "" && e.writer != WriterRequest && e.writer != WriterController {
+		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return accessKeys[string(kv.Key)] })
+	}
+	if e.writer == WriterGateway || e.writer == WriterPAM || e.writer == WriterIdentityProvider {
+		// The scope of the object (v0.33.0) is the request, controller and action writers'.
+		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return kv.Key == KeyObjectScope })
+	}
 	if !errorTypeAllowed(e.writer, ev) {
 		// error.type (v0.28.0): the controller's, the action's and pam's, each with its own list and outcome.
 		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return kv.Key == KeyErrorType })
@@ -897,11 +1001,42 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		attrs = append(attrs, attribute.Bool(KeyDryRun, dry))
 	}
 	attrs = withLegacyKeysFor(e.writer, attrs)
+	// Every value has a size limit (v0.33.0): ONE rule over every key, so that a key added later
+	// is limited too. A value that was cut, or an entry that was left out, is marked.
+	cutMarkers := limitValues(attrs)
 	var refused []string
 	if StrictEmit(e.writer) {
 		attrs, refused = strictAttributes(e.writer, attrs)
 	}
+	body := ev.Message
+	if StrictEmit(e.writer) {
+		body = strictBody(e.writer, attrs)
+	}
+	if !utf8.ValidString(body) {
+		body = validUTF8(body)
+	}
+	if len(body) > MaxValueBytes {
+		body = cutBytes(body, MaxValueBytes)
+		if !slices.Contains(cutMarkers, MarkerValueLength) {
+			cutMarkers = append(cutMarkers, MarkerValueLength)
+		}
+	}
+	// The net under the limits of each value: the whole record fits MaxRecordBytes.
+	if fitRecord(attrs, len(body)) && !slices.Contains(cutMarkers, MarkerValueLength) {
+		cutMarkers = append(cutMarkers, MarkerValueLength)
+	}
 	markers := missingMarkers(e.markingWriters(attrs), attrs)
+	for _, m := range cutMarkers {
+		if e.writer == "" || MarkerAllowed(m, e.writer) {
+			markers = insertMarker(markers, m)
+		}
+	}
+	if accessLost && (e.writer == "" || MarkerAllowed(MarkerAccessListEntry, e.writer)) {
+		markers = insertMarker(markers, MarkerAccessListEntry)
+	}
+	if methodsUnreadable(ev) && (e.writer == "" || e.writer == WriterRequest) {
+		markers = insertMarker(markers, "authentication_methods")
+	}
 	if ev.MembershipGroup != "" && !ValidGroupPath(ev.MembershipGroup) &&
 		(ev.Action == ActionMembershipJoin || ev.Action == ActionMembershipLeave) &&
 		(e.writer == "" || MarkerAllowed("membership_group", e.writer)) {
@@ -964,6 +1099,7 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	for i, kv := range attrs {
 		attrs[i] = Sanitize(kv)
 	}
+	e.reportNotAllowed(ctx, attrs)
 
 	var rec log.Record
 	at := now
@@ -977,11 +1113,7 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	}
 	rec.SetObservedTimestamp(now)
 	rec.SetEventName(EventName)
-	if StrictEmit(e.writer) {
-		rec.SetBody(SanitizeValue(attribute.StringValue(strictBody(e.writer, attrs))))
-	} else {
-		rec.SetBody(SanitizeValue(attribute.StringValue(ev.Message)))
-	}
+	rec.SetBody(SanitizeValue(attribute.StringValue(body)))
 	if ev.Outcome == OutcomeSuccess || ev.Outcome == "" {
 		rec.SetSeverity(log.SeverityInfo)
 		rec.SetSeverityText("INFO")
@@ -1133,7 +1265,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 		add(KeyPolicyCode, ev.PolicyCode)
 	}
 	add(KeyErrorType, ev.ErrorType) // emit keeps it only where errorTypeAllowed
-	if methods := ev.AuthenticationMethods; len(methods) > 0 && validMethods(methods) {
+	if methods := ev.AuthenticationMethods; len(methods) > 0 && validMethods(methods) && len(ev.Delegation) == 0 && ev.OnBehalfOf == "" {
 		attrs = append(attrs, attribute.StringSlice(KeyAuthenticationMethods, slices.Clone(methods)))
 	}
 	if r := ev.Repeated; r != nil {
@@ -1320,6 +1452,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyObjectSubresource, ev.Subresource)
 	add(KeyObjectKind, ev.Kind)
 	add(KeyObjectName, ev.ObjectName)
+	add(KeyObjectScope, objectScopeOf(ev))
 	if !noChange {
 		add(KeyObjectUID, ev.ObjectUID)
 	}

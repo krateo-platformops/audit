@@ -44,7 +44,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondRepeated:                    repeatedSQL,
 	audit.CondAccountNamed:                "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonBadCredentials) + ")",
 	audit.CondPolicyRefused:               "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonPolicyRefused) + ")",
-	audit.CondMethodsAllowed:              "(" + attr(audit.KeyAction) + " IN " + inList(audit.MethodsActions()) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.CallerUnknownReasons()) + " AND NOT " + repeatedSQL + ")",
+	audit.CondMethodsAllowed:              "(" + attr(audit.KeyAction) + " IN " + inList(slices.Concat(audit.MethodsActions(), []string{"call", "call.dryRun", "restaction", "restaction.dryRun"})) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.CallerUnknownReasons()) + " AND NOT " + repeatedSQL + ")",
 	audit.CondSignInReasonOffAction:       "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.SignInReasons()) + " AND " + attr(audit.KeyAction) + " NOT IN " + inList(audit.SignInActions()) + " AND NOT (" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonPolicyRefused) + " AND " + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnDelegateCredential) + "))",
 	audit.CondPAMTimed:                    "(" + attr(audit.KeyRecordPhase) + " IN " + inList([]string{audit.RecordPhaseRequest, audit.RecordPhaseClose}) + " AND " + pamNotRefusedBeforeStreamSQL + ")",
 	audit.CondPAMRefusedBeforeStream:      "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.RefusalsBeforeAStream()) + ")",
@@ -65,7 +65,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondReviewDecidedByPerson:       "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewDecidedBy) + " = 'person')",
 	audit.CondReviewDecidedByNoPerson:     "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewDecidedBy) + " IN ('deadline', 'person_unattested'))",
 	audit.CondReviewSubjectServiceAccount: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewSubjectKind) + " = 'ServiceAccount')",
-	audit.CondPersonNamed:                 "(" + attr(audit.KeyAction) + " IN " + inList(audit.AccessMarkActions()) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewSubjectKind) + " = 'User'))",
+	audit.CondPersonNamed:                 "(" + accessPersonRecipientSQL + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.AccessMarkActions()) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewSubjectKind) + " = 'User'))",
 	audit.CondReviewPersonUnexpected:      "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewSubjectKind) + " != '' AND ((" + attr(audit.KeyReviewSubjectKind) + " != 'User') OR (" + attr(audit.KeyReviewSubjectKind) + " = 'User' AND " + attr(audit.KeyAffectedUser) + " != '' AND " + attr(audit.KeyReviewSubjectName) + " != '' AND " + attr(audit.KeyAffectedUser) + " != " + attr(audit.KeyReviewSubjectName) + ")))",
 	audit.CondCompareComparable:           "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuditCompare) + " AND " + attr(audit.KeyCompareNotComparableReason) + " = '')",
 	audit.CondRESTActionCalled:            "(" + attr(audit.KeyRESTActionName) + " != '')",
@@ -154,9 +154,27 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondLogoutActorNotHuman:     "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnLogout) + " AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyActorClass) + " != '' AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassHuman)) + ")",
 	// credentials_removed at least 1: a whole number written without a leading zero, 1 or more (ints are stored as text).
 	audit.CondSessionClaimRequired: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND match(" + attr(audit.KeySessionCredentialsRemoved) + ", '^[1-9][0-9]*$'))",
-	audit.CondAffectedUserNamed:    "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonBadCredentials) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + ")",
+	audit.CondAffectedUserNamed:    "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonBadCredentials) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " OR " + accessBindingWriteSQL + ")",
 	audit.CondBoundReasonOffAction: boundReasonOffActionSQL(),
-	audit.CondNoChange:             "(" + attr(audit.KeyNoChange) + " != '')",
+	// v0.33.0: the right a write to a role binding or a role gave.
+	audit.CondAccessBindingWrite:            accessBindingWriteSQL,
+	audit.CondAccessRoleWrite:               accessRoleWriteSQL,
+	audit.CondV33Signal:                     v33SignalSQL,
+	audit.CondAccessBindingExpected:         "(" + accessBindingWriteSQL + " AND " + v33SignalSQL + ")",
+	audit.CondAccessRoleExpected:            "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " OR (" + accessBindingWriteSQL + " AND " + v33SignalSQL + "))",
+	audit.CondAccessRulesExpected:           "(" + accessRoleWriteSQL + " AND " + v33SignalSQL + ")",
+	audit.CondAccessWrite:                   "(" + accessBindingWriteSQL + " OR " + accessRoleWriteSQL + ")",
+	audit.CondAccessRoleAllowed:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " OR " + accessBindingWriteSQL + ")",
+	audit.CondApprovalStepNoneAllowed:       accessBindingWriteSQL,
+	audit.CondAccessBasisNeeded:             "((" + accessBindingWriteSQL + " OR " + accessRoleWriteSQL + ") AND (" + accessAnyKeySQL + "))",
+	audit.CondAccessBasisContradictsOutcome: "((" + attr(audit.KeyAccessBasis) + " = 'result' AND " + attr(audit.KeyOutcome) + " IN " + inList([]string{audit.OutcomeFailure, audit.OutcomeDenied, audit.OutcomeUnknown}) + ") OR (" + attr(audit.KeyAccessBasis) + " = 'requested' AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyDryRun) + " != 'true'))",
+	audit.CondAccessCreatedByUpdate:         accessCreatedByUpdateSQL,
+	audit.CondObjectScopeContradicts:        "(" + attr(audit.KeyObjectScope) + " = 'cluster' AND " + attr(audit.KeyNamespace) + " != '' AND NOT (" + attr(audit.KeyObjectAPIGroup) + " = '' AND " + attr(audit.KeyObjectResource) + " = 'namespaces'))",
+	audit.CondAccessBeforeExpected:          "(" + accessBindingWriteSQL + " AND " + attr(audit.KeyVerb) + " IN ('update', 'patch') AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyAccessBasis) + " IN ('result', 'cached') AND NOT " + accessCreatedByUpdateSQL + ")",
+	audit.CondAccessPersonRecipient:         accessPersonRecipientSQL,
+	audit.CondAccessRecipientsCountMismatch: "((" + attr(audit.KeyAccessRecipients) + " = '[]' AND match(" + attr(audit.KeyAccessRecipientsCount) + ", '^[1-9][0-9]*$') AND NOT " + marked("access_list_entry") + ") OR (" + attr(audit.KeyAccessRecipientsCount) + " = '0' AND " + attr(audit.KeyAccessRecipients) + " != '' AND " + attr(audit.KeyAccessRecipients) + " != '[]'))",
+	audit.CondAffectedUserRequired:          "((" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ") OR " + accessPersonRecipientSQL + ")",
+	audit.CondNoChange:                      "(" + attr(audit.KeyNoChange) + " != '')",
 	// The identity_provider writer (v0.27.0).
 	audit.CondIDPLinkActions:           "(" + attr(audit.KeyAction) + " IN " + inList(audit.SignInLinkActions()) + ")",
 	audit.CondIDPSessionLinkActions:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.SignInSessionActions()) + ")",
@@ -452,6 +470,7 @@ func rulesSQL(w audit.Writer) string {
 		}
 	}
 	add("not_in_schema", "arrayExists(k -> NOT has("+lits(allKeys)+", k), mapKeys(LogAttributes))")
+	add("value_too_long", valueTooLongSQL())
 	if len(notForWriter) > 0 {
 		add("not_for_writer", "arrayExists(k -> has("+lits(notForWriter)+", k), mapKeys(LogAttributes))")
 	}
@@ -480,6 +499,28 @@ func rulesSQL(w audit.Writer) string {
 	fmt.Fprintf(&b, "  AND ScopeName IN %s\n", inList(scopesOf(w, false)))
 	b.WriteString("GROUP BY ScopeName, ServiceName\nORDER BY ScopeName, ServiceName;\n\n")
 	return b.String()
+}
+
+// valueTooLongSQL is the size rule (v0.33.0), for a record that shows v0.33.0 (v33_signal): a
+// string longer than audit.MaxValueBytes bytes, or a list (stored as JSON text) with an entry above
+// audit.MaxAccessEntryBytes, more entries than audit.ListLimit says or more bytes in all. length() counts bytes.
+func valueTooLongSQL() string {
+	var lists []string
+	for _, k := range audit.Keys() {
+		if k.Type == audit.TypeStringSlice {
+			lists = append(lists, k.Name)
+		}
+	}
+	arr := func(k string) string { return "JSONExtract(" + attr(k) + ", 'Array(String)')" }
+	var parts []string
+	parts = append(parts, fmt.Sprintf("arrayExists((k, v) -> NOT has(%s, k) AND length(v) > %d, mapKeys(LogAttributes), mapValues(LogAttributes))", lits(lists), audit.MaxValueBytes))
+	for _, k := range lists {
+		n, b := audit.ListLimit(k)
+		parts = append(parts, fmt.Sprintf("arrayExists(e -> length(e) > %d, %s)", audit.MaxAccessEntryBytes, arr(k)),
+			fmt.Sprintf("length(%s) > %d", arr(k), n),
+			fmt.Sprintf("arraySum(arrayMap(e -> length(e) + 6, %s)) > %d", arr(k), b))
+	}
+	return v33SignalSQL + " AND (" + strings.Join(parts, " OR ") + ")"
 }
 
 // leakSQL is the detector for an identity key outside the audit table, with
@@ -610,3 +651,23 @@ func pamNullDigestSQL() string {
 	}
 	return "(" + attr(audit.KeyContentSHA256) + " IN " + inList(audit.NullSHA256()) + " AND (" + strings.Join(counts, " OR ") + "))"
 }
+
+// v0.33.0: pieces of the conditions of role bindings and roles. Lists are
+// stored as their JSON text and ints as text.
+var (
+	accessBindingWriteSQL = "(" + attr(audit.KeyAction) + " != " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyObjectAPIGroup) + " = 'rbac.authorization.k8s.io' AND " +
+		attr(audit.KeyObjectResource) + " IN ('rolebindings', 'clusterrolebindings') AND " + attr(audit.KeyVerb) + " IN ('create', 'update', 'patch', 'delete', 'deletecollection'))"
+	accessRoleWriteSQL = "(" + attr(audit.KeyObjectAPIGroup) + " = 'rbac.authorization.k8s.io' AND " +
+		attr(audit.KeyObjectResource) + " IN ('roles', 'clusterroles') AND " + attr(audit.KeyVerb) + " IN ('create', 'update', 'patch', 'delete', 'deletecollection'))"
+	v33SignalSQL = "(" + attr(audit.KeyAccessRecipients) + " != '' OR " + attr(audit.KeyAccessRecipientsCount) + " != '' OR " + attr(audit.KeyAccessRecipientsBefore) + " != '' OR " +
+		attr(audit.KeyAccessRecipientsBeforeCount) + " != '' OR " + attr(audit.KeyAccessBasis) + " != '' OR " + attr(audit.KeyAccessRulesAdded) + " != '' OR " + attr(audit.KeyAccessRulesRemoved) + " != '' OR " +
+		attr(audit.KeyAccessRulesAddedCount) + " != '' OR " + attr(audit.KeyAccessRulesRemovedCount) + " != '' OR " + attr(audit.KeyAccessRuleNamesChanged) + " != '' OR " + attr(audit.KeyApprovalState) + " != '' OR " +
+		attr(audit.KeyAuthenticationTime) + " != '' OR " + attr(audit.KeyAuthenticationStepUp) + " != '' OR " + marked("access_role") + " OR " + marked("access_recipients") + " OR " + marked("access_recipients_before") +
+		" OR " + marked("access_rules_added") + " OR " + marked("access_rules_removed") + " OR " + marked("access_list_entry") + " OR " + marked("authentication_methods") + " OR " + marked(audit.MarkerValueLength) + " OR " + marked(audit.MarkerSourceIPsCut) + " OR " + marked(audit.MarkerNameCut) + ")"
+	accessCreatedByUpdateSQL = "(" + accessBindingWriteSQL + " AND " + attr(audit.KeyVerb) + " IN ('update', 'patch') AND " + attr(audit.KeyHTTPStatusCode) + " = '201')"
+	accessAnyKeySQL          = attr(audit.KeyAccessRoleKind) + " != '' OR " + attr(audit.KeyAccessRoleName) + " != '' OR " + attr(audit.KeyAccessRecipients) + " != '' OR " +
+		attr(audit.KeyAccessRecipientsBefore) + " != '' OR " + attr(audit.KeyAccessRulesAdded) + " != '' OR " + attr(audit.KeyAccessRulesRemoved) + " != ''"
+	// One recipient, and it is `User/<name>` with a name that does not start with system:.
+	accessPersonRecipientSQL = "(" + attr(audit.KeyAccessRecipientsCount) + " = '1' AND match(" + attr(audit.KeyAccessRecipients) + ", " + reLit(`^\["User/`) + ") AND NOT match(" +
+		attr(audit.KeyAccessRecipients) + ", " + reLit(`^\["User/system:`) + ") AND NOT match(" + attr(audit.KeyAccessRecipients) + ", " + reLit(`","`) + "))"
+)

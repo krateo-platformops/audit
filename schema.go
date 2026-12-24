@@ -181,8 +181,12 @@ type KeySpec struct {
 	// Min, when set, is the least value of an int key; LessThan names the int
 	// key whose value on the same record this key's value stays below. Check
 	// reports a value outside either bound (ReasonOutOfRange).
-	Min         *int64
-	LessThan    string
+	Min      *int64
+	LessThan string
+	// MaxItems, when above 0, is the most entries of a string list; a longer
+	// list is out of range. EmptyList lets a string list be empty (v0.33.0).
+	MaxItems    int
+	EmptyList   bool
 	Description string
 	// Writers holds every writer's requirement.
 	Writers map[Writer]Requirement
