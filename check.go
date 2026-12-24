@@ -474,6 +474,10 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return actionIs(present, ActionCampaignDecide), true
 	case CondReviewActorMismatch:
 		return reviewActorMismatch(present), true
+	case CondReviewDecidedByPerson:
+		return reviewDecidedBy(present) == "person", true
+	case CondReviewDecidedByNoPerson:
+		return reviewDecidedBy(present) == "deadline" || reviewDecidedBy(present) == "person_unattested", true
 	case CondReviewSubjectServiceAccount:
 		return reviewSubjectKind(present) == "ServiceAccount", true
 	case CondPersonNamed:
@@ -531,10 +535,45 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return recordedStream(present), true
 	case CondPAMServedReplay:
 		return servedReplay(present), true
+	case CondGrantStep:
+		return grantStep(present), true
+	case CondGrantExpire:
+		return actionIs(present, ActionGrantExpire), true
+	case CondGrantPersonStep:
+		return actionIs(present, ActionGrantRequest, ActionGrantApprove, ActionGrantDeny), true
+	case CondActedByNamed:
+		_, ok := present.Get(KeyActedByName)
+		return ok, true
+	case CondGrantTimesAllowed:
+		return actionIs(present, grantTimesActions...), true
+	case CondGrantTimesRequired:
+		return actionIs(present, ActionGrantApprove) && strOf(present, KeyTimeSource) == TimeSourceStored, true
+	case CondGrantTimesUnpaired:
+		return grantTimesUnpaired(present), true
+	case CondGrantTargetWithoutScope:
+		_, t := present.Get(KeyGrantTargetNamespace)
+		_, s := present.Get(KeyGrantScope)
+		return t && !s, true
+	case CondGrantObjectMismatch:
+		return grantObjectMismatch(present), true
+	case CondGrantRequestIDMismatch:
+		return grantRequestIDMismatch(present), true
+	case CondGrantPhaseMismatch:
+		return grantPhaseMismatch(present), true
+	case CondPAMReplayAnswered:
+		return replayAnswered(present), true
+	case CondPAMReplayPerson:
+		return servedReplay(present), true
+	case CondPAMReplayOwnSession:
+		return actionIs(present, ActionPAMReplay) && strOf(present, KeyDenialReason) == DenialReasonReplayOwnSession, true
+	case CondPAMCheckContradictsOutcome:
+		return checkContradictsOutcome(present), true
+	case CondPAMStatusExpected:
+		return answered(present) && !actionIs(present, ActionPAMReplay), true
 	case CondPAMSession:
 		return actionIs(present, ActionPAMReplay) || actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...) && !refusedBeforeStream(present), true
 	case CondPAMSessionRequired:
-		return actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...) && !refusedBeforeStream(present) || servedReplay(present), true
+		return actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...) && !refusedBeforeStream(present) || replayAnswered(present) || actionIs(present, ActionPAMReplay) && strOf(present, KeyDenialReason) == DenialReasonReplayOwnSession, true
 	case CondPAMPathNotRead:
 		return strOf(present, KeyDenialReason) == DenialReasonPathNotCanonical, true
 	case CondPAMReasonContradictsPath:
@@ -544,6 +583,26 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return streamTarget(present) && reason != DenialReasonPathNotCanonical || reason == DenialReasonSubresourceNotAllowed, true
 	case CondPAMCaptureStored:
 		return recordedStream(present) && captureStored(present), true
+	case CondPAMCapturePartial:
+		return recordedStream(present) && captureIs(present, ContentCapturePartial), true
+	case CondPAMCaptureReasoned:
+		return recordedStream(present) && captureIs(present, ContentCapturePartial, ContentCaptureFailed), true
+	case CondPAMNotStartedPartial:
+		return capturePartialNotStarted(present), true
+	case CondPAMNullHead:
+		return nullHead(present), true
+	case CondPAMCheckGiven:
+		return checkGiven(present), true
+	case CondPAMNullGivenHead:
+		return nullGivenHead(present), true
+	case CondPAMKeyContradictsPieces:
+		return keyContradictsPieces(present), true
+	case CondPAMInPieces:
+		return recordedStream(present) && captureStored(present) && keptInPieces(present), true
+	case CondPAMWholeStored:
+		return recordedStream(present) && captureStored(present) && !keptInPieces(present), true
+	case CondPAMPiecesAllowed:
+		return recordedStream(present) && captureStored(present) || replayAnswered(present), true
 	case CondPAMObjectStored:
 		return recordedStream(present) && captureStored(present) || servedReplay(present), true
 	case CondPAMStdioStream:
@@ -641,6 +700,9 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		}
 		r, ok := present.Get(KeyDenialReason)
 		return ok && r.Type() == attribute.STRING && r.AsString() == DenialReasonAudienceNotAllowed, true
+	}
+	if holds, known := evalSignInLinkCondition(c, present); known {
+		return holds, true
 	}
 	return evalIdentityProviderCondition(c, present)
 }

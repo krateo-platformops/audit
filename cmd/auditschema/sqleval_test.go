@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -290,7 +292,7 @@ func (e *sqlEval) term(row map[string]string) (string, error) {
 	switch t {
 	case "if", "multiIf":
 		return e.conditional(row)
-	case "extract", "replaceRegexpOne", "replaceRegexpAll", "decodeURLComponent", "lower", "replaceAll":
+	case "extract", "replaceRegexpOne", "replaceRegexpAll", "decodeURLComponent", "lower", "replaceAll", "SHA256", "substring", "base64URLEncode":
 		return e.function(row)
 	}
 	if t == "concat" || t == "position" {
@@ -480,6 +482,11 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 		[]attribute.KeyValue{s(audit.KeyAction, audit.ActionCampaignDecide), s(audit.KeyReviewDecidedBy, "person")},
 		[]attribute.KeyValue{s(audit.KeyAction, audit.ActionCampaignDecide), s(audit.KeyActorClass, "human")},
 		[]attribute.KeyValue{s(audit.KeyReviewDecidedBy, "person"), s(audit.KeyActorClass, "controller")},
+		[]attribute.KeyValue{s(audit.KeyAction, audit.ActionCampaignDecide), s(audit.KeyReviewDecidedBy, "person")},
+		[]attribute.KeyValue{s(audit.KeyAction, audit.ActionCampaignDecide), s(audit.KeyReviewDecidedBy, "deadline")},
+		[]attribute.KeyValue{s(audit.KeyAction, audit.ActionCampaignDecide), s(audit.KeyReviewDecidedBy, "person_unattested")},
+		[]attribute.KeyValue{s(audit.KeyReviewDecidedBy, "person")},
+		[]attribute.KeyValue{s(audit.KeyReviewDecidedBy, "deadline")},
 		[]attribute.KeyValue{s(audit.KeyAction, audit.ActionCampaignDecide), s(audit.KeyReviewSubjectKind, "User")},
 		[]attribute.KeyValue{s(audit.KeyAction, audit.ActionCampaignDecide), s(audit.KeyReviewSubjectKind, "User"), s(audit.KeyAffectedUser, "a"), s(audit.KeyReviewSubjectName, "a")},
 		[]attribute.KeyValue{s(audit.KeyAction, audit.ActionCampaignDecide), s(audit.KeyReviewSubjectKind, "User"), s(audit.KeyAffectedUser, "a"), s(audit.KeyReviewSubjectName, "b")},
@@ -834,6 +841,7 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 		}
 	}
 	rows = append(rows, []attribute.KeyValue{s(audit.KeyClientSource, "portal"), s(audit.KeyClientConfirmationID, "00000000-0000-4000-8000-0000000000aa")})
+	rows = append(rows, v32Rows()...)
 	for _, c := range audit.Conditions() {
 		pred := conditionSQL[c]
 		trues, falses := 0, 0
@@ -1052,6 +1060,31 @@ func (e *sqlEval) function(row map[string]string) (string, error) {
 			return "", fmt.Errorf("replaceAll takes three arguments")
 		}
 		return strings.ReplaceAll(args[0], args[1], args[2]), nil
+	}
+	// The bytes functions of a grant's request id (v0.32.0): a Go string is a
+	// byte string, as ClickHouse's.
+	switch name {
+	case "SHA256":
+		if len(args) != 1 {
+			return "", fmt.Errorf("SHA256 takes one argument")
+		}
+		sum := sha256.Sum256([]byte(args[0]))
+		return string(sum[:]), nil
+	case "substring": // 1-based, as ClickHouse
+		if len(args) != 3 {
+			return "", fmt.Errorf("substring takes three arguments")
+		}
+		from, err1 := strconv.Atoi(args[1])
+		n, err2 := strconv.Atoi(args[2])
+		if err1 != nil || err2 != nil || from < 1 || n < 0 || from-1 > len(args[0]) {
+			return "", fmt.Errorf("substring: bad arguments %q", args[1:])
+		}
+		return args[0][from-1 : min(len(args[0]), from-1+n)], nil
+	case "base64URLEncode":
+		if len(args) != 1 {
+			return "", fmt.Errorf("base64URLEncode takes one argument")
+		}
+		return base64.RawURLEncoding.EncodeToString([]byte(args[0])), nil
 	}
 	if name == "lower" {
 		if len(args) != 1 {

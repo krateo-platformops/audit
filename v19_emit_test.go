@@ -67,12 +67,18 @@ func closeEvent() audit.Event {
 	return ev
 }
 
+// emitGivenHead is the last hash a caller gave to a replay.
+const emitGivenHead = "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069"
+
 func replayEvent() audit.Event {
 	ev := pamEvent(audit.ActionPAMReplay, audit.RecordPhaseRequest, "get", "GET")
 	ev.Namespace, ev.Version, ev.Resource, ev.ObjectName = "", "", "", ""
 	ev.URLPath = "/sessions/" + emitStream + "/replay"
 	ev.PAM.SessionID = emitStream
 	ev.Content.ObjectKey = emitKey
+	ev.Content.Check = audit.ContentCheckOk
+	ev.Content.GivenHeadSHA256 = emitGivenHead
+	ev.AffectedUser = "bob"
 	d := 8 * time.Millisecond
 	ev.Duration = &d
 	return ev

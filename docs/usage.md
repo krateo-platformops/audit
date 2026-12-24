@@ -838,6 +838,124 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   `content_object_key` or `content_hash`, which `Check` reports `incomplete`.
   A **served** replay (outcome `success`) must name its `object_key` the same
   way; a refused or failed replay names no recording.
+- **A recording kept in pieces (v0.32.0).** On the close record of a recorded
+  stream only: `content.pieces` (int, at least 1: the stored pieces, the end
+  piece included; its presence says "kept in pieces") and
+  `content.head_sha256` (the hash of the LAST stored piece, which chains to the
+  ones before it). A recording in pieces has `head_sha256` and no `sha256`,
+  and a whole one has `sha256` and no `head_sha256`: exactly one of the two
+  when something was stored, and `Check` reports the other as `unexpected`.
+  `object_key` is then the PREFIX `sessions/yyyy/mm/dd/<uuid>/` (trailing
+  slash, no extension; the pieces are `<prefix><8 digits>`): on a close record
+  the prefix form exactly when `pieces` is there, and the `.cast` / `.pfwd`
+  extension rule holds for the one-object form only. `head_sha256` is refused
+  when it is 64 zeros or the hash of no input: the end piece carries the chain
+  and is never empty.
+  `capture` gains a fourth value, `partial`: pieces were stored and the end
+  piece was not (`complete` and `terminated_at_cap` mean the end piece is
+  stored). `partial` requires `pieces`, `head_sha256`, `object_key` and the new
+  `content.capture_reason` (`recording_failed` or `protocol`); the reason is
+  also allowed, and optional, with `failed`, which alone may say `not_started`
+  (a stored piece says the recording did start); it is unexpected with
+  anything else. A writer that cannot give the head hash marks
+  `content_head_hash`. `bytes.stdin` is now "as counted": the input itself may
+  be left out of the recording. The command line of an exec is in no record.
+  Every record valid before stays valid: the new keys appear only where the
+  writer chooses them.
+- **The source of a step's time (v0.32.0).** The controller writer says where
+  the time of a step of a grant's life comes from in `krateo.audit.time_source`
+  (`Event.TimeSource`): `stored` (the time stands on the object), `observed`
+  (the controller saw the step, at most two minutes after its last reading
+  without it, and stored that time on the object) or `unknown` (the program
+  cannot say when it happened). It is required on `grant.request`,
+  `grant.approve`, `grant.deny`, `grant.revoke` and `grant.expire`, optional on
+  the writer's other actions, and no other writer writes it. With `stored` or
+  `observed`, `Event.Time` is the record's Timestamp and must be set. With
+  `unknown` the record has NO Timestamp, only the observed time (the time of
+  sending), and `Event.Time` must be zero: Emit never fills in the time of the
+  call as the time of a step. For `grant.approve`, `stored` is the moment the
+  grant became active, at most one pass of the controller after the click; an
+  approval withdrawn before that is `observed`. `krateo.audit.grant.scope_name`
+  (`Event.GrantScopeName`, a `dns_label`) names the released right as the
+  platform's configuration does: required on the five grant actions, written
+  nowhere else; a value of another form is refused by `Check` and left out by
+  `Emit`, which marks `grant_scope_name`; the value is never quoted. `Check` sees the attributes only, so the
+  pairing of source and time is Emit's (`EmitChecked` errors above).
+- **The steps of a grant (v0.32.0).** The controller writer writes one record
+  per step of an emergency-access grant: `grant.request`, `grant.approve`,
+  `grant.deny`, `grant.revoke`, `grant.expire`, outcome `success` when the step
+  took effect (a step that failed is a `failure` record of the same action),
+  phase `result`. The actor is the controller's own service account, class
+  `controller` (a human actor is refused); `affected_user.name` is the person
+  the grant is for (required); `krateo.audit.acted_by.name` is the person who
+  did the step (required on a request, an approval and a denial; absent on an
+  expiry, and on a revoke the program did itself) with
+  `krateo.audit.acted_by.source`, required with the name: `admission` (an
+  admission policy guarantees the name is the signed-in user who wrote it) or
+  `object_status` (the program read it from the object; nobody verified it).
+  The object is the Grant: `object_ref.api_group` `breakglass.krateo.io`,
+  `resource` `grants`, `name` and `uid` (all required), `namespace` when it is
+  namespaced; another group or resource is refused. `krateo.audit.request_id`
+  is `audit.GrantRequestID(uid)`, the base64url (no padding) of the first 16
+  bytes of SHA-256("grant:" + uid): Emit sets it, and all steps of one grant
+  share it, so that the chain joins. With the phase `result`, the record key
+  (request id, phase, action, the person's uid) is equal for a step written
+  twice and different for each step; readers count
+  `uniqExact(request_id, record_phase, action)`. The record's Timestamp is the
+  time of the step (see `time_source`), the observed time the time of sending.
+  `krateo.audit.grant.scope_name` (required) names the released right;
+  `grant.scope` (`view` or `change`) and `grant.target_namespace` are never
+  required, and the namespace only together with the scope: with the scope and
+  no namespace the right is cluster-wide, with no scope the right was removed or
+  changed in the configuration after the request, and its kind and namespace are
+  unknown. `grant.not_before` and `grant.expires_at` (RFC 3339, written in UTC
+  by Emit from a `time.Time`) are always both or neither; required on a
+  `grant.approve` whose `time_source` is `stored`, optional on an approval with
+  `observed` or `unknown` and on `grant.revoke` and `grant.expire`, refused on
+  `grant.request` and `grant.deny`. `grant.justification_given` is a flag, never
+  the text. The retention class of the five actions is class A (24 months),
+  decided where records are stored, by the action name.
+- **The replay of a recording (v0.32.0).** `pam.replay` stays one record per
+  opened recording; its `object_key` is the prefix form exactly when
+  `content.pieces` is present (the number of pieces of the recording that was
+  opened; with `incomplete`, and on a failed replay such as `mismatch`, the
+  number that ARE THERE; a failed replay may carry it and never must; never on a
+  refusal or a listing). The number the closing record names is not on the
+  replay: compare it with `content.pieces` on the closing record of the same
+  recording, found with `krateo.audit.pam.session_id`, which a replay, failed
+  or served, and the closing record both carry. New: `content.check`
+  (`ok`, `unconfirmed` or `incomplete` with outcome `success`; `mismatch`,
+  `broken`, `not_found` or `unavailable` with outcome `failure`; absent on a
+  refusal; any other pairing is unexpected). `ok` means the chain holds AND it
+  matches the three values the caller gave from the closing record (session id,
+  number of pieces, last hash); `unconfirmed`, the chain holds but the caller
+  did not give all three; `mismatch`, the chain holds but the values given do
+  not match, so the recording is not shown (it names the session, never an
+  object key; this includes a recording without its end piece whose closing
+  record names more pieces than are there, 20 named and 18 there, with the given
+  hash). `incomplete` is the end piece missing (the session ended because the
+  store failed) AND the values given, if all three, matching what is there; it
+  never carries the given hash. `ok` and `mismatch` also carry `content.given_head_sha256`
+  (`Content.GivenHeadSHA256`): the last hash the CALLER gave, not read from
+  the audit store, in the format of `content.head_sha256` with the same
+  refusal of 64 zeros and of the hash of no input; required with those two
+  values, refused with every other value and on every other action, never
+  marked, `affected_user.name` (the person recorded, as the recorder
+  stored it, never from the caller: required on a success, written when known
+  on a failure, absent on a refusal, never equal to `user.name`), and the
+  session id on a success, a failure and `replay_own_session`. A failure names
+  the session and no `object_key`. When the session id asked for is no UUID,
+  the writer cannot name it and the caller's text is never written: the
+  session id is left out and marked `stream_id`, `content.check` is
+  `not_found`, the outcome is `failure`, and `Check` accepts the record as
+  marked incomplete. `http.response.status_code` is not required
+  on a `pam.replay` (`content.check` says more); its other rules stay. A
+  listing is its own action, `pam.replay.list` (phase `request`, verb `list`,
+  method `GET`): one record per listing, no session, no key, no filter text.
+  Two denial reasons: `replay_not_allowed` (signed in, not in the group that
+  may replay; `pam.replay` and `pam.replay.list`, checked first) and
+  `replay_own_session` (the viewer is the person recorded; `pam.replay` only;
+  the record names the session). There is no `pam.replay.close`.
 - **Denial reasons.** A `denied` pam record is pam-hop's own refusal, made
   before it forwarded anything, with no status code, and it always names its
   reason (`krateo.audit.denial_reason` is required on a denied pam record: a
@@ -1389,7 +1507,9 @@ successfully.
 | `ErrTimeRequired` | no | Permanent: the event has no time. Count it and pass over it. |
 | `ErrTimeInFuture` | no | May solve itself (the clock of the provider is ahead of ours by more than `MaxTimeSkew`, 5 minutes). Try again on later passes; give up after an hour. |
 | `*EmitError` | yes, without the refused keys | Never send the event again: the record is already there. The error names keys and reasons, never values. |
-| `ErrTimeNotForWriter` | yes, with the time of the call | A bug in the caller: `Event.Time` is for this writer only. |
+| `ErrTimeNotForWriter` | yes, with the time of the call | A bug in the caller: `Event.Time` is for the identity_provider writer, and for the controller writer with a `TimeSource`. |
+| `ErrTimeSourceNeedsTime` | no | The controller writer's `TimeSource` is `stored` or `observed` and `Event.Time` is zero: a made-up time would be a wrong fact (v0.32.0). |
+| `ErrTimeSourceUnknownHasTime` | no | The `TimeSource` is `unknown` and `Event.Time` is set: the two contradict each other (v0.32.0). |
 | a flush error (the exporter's, not this package's) | unknown | Repeat; the position stays. This package does not de-duplicate: a repeated event is recognised by `krateo.audit.source_event.id`, which the consumer reads. |
 | nil | yes | Move on. A missing required key is a gap, not an error: `audit.Check` reports it. |
 
@@ -1445,6 +1565,54 @@ not store a link that worked, and what was done with it shows in the
 credential and address events. This is a note and no rule: `success` stays
 allowed.
 
+## Adopting v0.32.0: the link between a sign-in's two records
+
+A sign-in leaves two records: the identity provider's (`idp.signin`, written by
+the identity_provider writer) and authn's (`authn.login.oidc` or
+`authn.stepup.oidc`, written by the request writer; `authn.login.oauth` has no
+ID token, so its two records stay two lines).
+To tell that they are one sign-in, both carry
+`krateo.audit.identity_provider.session_sha256`: the SHA-256 of the provider's
+session id, formed with `audit.IdentityProviderSessionHash(sessionID)` (lowercase
+hex, over the UTF-8 bytes exactly as the provider gives the id, no trimming and no
+prefix; the id itself is never written). The helper returns "" when there is no
+session id, and then the record has no key. Test vector:
+`IdentityProviderSessionHash("example-session-id")` is
+`647036fec4233804e508628db8108f47e818508b2de6b459f56114dccc262c9a`.
+The hash of no input is refused. Set `Event.IdentityProvider.SessionSHA256` on
+the provider's `idp.signin`, `idp.signout` and `idp.account.*` records when the
+event names a session, and on authn's two actions above, only from a verified ID
+token (also on a refusal after that). `authn.logout` has neither value.
+
+`Event.IdentityProvider.ClientID` (`krateo.audit.identity_provider.client_id`) is
+now also written by authn on `authn.login.oidc`, `authn.login.oauth` and
+`authn.stepup.oidc`: the client it uses at the provider.
+
+Both values are optional and never marked: absent is never an error (an old
+record, a token without a session id). On every other action Emit leaves them
+out and Check reports them `unexpected`. Reading: the hash alone does not identify a
+sign-in (one provider session serves many applications and many sign-ins), so
+a page that hides the provider's record uses the hash AND the same client id
+within a window of time, and exports keep both records.
+
+`idp.account.provider_linked` and `idp.account.provider_unlinked` (the identity
+provider writer, v0.32.0): an outside identity provider was linked to an account
+(the person can sign in through it from now on) or unlinked from it. They are
+account actions like the others: the affected user's id, the time of the event,
+and `session_sha256` and `client_id` when known. `Event.IdentityProvider.Broker`
+(`krateo.audit.identity_provider.broker`) is the alias of the outside provider and
+is required on a success. The person's name or id at the outside provider is never
+written: there is no key for it, so leave it out of the event.
+
+`idp.account.created` (v0.32.0): an account came into being through a sign-in or
+by self-registration. It is an account action like the others (affected user
+required on success; `session_sha256` and `client_id` optional).
+`Event.IdentityProvider.Broker` is optional here: set it only when the account
+came through an outside provider. An administrator's creation of an account is
+not this action: it is `idp.admin.create`. A `provider_linked` or
+`provider_unlinked` that failed takes the provider's error code and needs no
+broker.
+
 ## Adopting v0.31.0
 
 Everything is additive: every record valid in v0.30.0 stays valid with the same
@@ -1468,6 +1636,12 @@ result.
   for) and `LookupNamesFound` (0 or more), both required. `AffectedUserClaim`
   may be set only when `LookupNamesFound` is at least 1. On a refusal set
   neither.
+  From v0.32.0 a refusal because the caller's mapping does not allow the
+  lookup (`spec.usernameLookup.allowed`) is `DenialReasonUsernameLookupNotAllowed`
+  (`username_lookup_not_allowed`, request writer), allowed on this action only;
+  `Check` reports it unexpected on any other. `username_check_not_allowed` now
+  belongs to the check alone: on `authn.username.lookup` it is reported
+  unexpected (`bound_reason_off_action`).
 - **`session_ended`** is now also allowed on `call`, `call.dryRun`, `export`,
   `debug.shadowParity` and `restaction` (not `restaction.dryRun`): the token
   was issued before the moment the person's sign-in was ended. A token that is
@@ -1531,7 +1705,16 @@ result.
   `ReviewSubjectName`, so that a search for a person finds the decision; for a
   Group or a ServiceAccount it is unexpected. A binding with several subjects
   gives several records, one each. An unknown kind is left out by Emit, so
-  Check reports it missing.
+  Check reports it missing. From v0.32.0 a decision also says which right it
+  removed and for which campaign, whoever decided: `AccessRoleKind`
+  (`ClusterRole` or `Role`), `AccessRoleName` (a ClusterRole's name may contain
+  colons) and `ReviewCampaign` are required, so that the trail still says it
+  after the binding is deleted. `ReviewDecidedAt` (the time a person decided)
+  is required with `person` (the API server's creation time of the decision)
+  and refused with `deadline` and with `person_unattested`, where the only time
+  is one the client wrote itself, claimed and not proven. The verb of a decision is `update`. The comment a person gave is
+  deliberately not a field, and a `deadline` decision with the decision `keep`
+  is a valid record.
 - **`access.mark.set` and `access.mark.remove`** (controller writer): the
   namespace of a person was marked as without access, or the mark was removed.
   The object is the namespace, `AffectedUser` the person (required), and the

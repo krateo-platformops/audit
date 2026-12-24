@@ -44,7 +44,7 @@ var logoutActions = []string{ActionAuthnLogout}
 // found (krateo.audit.lookup.names_found), both required with the outcome
 // success; the identity's claim as authn holds it
 // (krateo.audit.affected_user.claim) may be written only when at least one name
-// was found. It names no person and gives no example of one.
+// was found. It names no person.
 const ActionAuthnUsernameLookup = "authn.username.lookup"
 
 // LogoutActions returns authn.logout (v0.31.0).
@@ -76,7 +76,7 @@ var sessionReasons = []string{DenialReasonSessionEndNotAllowed, DenialReasonSess
 
 // boundReasons are the denial reasons that may be written on certain actions
 // only: the eight sign-in reasons and the three of v0.29.0.
-var boundReasons = append(slices.Clone(signInReasons), sessionReasons...)
+var boundReasons = append(append(slices.Clone(signInReasons), sessionReasons...), DenialReasonUsernameLookupNotAllowed)
 
 // SessionReasons returns the three denial reasons v0.29.0 adds for the request
 // writer about ending a sign-in: session_end_not_allowed (on SessionActions),
@@ -95,6 +95,10 @@ func BoundReasons() []string { return slices.Clone(boundReasons) }
 // action that may not carry that reason (ReasonActions).
 func boundReasonOffAction(rec *record.Record) bool {
 	r := strOf(rec, KeyDenialReason)
+	if r == DenialReasonUsernameCheckNotAllowed {
+		// the check's reason; the lookup has its own (v0.32.0)
+		return actionIs(rec, ActionAuthnUsernameLookup)
+	}
 	if !slices.Contains(boundReasons, r) {
 		return false
 	}

@@ -120,5 +120,8 @@ const pamReplay = `{"eventName":"audit","attributes":[
   {"key":"url.path","value":{"stringValue":"/sessions/00000000-0000-4000-8000-0000000000aa/replay"}},
   {"key":"krateo.audit.pam.session_id","value":{"stringValue":"00000000-0000-4000-8000-0000000000aa"}},
   {"key":"krateo.audit.content.object_key","value":{"stringValue":"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast"}},
+  {"key":"krateo.audit.content.check","value":{"stringValue":"ok"}},
+  {"key":"krateo.audit.content.given_head_sha256","value":{"stringValue":"7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069"}},
+  {"key":"krateo.audit.affected_user.name","value":{"stringValue":"example-recorded"}},
   {"key":"krateo.audit.duration_ms","value":{"intValue":"8"}}
 ]}`

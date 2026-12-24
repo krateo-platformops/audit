@@ -61,6 +61,10 @@ func idpRecord(action, outcome string) []attribute.KeyValue {
 		rec = append(rec, attribute.StringSlice(KeyChangedFields, []string{"email", "firstName"}))
 	case ActionIDPSetupLinkUsed:
 		rec = append(rec, attribute.StringSlice(KeyRequiredActions, []string{"UPDATE_PASSWORD", "VERIFY_EMAIL"}))
+	case ActionIDPProviderLinked, ActionIDPProviderUnlinked:
+		if outcome == OutcomeSuccess {
+			rec = append(rec, attribute.String(KeyIdentityProviderBroker, "example-broker"))
+		}
 	}
 	if slices.Contains(idpAdminActions, action) {
 		rec = append(rec,
@@ -103,7 +107,7 @@ func TestV27A_GoodRecordsConform(t *testing.T) {
 func TestV27A_TheActionsAreAClosedList(t *testing.T) {
 	want := []string{"idp.signin", "idp.signout", "idp.account.credential_set", "idp.account.credential_removed",
 		"idp.account.reset_requested", "idp.account.email_changed", "idp.account.email_verified", "idp.account.profile_changed",
-		"idp.account.setup_link_used", "idp.admin.create", "idp.admin.update", "idp.admin.delete", "idp.admin.action"}
+		"idp.account.setup_link_used", "idp.account.provider_linked", "idp.account.provider_unlinked", "idp.account.created", "idp.admin.create", "idp.admin.update", "idp.admin.delete", "idp.admin.action"}
 	if got := IdentityProviderActions(); !slices.Equal(got, want) {
 		t.Errorf("IdentityProviderActions = %v", got)
 	}
@@ -166,6 +170,7 @@ func TestV27A_WhatEachActionRequires(t *testing.T) {
 				KeyAffectedUserUID:              o == OutcomeSuccess && slices.Contains(idpAccountActions, a),
 				KeyCredentialType:               o == OutcomeSuccess && (a == ActionIDPCredentialSet || a == ActionIDPCredentialRemoved),
 				KeyChangedFields:                a == ActionIDPProfileChanged,
+				KeyIdentityProviderBroker:       o == OutcomeSuccess && (a == ActionIDPProviderLinked || a == ActionIDPProviderUnlinked),
 				KeyIdentityProviderResourceType: slices.Contains(idpAdminActions, a),
 				KeyIdentityProviderResourcePath: slices.Contains(idpAdminActions, a),
 				KeyUserID:                       o == OutcomeSuccess && a != ActionIDPResetRequested,
@@ -295,6 +300,9 @@ func TestV27A_RefusedKeys(t *testing.T) {
 			KeyUserID, KeyCredentialType, KeyChangedFields, KeyRequiredActions} {
 			if k == KeyIdentityProviderRealm && w == WriterAction {
 				continue // v0.30.0: the action writer names the realm on audit.compare (TestV30_CompareRecord)
+			}
+			if k == KeyIdentityProviderClientID && w == WriterRequest {
+				continue // v0.32.0: authn names the client on the sign-in actions that stand beside the provider's record
 			}
 			spec, _ := LookupKey(k)
 			var kv attribute.KeyValue
@@ -500,6 +508,10 @@ func idpEvent(action, outcome string) Event {
 		ev.ChangedFields = []string{"email", "firstName"}
 	case ActionIDPSetupLinkUsed:
 		ev.RequiredActions = []string{"UPDATE_PASSWORD"}
+	case ActionIDPProviderLinked, ActionIDPProviderUnlinked:
+		if outcome == OutcomeSuccess {
+			ev.IdentityProvider.Broker = "example-broker"
+		}
 	}
 	if slices.Contains(idpAdminActions, action) {
 		ev.IdentityProvider.ActorRealm = "management"
@@ -725,24 +737,72 @@ func TestV27A_TheConditionsAreOnTheActionsAndTheOutcome(t *testing.T) {
 			}
 			view := idpView(rec)
 			for c, want := range map[Condition]bool{
-				CondIDPSignin:              a == ActionIDPSignin,
-				CondIDPAccount:             slices.Contains(idpAccountActions, a),
-				CondIDPCredential:          a == ActionIDPCredentialSet || a == ActionIDPCredentialRemoved,
-				CondIDPCredentialSucceeded: (a == ActionIDPCredentialSet || a == ActionIDPCredentialRemoved) && o == OutcomeSuccess,
-				CondIDPAccountSucceeded:    slices.Contains(idpAccountActions, a) && o == OutcomeSuccess,
-				CondIDPProfileChanged:      a == ActionIDPProfileChanged,
-				CondIDPSetupLink:           a == ActionIDPSetupLinkUsed,
-				CondIDPAdmin:               slices.Contains(idpAdminActions, a),
-				CondIDPNoActor:             a == ActionIDPResetRequested,
-				CondNotSucceeded:           o != "" && o != OutcomeSuccess,
-				CondIDPActorRequired:       a != ActionIDPResetRequested && o == OutcomeSuccess,
-				CondIDPActorKnown:          a != ActionIDPResetRequested,
-				CondIDPActorUnclassified:   false,
+				CondIDPSignin:                a == ActionIDPSignin,
+				CondIDPAccount:               slices.Contains(idpAccountActions, a),
+				CondIDPCredential:            a == ActionIDPCredentialSet || a == ActionIDPCredentialRemoved,
+				CondIDPCredentialSucceeded:   (a == ActionIDPCredentialSet || a == ActionIDPCredentialRemoved) && o == OutcomeSuccess,
+				CondIDPAccountSucceeded:      slices.Contains(idpAccountActions, a) && o == OutcomeSuccess,
+				CondIDPProviderLinkSucceeded: (a == ActionIDPProviderLinked || a == ActionIDPProviderUnlinked) && o == OutcomeSuccess,
+				CondIDPProfileChanged:        a == ActionIDPProfileChanged,
+				CondIDPSetupLink:             a == ActionIDPSetupLinkUsed,
+				CondIDPAdmin:                 slices.Contains(idpAdminActions, a),
+				CondIDPNoActor:               a == ActionIDPResetRequested,
+				CondNotSucceeded:             o != "" && o != OutcomeSuccess,
+				CondIDPActorRequired:         a != ActionIDPResetRequested && o == OutcomeSuccess,
+				CondIDPActorKnown:            a != ActionIDPResetRequested,
+				CondIDPActorUnclassified:     false,
 			} {
 				if got, known := evalCondition(c, view); !known || got != want {
 					t.Errorf("%s on %s %q: %v (known %v), want %v", c, a, o, got, known, want)
 				}
 			}
 		}
+	}
+}
+
+// v0.32.0: an outside provider linked to or unlinked from an account. The
+// broker alias is required on a success and nothing else is asked about the
+// person at the outside provider (there is no key for it).
+func TestV32_ProviderLinkNeedsTheBrokerOnSuccess(t *testing.T) {
+	for _, a := range []string{ActionIDPProviderLinked, ActionIDPProviderUnlinked} {
+		rec := idpRecord(a, OutcomeSuccess)
+		if got := Check(WriterIdentityProvider, rec); len(got) != 0 {
+			t.Errorf("%s: %v", a, got)
+		}
+		if got := Check(WriterIdentityProvider, without(rec, KeyIdentityProviderBroker)); !slices.Contains(got, vio(KeyIdentityProviderBroker, ReasonMissing)) {
+			t.Errorf("%s without the broker: %v", a, got)
+		}
+		fail := idpRecord(a, OutcomeFailure)
+		if got := Check(WriterIdentityProvider, fail); len(got) != 0 {
+			t.Errorf("%s failure: %v", a, got)
+		}
+		if got := Check(WriterIdentityProvider, with(fail, attribute.String(KeyIdentityProviderBroker, "example-broker"))); len(got) != 0 {
+			t.Errorf("%s failure with the broker: %v", a, got)
+		}
+	}
+	// a sign-in still may carry it, and needs none
+	if got := Check(WriterIdentityProvider, with(idpRecord(ActionIDPSignin, OutcomeSuccess), attribute.String(KeyIdentityProviderBroker, "example-broker"))); len(got) != 0 {
+		t.Errorf("brokered sign-in: %v", got)
+	}
+}
+
+// v0.32.0: an account that came into being through a sign-in or by
+// self-registration. The broker is optional on it.
+func TestV32_AccountCreatedTakesTheBrokerOnlyWhenThereWasOne(t *testing.T) {
+	rec := idpRecord(ActionIDPAccountCreated, OutcomeSuccess)
+	if got := Check(WriterIdentityProvider, rec); len(got) != 0 {
+		t.Errorf("created without a broker: %v", got)
+	}
+	if got := Check(WriterIdentityProvider, with(rec, attribute.String(KeyIdentityProviderBroker, "example-broker"))); len(got) != 0 {
+		t.Errorf("created through an outside provider: %v", got)
+	}
+	if got := Check(WriterIdentityProvider, without(rec, KeyAffectedUserUID)); !slices.Contains(got, vio(KeyAffectedUserUID, ReasonMissing)) {
+		t.Errorf("created without the affected user: %v", got)
+	}
+	if slices.Contains(RequiredKeys(WriterIdentityProvider, rec), KeyIdentityProviderBroker) {
+		t.Error("the broker is required on idp.account.created")
+	}
+	if slices.Contains(idpAdminActions, ActionIDPAccountCreated) || !slices.Contains(idpAccountActions, ActionIDPAccountCreated) {
+		t.Error("idp.account.created is an account action, not an administrator's")
 	}
 }

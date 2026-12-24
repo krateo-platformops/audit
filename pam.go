@@ -23,6 +23,9 @@ const (
 	// ActionPAMReplay is a fetch of a stored session recording: one record,
 	// phase request.
 	ActionPAMReplay = "pam.replay"
+	// ActionPAMReplayList is a listing of the recordings: one record, phase
+	// request, verb list (v0.32.0). It names no session and no recording.
+	ActionPAMReplayList = "pam.replay.list"
 )
 
 // The values of krateo.audit.content.capture (v0.19.0): how the capture of a
@@ -35,6 +38,35 @@ const (
 	ContentCaptureTerminatedAtCap = "terminated_at_cap"
 	// ContentCaptureFailed: the recording could not be stored.
 	ContentCaptureFailed = "failed"
+	// ContentCapturePartial (v0.32.0): pieces of the recording were stored and
+	// the end piece was not. Complete and terminated_at_cap mean the end piece
+	// is stored.
+	ContentCapturePartial = "partial"
+)
+
+// The values of krateo.audit.content.capture_reason (v0.32.0): why a capture
+// did not end whole.
+const (
+	// ContentCaptureReasonRecordingFailed: the store failed while recording.
+	ContentCaptureReasonRecordingFailed = "recording_failed"
+	// ContentCaptureReasonProtocol: the stream's protocol could not be recorded.
+	ContentCaptureReasonProtocol = "protocol"
+	// ContentCheckOk, ContentCheckIncomplete (a success's) and
+	// ContentCheckBroken, ContentCheckNotFound, ContentCheckUnavailable (a
+	// failure's): what a pam.replay found when it checked the recording it
+	// opened (v0.32.0), the values of krateo.audit.content.check.
+	ContentCheckOk         = "ok"
+	ContentCheckIncomplete = "incomplete"
+	// ContentCheckUnconfirmed (a success's): the chain holds, the caller did not
+	// give all three values of the closing record. ContentCheckMismatch (a
+	// failure's): the chain holds, the values given do not match.
+	ContentCheckUnconfirmed = "unconfirmed"
+	ContentCheckMismatch    = "mismatch"
+	ContentCheckBroken      = "broken"
+	ContentCheckNotFound    = "not_found"
+	ContentCheckUnavailable = "unavailable"
+	// ContentCaptureReasonNotStarted: the recording never started.
+	ContentCaptureReasonNotStarted = "not_started"
 )
 
 // actionIs reports whether krateo.action is one of actions.
@@ -60,11 +92,76 @@ func subresourceIs(present *record.Record, subs ...string) bool {
 	return ok && v.Type() == attribute.STRING && slices.Contains(subs, v.AsString())
 }
 
-// captureStored reports whether krateo.audit.content.capture says a recording
-// was stored: complete, or terminated at the cap.
+// captureStored reports whether krateo.audit.content.capture says a recording,
+// or the pieces of one, were stored: complete, terminated at the cap, or
+// partial (v0.32.0).
 func captureStored(present *record.Record) bool {
+	return captureIs(present, ContentCaptureComplete, ContentCaptureTerminatedAtCap, ContentCapturePartial)
+}
+
+// captureIs reports whether krateo.audit.content.capture is one of values.
+func captureIs(present *record.Record, values ...string) bool {
 	v, ok := present.Get(KeyContentCapture)
-	return ok && v.Type() == attribute.STRING && (v.AsString() == ContentCaptureComplete || v.AsString() == ContentCaptureTerminatedAtCap)
+	return ok && v.Type() == attribute.STRING && slices.Contains(values, v.AsString())
+}
+
+// capturePartialNotStarted is condition pam_not_started_partial.
+func capturePartialNotStarted(present *record.Record) bool {
+	return captureIs(present, ContentCapturePartial) && strOf(present, KeyContentCaptureReason) == ContentCaptureReasonNotStarted
+}
+
+// nullHead is condition pam_null_head: the head hash is 64 zeros or the hash
+// of no input, whatever the byte counts.
+func nullHead(present *record.Record) bool {
+	return slices.Contains(nullSHA256, strOf(present, KeyContentHeadSHA256))
+}
+
+// keyContradictsPieces is condition pam_key_contradicts_pieces: on the close
+// record of a recorded stream, and on a served replay (v0.32.0), the object key
+// is the prefix form exactly when content.pieces is present. A key of neither form is bad-format on its own.
+func keyContradictsPieces(present *record.Record) bool {
+	k := strOf(present, KeyContentObjectKey)
+	return (recordedStream(present) || servedReplay(present)) && k != "" && strings.HasSuffix(k, "/") != keptInPieces(present)
+}
+
+// replayAnswered is condition pam_replay_answered: a pam.replay that succeeded
+// or failed.
+func replayAnswered(present *record.Record) bool {
+	return actionIs(present, ActionPAMReplay) && answered(present)
+}
+
+// checkContradictsOutcome is condition pam_check_contradicts_outcome (v0.32.0):
+// ok, unconfirmed and incomplete are a success's, mismatch, broken, not_found
+// and unavailable a failure's. A value outside the set is bad-enum on its own.
+func checkContradictsOutcome(present *record.Record) bool {
+	c := strOf(present, KeyContentCheck)
+	switch strOf(present, KeyOutcome) {
+	case OutcomeSuccess:
+		return slices.Contains([]string{ContentCheckMismatch, ContentCheckBroken, ContentCheckNotFound, ContentCheckUnavailable}, c)
+	case OutcomeFailure:
+		return slices.Contains([]string{ContentCheckOk, ContentCheckUnconfirmed, ContentCheckIncomplete}, c)
+	}
+	return false
+}
+
+// checkGiven is condition pam_check_given: a pam.replay whose check is ok or
+// mismatch, which both rest on the values the caller gave.
+func checkGiven(present *record.Record) bool {
+	return actionIs(present, ActionPAMReplay) && slices.Contains([]string{ContentCheckOk, ContentCheckMismatch}, strOf(present, KeyContentCheck))
+}
+
+// nullGivenHead is condition pam_null_given_head, as nullHead for the hash the
+// caller gave.
+func nullGivenHead(present *record.Record) bool {
+	return slices.Contains(nullSHA256, strOf(present, KeyContentGivenHeadSHA256))
+}
+
+// keptInPieces reports whether krateo.audit.content.pieces is present: its
+// presence says the recording is kept in pieces (v0.32.0). Judged on the key
+// alone, whatever its value: a value out of range is reported by its own rule.
+func keptInPieces(present *record.Record) bool {
+	_, ok := present.Get(KeyContentPieces)
+	return ok
 }
 
 // answered reports whether krateo.audit.outcome is success or failure: the
@@ -227,6 +324,10 @@ var uuidRE = regexp.MustCompile(UUIDPattern)
 // other. A path with no UUID, or a record whose session id is no UUID,
 // claims nothing here.
 func replayNamesOtherSession(present *record.Record) bool {
+	// A listing names no session: a path that carries a UUID names one.
+	if actionIs(present, ActionPAMReplayList) {
+		return uuidRE.MatchString(strings.ToLower(strOf(present, KeyURLPath)))
+	}
 	sid := strings.ToLower(strOf(present, KeyPAMSessionID))
 	if !actionIs(present, ActionPAMReplay) || !regexp.MustCompile("^"+UUIDPattern+"$").MatchString(sid) {
 		return false
@@ -295,8 +396,10 @@ const (
 	// PAMRequestRefusedVerb is the verb a pam.request never has.
 	PAMRequestRefusedVerb = "watch"
 	// PAMReplayVerb and PAMReplayMethod are the verb and method of a pam.replay.
-	PAMReplayVerb   = "get"
-	PAMReplayMethod = "GET"
+	PAMReplayVerb = "get"
+	// PAMReplayListVerb is the verb of a pam.replay.list (v0.32.0).
+	PAMReplayListVerb = "list"
+	PAMReplayMethod   = "GET"
 )
 
 func verbContradicts(present *record.Record) bool {
@@ -306,7 +409,8 @@ func verbContradicts(present *record.Record) bool {
 	if !slices.Contains(schemaKeys[schemaIndex[KeyVerb]].Values, verb) {
 		return false
 	}
-	if actionIs(present, ActionPAMRequest) && verb == PAMRequestRefusedVerb || actionIs(present, ActionPAMReplay) && verb != PAMReplayVerb {
+	if actionIs(present, ActionPAMRequest) && verb == PAMRequestRefusedVerb || actionIs(present, ActionPAMReplay) && verb != PAMReplayVerb ||
+		actionIs(present, ActionPAMReplayList) && verb != PAMReplayListVerb {
 		return true
 	}
 	vs, ok := verbsOfMethod[method]
@@ -316,7 +420,7 @@ func verbContradicts(present *record.Record) bool {
 // methodContradicts is condition pam_method_contradicts_record.
 func methodContradicts(present *record.Record) bool {
 	m := strOf(present, KeyHTTPMethod)
-	return actionIs(present, ActionPAMReplay) && m != "" && m != PAMReplayMethod
+	return actionIs(present, ActionPAMReplay, ActionPAMReplayList) && m != "" && m != PAMReplayMethod
 }
 
 // RecordedSubresources returns the stream subresources the proxy records a

@@ -96,7 +96,7 @@ func TestActionLiterals_ReadersAreDerived(t *testing.T) {
 	}
 	src := string(raw)
 	s := parseSchema(t, src)
-	want := "The only rules that read it are the per-action closed sets (above): `krateo.audit.denial_reason` on `pam.replay`, `pam.request`, `pam.stream`; `krateo.audit.check_result` on `authn.username.check`; `krateo.audit.record_phase` on `group.create`, `group.delete`, `group.describe`, `group.read`, `membership.join`, `membership.leave`, `pam.replay`, `pam.request`, `pam.stream`."
+	want := "The only rules that read it are the per-action closed sets (above): `krateo.audit.denial_reason` on `pam.replay`, `pam.replay.list`, `pam.request`, `pam.stream`; `krateo.audit.check_result` on `authn.username.check`; `krateo.audit.record_phase` on `group.create`, `group.delete`, `group.describe`, `group.read`, `membership.join`, `membership.leave`, `pam.replay`, `pam.replay.list`, `pam.request`, `pam.stream`."
 	if got := actionReaders(s); got != want {
 		t.Errorf("readers:\n got %q\nwant %q", got, want)
 	}
@@ -107,7 +107,7 @@ func TestActionLiterals_ReadersAreDerived(t *testing.T) {
 	// A second action on the same key: named, sorted.
 	const set = "actions: {authn.username.check: ["
 	two := parseSchema(t, strings.Replace(src, set, "actions: {authn.example.check: [available], authn.username.check: [", 1))
-	if got, w := actionReaders(two), "The only rules that read it are the per-action closed sets (above): `krateo.audit.denial_reason` on `pam.replay`, `pam.request`, `pam.stream`; `krateo.audit.check_result` on `authn.example.check`, `authn.username.check`; `krateo.audit.record_phase` on `group.create`, `group.delete`, `group.describe`, `group.read`, `membership.join`, `membership.leave`, `pam.replay`, `pam.request`, `pam.stream`."; got != w {
+	if got, w := actionReaders(two), "The only rules that read it are the per-action closed sets (above): `krateo.audit.denial_reason` on `pam.replay`, `pam.replay.list`, `pam.request`, `pam.stream`; `krateo.audit.check_result` on `authn.example.check`, `authn.username.check`; `krateo.audit.record_phase` on `group.create`, `group.delete`, `group.describe`, `group.read`, `membership.join`, `membership.leave`, `pam.replay`, `pam.replay.list`, `pam.request`, `pam.stream`."; got != w {
 		t.Errorf("two actions:\n got %q\nwant %q", got, w)
 	}
 	// No per-action set at all: no rule reads it.
@@ -118,7 +118,7 @@ func TestActionLiterals_ReadersAreDerived(t *testing.T) {
 	none := parseSchema(t, strings.Replace(strings.Replace(strings.Replace(noDenial,
 		"request: {level: optional, actions: {authn.username.check: [available, reserved, name_claimed, name_held_legacy, name_provisioned, name_bound, invalid, name_claimed_by_claimant, name_claimed_by_another]}}",
 		"request: optional", 1),
-		"pam: {level: required, actions: {pam.request: [request], pam.stream: [open, close], pam.replay: [request]}, not_when: pam_denied_close}",
+		"pam: {level: required, actions: {pam.request: [request], pam.stream: [open, close], pam.replay: [request], pam.replay.list: [request]}, not_when: pam_denied_close}",
 		"pam: not_applicable", 1), "action: {level: conditional, when: the action is one of the group actions, check: group_action, actions: {group.create: [intent, result], group.describe: [intent, result], group.delete: [intent, result], group.read: [result], membership.join: [intent, result], membership.leave: [intent, result]}}", "action: not_applicable", 1))
 	if got := actionReaders(none); got != "No rule reads it." {
 		t.Errorf("no per-action set: %q", got)

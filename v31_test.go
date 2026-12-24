@@ -210,7 +210,7 @@ func TestV31_LookupRecords(t *testing.T) {
 	denied := kvs(emitSession(t, func() Event {
 		ev := lookupEvent(OutcomeDenied)
 		ev.LookupIdentityClaim, ev.LookupNamesFound = sessionClaim, ptrInt(1)
-		ev.DenialReason = DenialReasonUsernameCheckNotAllowed
+		ev.DenialReason = DenialReasonUsernameLookupNotAllowed
 		return ev
 	}()))
 	for _, kv := range denied {
