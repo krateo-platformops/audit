@@ -1644,10 +1644,15 @@ no request, and holds nothing of the records it counts. There is one record per 
 counted in between is added up (`WithQueueGapInterval`, one minute by default). The call is made
 with a context that lets the queue take that record when it is full. One queue can serve two writers
 (for example the request and the controller writer of one process): the record of a gap is written by
-the writer the reporter uses, and it counts the whole queue, not one writer. Once `Shutdown` has begun no
-gap record is reported any more: what is counted after that stays in the metric and in `Queue.NotSent()`,
-and the records `Shutdown` could not send are also named in one log line (a number only); shut the
-metrics provider down after the log provider, so that the last counts are exported. The queue is held in memory only: what waits in it does not
+the writer the reporter uses, and it counts the whole queue, not one writer. A record of a gap that is not
+sent (refused, too large, or left when the queue shuts down) gives its numbers back to the queue: the
+records are not counted a second time, the record itself is not counted, and the next report of that
+reason waits twice as long as the last one, up to an hour. A request that was partly accepted gives the
+numbers back only when all of its records were refused. The numbers come back only if the reporter emits the gap record into the same queue. With no reporter given, the numbers stay in the
+queue and `Shutdown` names them. Once `Shutdown` has begun no gap record is reported any more: it
+writes one log line (a number only, same message, keys `count`, `reason` and `metric`) for each reason
+that has something no gap record has reported, and `Queue.NotSentBy(reason)` is `Queue.NotSent()` for
+one reason. Shut the metrics provider down after the log provider, so that the last counts are exported. The queue is held in memory only: what waits in it does not
 survive a process that is killed, and `WithQueueLimits` decides how much can wait. `Shutdown` sends what is
 in the queue until its context ends and counts the rest: pass it a context with a deadline shorter
 than the grace period of the pod (`terminationGracePeriodSeconds`), or the process is stopped before

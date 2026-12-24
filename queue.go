@@ -147,6 +147,7 @@ func WithQueueWriter(w Writer) QueueOption { return func(o *queueOptions) { o.wr
 type queued struct {
 	rec  sdklog.Record
 	size int
+	gap  *Gap // the Gap this record reports: its numbers go back to the queue when the record is not sent
 }
 
 type gapAcc struct {
@@ -155,6 +156,15 @@ type gapAcc struct {
 }
 
 type gapKeyType struct{}
+
+// gapToken is what the context of a call of the reporter carries: it lets the queue take the record of
+// the Gap (it bypasses a full queue) and know which numbers that record holds. Only the first record
+// of the call carries them.
+type gapToken struct {
+	q     *Queue // the queue the Gap is of: a record that reaches another queue is an ordinary record there
+	gap   Gap
+	taken bool
+}
 
 // Queue is a sdklog.Processor with a queue of its own: use it in place of the batch processor,
 // sdklog.WithProcessor(audit.NewQueue(exporter, ...)).
@@ -170,6 +180,7 @@ type Queue struct {
 	inflight  int
 	gaps      [4]gapAcc // by reason, in the order of gapReasons
 	lastGap   [4]time.Time
+	gapWait   [4]time.Duration // after a report was not sent: the time to the next report of the reason
 	notSent   int64
 	notSentBy [4]int64 // by reason, never reset
 	counter   metric.Int64Counter
@@ -206,6 +217,18 @@ func NewQueue(exp sdklog.Exporter, opts ...QueueOption) *Queue {
 	q.abortCtx, q.abortCancel = context.WithCancel(context.Background())
 	go q.run()
 	return q
+}
+
+// NotSentBy is NotSent for one reason (GapQueueFull, GapRefused, GapTooLarge or GapShutdown); any
+// other value gives 0.
+func (q *Queue) NotSentBy(reason string) int64 {
+	i := slices.Index(gapReasons, reason)
+	if i < 0 {
+		return 0
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.notSentBy[i]
 }
 
 // NotSent is how many records the queue could not send since it was made, reported or not.
@@ -276,10 +299,21 @@ func (q *Queue) notSentLocked(n int, t time.Time, reason string) {
 // counted as not sent and reported later as a Gap.
 func (q *Queue) OnEmit(ctx context.Context, r *sdklog.Record) error {
 	size := recordBytes(r)
-	bypass, _ := ctx.Value(gapKeyType{}).(bool)
+	tok, ok := ctx.Value(gapKeyType{}).(*gapToken)
+	bypass := ok && tok.q == q
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	var carried *Gap
+	if bypass && !tok.taken {
+		tok.taken = true
+		g := tok.gap
+		carried = &g
+	}
 	if q.closed {
+		if carried != nil {
+			q.giveBackLocked(*carried)
+			return nil
+		}
 		q.notSentLocked(1, r.Timestamp(), GapShutdown)
 		return nil
 	}
@@ -302,22 +336,63 @@ func (q *Queue) OnEmit(ctx context.Context, r *sdklog.Record) error {
 			return nil
 		}
 	}
-	q.items = append(q.items, queued{rec: r.Clone(), size: size})
+	q.items = append(q.items, queued{rec: r.Clone(), size: size, gap: carried})
 	q.bytes += size
 	q.count++
 	q.cond.Broadcast()
 	return nil
 }
 
-// nextGapLocked is the first reason with something to report, and how long until it may be reported
-// (zero or less: now). -1 when there is nothing to report.
+// gapIntervalLocked is the least time between two Gaps of reason i: the interval of the queue, longer
+// after a Gap that was not sent (see giveBackLocked).
+func (q *Queue) gapIntervalLocked(i int) time.Duration {
+	if q.gapWait[i] > q.o.gapInterval {
+		return q.gapWait[i]
+	}
+	return q.o.gapInterval
+}
+
+// giveBackLocked puts the numbers of a Gap that was not sent back into the reason they came from: the
+// records were counted when they were first not sent, so the metric and NotSent are not raised again,
+// and the record of the Gap is not counted as not sent. The next report of that reason waits twice as
+// long as the last one, up to an hour (or the interval of the queue when that is longer).
+func (q *Queue) giveBackLocked(g Gap) {
+	i := slices.Index(gapReasons, g.Reason)
+	if i < 0 || g.Count <= 0 {
+		return
+	}
+	acc := &q.gaps[i]
+	if acc.count == 0 || g.First.Before(acc.first) {
+		acc.first = g.First
+	}
+	if acc.count == 0 || g.Last.After(acc.last) {
+		acc.last = g.Last
+	}
+	acc.count += g.Count
+	limit := max(time.Hour, q.o.gapInterval)
+	w := 2 * q.gapIntervalLocked(i)
+	if w > limit {
+		w = limit
+	}
+	q.gapWait[i] = w
+	q.lastGap[i] = time.Now()
+	q.cond.Broadcast()
+}
+
+// nextGapLocked is the reason with something to report that is due, or else the one that is due first,
+// and how long until it may be reported (zero or less: now). -1 when there is nothing to report.
 func (q *Queue) nextGapLocked() (int, time.Duration) {
+	best, bestWait := -1, time.Duration(0)
 	for i := range q.gaps {
-		if q.gaps[i].count > 0 {
-			return i, q.o.gapInterval - time.Since(q.lastGap[i])
+		if q.gaps[i].count == 0 {
+			continue
+		}
+		wait := q.gapIntervalLocked(i) - time.Since(q.lastGap[i])
+		if best < 0 || wait < bestWait {
+			best, bestWait = i, wait
 		}
 	}
-	return -1, 0
+	return best, bestWait
 }
 
 // take waits for work: it returns a request (records up to the limits of a request), or the Gap to
@@ -329,7 +404,10 @@ func (q *Queue) take() (batch []queued, gap *Gap) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for len(q.items) == 0 && !q.closed {
-		i, wait := q.nextGapLocked()
+		i, wait := -1, time.Duration(0)
+		if q.o.onGap != nil { // nobody to tell: the numbers stay, and Shutdown names them
+			i, wait = q.nextGapLocked()
+		}
 		if i >= 0 && wait <= 0 {
 			g := q.gaps[i]
 			q.gaps[i] = gapAcc{}
@@ -379,10 +457,29 @@ func (q *Queue) release(batch []queued) {
 func (q *Queue) dropBatch(batch []queued, reason string) {
 	q.mu.Lock()
 	for _, it := range batch {
+		if it.gap != nil {
+			// the record of a Gap: its numbers go back, it is not counted itself
+			q.giveBackLocked(*it.gap)
+			continue
+		}
 		q.notSentLocked(1, it.rec.Timestamp(), reason)
 	}
 	q.mu.Unlock()
 	q.release(batch)
+}
+
+// gapsSent notes that the records of Gaps in a request were sent: the next report of their reasons
+// waits the interval of the queue again.
+func (q *Queue) gapsSent(batch []queued) {
+	q.mu.Lock()
+	for _, it := range batch {
+		if it.gap != nil {
+			if i := slices.Index(gapReasons, it.gap.Reason); i >= 0 {
+				q.gapWait[i] = 0
+			}
+		}
+	}
+	q.mu.Unlock()
 }
 
 func (q *Queue) run() {
@@ -391,7 +488,7 @@ func (q *Queue) run() {
 		batch, gap := q.take()
 		if gap != nil {
 			if q.o.onGap != nil {
-				q.o.onGap(context.WithValue(context.Background(), gapKeyType{}, true), *gap)
+				q.o.onGap(context.WithValue(context.Background(), gapKeyType{}, &gapToken{q: q, gap: *gap}), *gap)
 			}
 			continue
 		}
@@ -426,6 +523,7 @@ func (q *Queue) sendFrom(batch []queued, late bool) {
 	for {
 		err := q.export(batch)
 		if err == nil {
+			q.gapsSent(batch)
 			q.release(batch)
 			return
 		}
@@ -436,16 +534,40 @@ func (q *Queue) sendFrom(batch []queued, late bool) {
 		switch a.kind {
 		case answerTaken:
 			// the receiver took the request, the answer was not readable: sent, never repeated
+			q.gapsSent(batch)
 			q.release(batch)
 			return
 		case answerPartial:
 			// the receiver took the request and refused the number of records it names: those are counted,
-			// the request is released, never repeated and never cut
+			// the request is released, never repeated and never cut. The answer does not say which records
+			// were refused: when all of them were, the numbers of the Gaps in the request go back to the
+			// queue; otherwise those records count as sent, and only records that are not Gaps are counted.
+			n := a.rejected
 			q.mu.Lock()
-			for i := int64(0); i < a.rejected && i < int64(len(batch)); i++ {
-				q.notSentLocked(1, batch[i].rec.Timestamp(), GapRefused)
+			if n >= int64(len(batch)) {
+				for _, it := range batch {
+					if it.gap != nil {
+						q.giveBackLocked(*it.gap)
+						continue
+					}
+					q.notSentLocked(1, it.rec.Timestamp(), GapRefused)
+				}
+			} else {
+				for _, it := range batch {
+					if n <= 0 {
+						break
+					}
+					if it.gap != nil {
+						continue
+					}
+					q.notSentLocked(1, it.rec.Timestamp(), GapRefused)
+					n--
+				}
 			}
 			q.mu.Unlock()
+			if a.rejected < int64(len(batch)) {
+				q.gapsSent(batch)
+			}
 			q.release(batch)
 			return
 		case answerUnknown:
@@ -526,15 +648,22 @@ func (q *Queue) Shutdown(ctx context.Context) error {
 		<-q.done
 	}
 	q.abortCancel()
+	// one line for each reason that has something no Gap has reported: what was counted and not reported
+	// before the Shutdown, and what the Shutdown itself could not send
 	q.mu.Lock()
-	n := q.notSentBy[slices.Index(gapReasons, GapShutdown)]
+	var counts [4]int64
+	for i := range q.gaps {
+		counts[i] = q.gaps[i].count
+	}
 	q.mu.Unlock()
-	if n > 0 {
-		l := q.o.logger
-		if l == nil {
-			l = slog.Default()
+	l := q.o.logger
+	if l == nil {
+		l = slog.Default()
+	}
+	for i, reason := range gapReasons {
+		if counts[i] > 0 {
+			l.Warn(QueueShutdownMessage, "count", counts[i], "reason", reason, "metric", MetricQueueNotSent)
 		}
-		l.Warn(QueueShutdownMessage, "count", n, "reason", GapShutdown, "metric", MetricQueueNotSent)
 	}
 	return q.exp.Shutdown(ctx)
 }

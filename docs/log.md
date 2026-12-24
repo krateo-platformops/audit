@@ -62,7 +62,9 @@ timestamp: 2026-12-22T00:00:00Z
     request in two; an answer that says a request was partly accepted is never repeated or cut (the
     records it names are counted as refused); an error that says nothing about the receiver is
     repeated for `WithQueueUnknownLimit` (5 minutes), then cut in two. The wait for room ends with the
-    context of the caller. `Queue` holds its records in memory only.
+    context of the caller. `Queue` holds its records in memory only. A gap record that is
+    not sent gives its numbers back, and at shutdown one line per reason names what no gap record
+    has reported; `Queue.NotSentBy(reason)` counts for one reason.
   - **A record of what could not be sent.** The action `audit.gap` (writers
     request, gateway, action and controller; outcome `failure`; no person, no
     verb and no request keys): `krateo.audit.gap.count`, `first_unix_nano`,
