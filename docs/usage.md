@@ -1644,7 +1644,11 @@ no request, and holds nothing of the records it counts. There is one record per 
 counted in between is added up (`WithQueueGapInterval`, one minute by default). The call is made
 with a context that lets the queue take that record when it is full. One queue can serve two writers
 (for example the request and the controller writer of one process): the record of a gap is written by
-the writer the reporter uses, and it counts the whole queue, not one writer. `Shutdown` sends what is
+the writer the reporter uses, and it counts the whole queue, not one writer. Once `Shutdown` has begun no
+gap record is reported any more: what is counted after that stays in the metric and in `Queue.NotSent()`,
+and the records `Shutdown` could not send are also named in one log line (a number only); shut the
+metrics provider down after the log provider, so that the last counts are exported. The queue is held in memory only: what waits in it does not
+survive a process that is killed, and `WithQueueLimits` decides how much can wait. `Shutdown` sends what is
 in the queue until its context ends and counts the rest: pass it a context with a deadline shorter
 than the grace period of the pod (`terminationGracePeriodSeconds`), or the process is stopped before
 the queue has given up.

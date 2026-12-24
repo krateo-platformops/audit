@@ -321,6 +321,44 @@ func TestQueue_ACancelledContextEndsTheWait(t *testing.T) {
 	once.Do(func() { close(release) })
 }
 
+// Once Shutdown has begun, no Gap is reported any more: what is counted after the last report stays in
+// the metric and in Queue.NotSent (and in the one line of the log), and the record of a Gap is not made.
+func TestQueue_NoGapIsReportedAfterShutdownBegins(t *testing.T) {
+	exp := &qExporter{before: func(_ int, ns []int64) error {
+		for _, n := range ns {
+			if n >= 0 {
+				return errors.New(httpFail + "400 Bad Request (body: x)")
+			}
+		}
+		return nil
+	}}
+	s := newQSetup(t, exp, WithQueueGapInterval(time.Hour), WithQueueBackoff(time.Millisecond, 5*time.Millisecond))
+	s.send(0, 1, 10) // refused: the first loss of a reason is reported at once
+	deadline := time.Now().Add(10 * time.Second)
+	for s.reported() < 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := s.reported(); got != 1 {
+		t.Fatalf("%d records reported before the second loss, want 1", got)
+	}
+	s.send(1, 2, 10) // refused: the next report of this reason is an hour away
+	answerFlush(t, s)
+	if got := s.q.NotSent(); got != 2 {
+		t.Fatalf("%d records not sent, want 2", got)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.lp.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	if got := s.reported(); got != 1 {
+		t.Errorf("%d records reported after Shutdown, want 1: no Gap is reported once Shutdown has begun", got)
+	}
+	if got := s.q.NotSent(); got != 2 {
+		t.Errorf("%d records not sent after Shutdown, want 2: what is counted stays in Queue.NotSent", got)
+	}
+}
+
 // ---- the real exporters against real servers ----
 
 type capProc struct {
