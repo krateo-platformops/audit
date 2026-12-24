@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -211,6 +212,43 @@ func TestQueue_WithoutAReporterTheNumbersStayForShutdown(t *testing.T) {
 	lines := shutdownLines(&logged)
 	if len(lines) != 1 || !strings.Contains(lines[0], "reason=refused") || !strings.Contains(lines[0], "count=3") {
 		t.Errorf("the lines at shutdown are %q, want one with reason=refused and count=3", lines)
+	}
+}
+
+// The wait after a Gap that was not sent doubles each time, but never goes past an hour, or past the
+// interval of the queue when that is longer.
+func TestQueue_TheWaitAfterANotSentGapStopsAtAnHour(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		interval time.Duration
+		want     time.Duration
+	}{
+		{"short interval", 10 * time.Millisecond, time.Hour},
+		{"interval longer than an hour", 3 * time.Hour, 3 * time.Hour},
+	} {
+		exp := &qExporter{before: func(int, []int64) error { return nil }}
+		s := answerSetup(t, exp, WithQueueGapInterval(c.interval))
+		i := slices.Index(gapReasons, GapRefused)
+		prev := time.Duration(0)
+		for n := 0; n < 40; n++ {
+			s.q.mu.Lock()
+			s.q.giveBackLocked(Gap{Reason: GapRefused, Count: 1, First: time.Now(), Last: time.Now()})
+			w := s.q.gapWait[i]
+			s.q.mu.Unlock()
+			if w < prev {
+				t.Fatalf("%s: the wait went down from %v to %v after %d gives back", c.name, prev, w, n+1)
+			}
+			if w > c.want {
+				t.Fatalf("%s: the wait is %v after %d gives back, want at most %v", c.name, w, n+1, c.want)
+			}
+			if n == 0 && w != 2*c.interval {
+				t.Fatalf("%s: the first wait is %v, want twice the interval", c.name, w)
+			}
+			prev = w
+		}
+		if prev != c.want {
+			t.Errorf("%s: the wait ends at %v, want %v", c.name, prev, c.want)
+		}
 	}
 }
 

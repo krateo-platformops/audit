@@ -1648,7 +1648,7 @@ the writer the reporter uses, and it counts the whole queue, not one writer. A r
 sent (refused, too large, or left when the queue shuts down) gives its numbers back to the queue: the
 records are not counted a second time, the record itself is not counted, and the next report of that
 reason waits twice as long as the last one, up to an hour. A request that was partly accepted gives the
-numbers back only when all of its records were refused. The numbers come back only if the reporter emits the gap record into the same queue. With no reporter given, the numbers stay in the
+numbers back only when all of its records were refused. The numbers come back only if the reporter emits the gap record into the same queue. A gap whose record was not sent is reported again with its numbers; a reporter that also counts or logs them itself should use `Queue.NotSentBy(reason)` and write only the difference. With no reporter given, the numbers stay in the
 queue and `Shutdown` names them. Once `Shutdown` has begun no gap record is reported any more: it
 writes one log line (a number only, same message, keys `count`, `reason` and `metric`) for each reason
 that has something no gap record has reported, and `Queue.NotSentBy(reason)` is `Queue.NotSent()` for
