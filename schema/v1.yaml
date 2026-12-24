@@ -3925,11 +3925,13 @@ keys:
       a network by the `/`. krateo.request.client_address stays ONE exact
       address: a network is refused there (canonical_ip_address).
       The gateway (v0.34.0), when the chain of forwarded addresses was longer
-      than it records and was left out whole (a cut chain would end in a wrong
-      address), omits the key and marks source_ips in krateo.audit.incomplete;
-      it never writes the last hop alone, which would read as "no chain, this
-      is the sender". A gateway record with neither the key nor the mark is
-      still missing the key.
+      than it records and was left out of the record (a cut chain would end in
+      a wrong address), marks source_ips in krateo.audit.incomplete and may
+      write the key with the last hop alone: with the mark that entry is the
+      peer the gateway saw, and the rest of the chain is missing, not empty.
+      Without the mark a last hop alone reads as "no chain, this is the
+      sender". A gateway record with neither the key nor the mark is still
+      missing the key.
     writers:
       request: {level: conditional, when: "the record is one attempt, not a summary of repeated attempts", check: individual, not_when: repeated}
       gateway: {level: required, markable: true, not_when: audit_gap}

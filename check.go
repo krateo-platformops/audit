@@ -209,7 +209,7 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 			continue
 		}
 		if k, ok := markerKey[m]; ok {
-			if _, here := present[k]; here {
+			if _, here := present[k]; here && !markWithKeyAllowed[explicitKey{w, m}] {
 				out = append(out, Violation{Key: k, Reason: ReasonMarkedButPresent})
 			}
 		} else if m == schemaTarget.Marker && targets(w, present) > 0 {
@@ -914,6 +914,10 @@ type explicitKey struct {
 	w      Writer
 	marker string
 }
+
+// markWithKeyAllowed are the pairs of writer and marker for which the key and the marker may be on one
+// record (v0.34.0): the gateway keeps the last hop of a chain it left out, and says that the rest is missing.
+var markWithKeyAllowed = map[explicitKey]bool{{WriterGateway, "source_ips"}: true}
 
 var explicitOnlyMarkers = map[explicitKey]bool{{WriterGateway, "source_ips"}: true, {WriterRequest, "dry_run"}: true}
 

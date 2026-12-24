@@ -480,9 +480,10 @@ type Event struct {
 	// DryRun true wins over it. Only the request writer marks; any other writer ignores it.
 	DryRunUnknown bool
 	// SourceIPsOmitted says that the gateway left the chain of forwarded addresses out whole, because
-	// it was longer than the gateway records (v0.34.0): the key krateo.request.source_ips is not
-	// written, not even with the last hop alone, and the record names the marker source_ips. Only the
-	// gateway writer; any other writer ignores it.
+	// it was longer than the gateway records (v0.34.0): SourceIPs holds what the gateway kept (the last
+	// hop alone, or nothing), Emit writes it as given, and the record names the marker source_ips: the
+	// rest of the chain is missing. Check accepts the key and the marker together on this writer. Only
+	// the gateway writer; any other writer ignores it.
 	SourceIPsOmitted bool
 
 	// The Kubernetes object acted on: for a controller, the object it wrote
@@ -1070,11 +1071,6 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 			return kv.Key == KeyNoTraceContext || kv.Key == KeySessionID
 		})
 	}
-	if ev.SourceIPsOmitted && e.writer == WriterGateway {
-		// the gateway left the chain out whole: no address at all, not the last hop alone; the
-		// missing-marker step below names source_ips
-		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return kv.Key == KeySourceIPs })
-	}
 	if dry, ok := e.dryRun(ev, attrs); ok {
 		attrs = append(attrs, attribute.Bool(KeyDryRun, dry))
 	}
@@ -1150,6 +1146,10 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		explicit = append(explicit, "dry_run")
 	}
 	markers := missingMarkers(e.markingWriters(attrs), attrs, explicit...)
+	if ev.SourceIPsOmitted && e.writer == WriterGateway {
+		// the key may be there, with what the gateway kept: the mark says that the rest of the chain is not
+		markers = insertMarker(markers, "source_ips")
+	}
 	for _, m := range cutMarkers {
 		if e.writer == "" || MarkerAllowed(m, e.writer) {
 			markers = insertMarker(markers, m)

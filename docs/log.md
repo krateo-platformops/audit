@@ -69,7 +69,8 @@ timestamp: 2026-12-22T00:00:00Z
   - **Three marks.** `user_agent_cut` (the user agent was cut at 1,024 bytes and
     ends with `...TRUNCATED`); `source_ips` for the gateway writer
     (`Event.SourceIPsOmitted`: the chain of forwarded addresses was left out
-    whole, so the key is not written, not even with the last hop alone); and
+    out of the record: the key holds the last hop alone or is absent, and the
+    mark says the rest is missing); and
     `dry_run` for the request writer (`Event.DryRunUnknown`: it is not known
     whether the write was a dry run, so `krateo.audit.dry_run` is left out).
     The two markers of the gateway and the request writer are raised only when
