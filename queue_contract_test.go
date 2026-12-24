@@ -16,9 +16,14 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
-// The wording that an alert matches: the metric name, the four reasons, and the message of the line
-// Shutdown writes. They are written out here on purpose: a change turns this test red.
+// The wording that other programs match: a program that watches the logs and the metrics matches the
+// message of the line Shutdown writes (as a part of the whole line, in any log format), the metric name
+// and the four reasons. They are written out here on purpose: a change turns this test red, and not
+// that program silent. They do not change without telling whoever reads them.
 func TestQueue_TheWordingOfTheAlertContractIsPinned(t *testing.T) {
+	if QueueShutdownMessage != "audit queue: records could not be sent before shutdown" {
+		t.Errorf("the message of the shutdown line is %q", QueueShutdownMessage)
+	}
 	if MetricQueueNotSent != "krateo.audit.queue.not_sent" {
 		t.Errorf("the metric is %q", MetricQueueNotSent)
 	}

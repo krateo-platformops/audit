@@ -35,6 +35,10 @@ const (
 	QueueDefaultWait = 2 * time.Second
 )
 
+// QueueShutdownMessage is the message of the one line Shutdown writes when it counted records as not
+// sent. A program that watches the logs matches this text, so it does not change without notice.
+const QueueShutdownMessage = "audit queue: records could not be sent before shutdown"
+
 // recordOverhead is added to the size of every record: its body, resource, scope and the framing.
 const recordOverhead = 512
 
@@ -530,7 +534,7 @@ func (q *Queue) Shutdown(ctx context.Context) error {
 		if l == nil {
 			l = slog.Default()
 		}
-		l.Warn("audit queue: records could not be sent before shutdown", "count", n, "reason", GapShutdown, "metric", MetricQueueNotSent)
+		l.Warn(QueueShutdownMessage, "count", n, "reason", GapShutdown, "metric", MetricQueueNotSent)
 	}
 	return q.exp.Shutdown(ctx)
 }
