@@ -80,9 +80,14 @@ func TestSourceIPs_TheGatewayMarksAChainItLeftOut(t *testing.T) {
 		if !hasViolation(Check(w, g), KeyIncomplete, ReasonBadFormat) {
 			t.Errorf("the mark on the %s writer is not refused: %v", w, Check(w, g))
 		}
-		// and the key beside the mark stays a finding there: only the gateway writer may carry both
-		if !hasViolation(Check(w, g), KeySourceIPs, ReasonMarkedButPresent) {
-			t.Errorf("the %s writer: key and mark together are not marked-but-present: %v", w, Check(w, g))
-		}
+	}
+	// the exception is for the pair only: another key beside its own mark, on the gateway writer
+	// (the mark "method" is allowed there), stays marked-but-present
+	m := append(emitAccess(t, WriterGateway, ev(ips, false)), attribute.String(KeyIncomplete, "method"))
+	if _, ok := valOf(m, KeyHTTPMethod); !ok {
+		t.Fatalf("the test row has no %s", KeyHTTPMethod)
+	}
+	if !hasViolation(Check(WriterGateway, m), KeyHTTPMethod, ReasonMarkedButPresent) {
+		t.Errorf("the gateway writer: %s beside its mark is not marked-but-present: %v", KeyHTTPMethod, Check(WriterGateway, m))
 	}
 }
