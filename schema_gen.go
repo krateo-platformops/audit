@@ -183,25 +183,29 @@ const (
 	// KeyNoChange is "krateo.audit.no_change". true when the action succeeded and
 	// nothing was written: the same account reserves a name it already holds, or
 	// there was nothing to release. From v0.29.0 also: there was nothing blocked
-	// to unblock (authn.session.unblock). An explicit statement, because a missing
+	// to unblock (authn.session.unblock), and (v0.31.0) nothing of the sign-in was
+	// left to remove (authn.logout). An explicit statement, because a missing
 	// status code or object uid would read as a gap. Only the value true, only on
-	// authn.username.reserve, authn.username.release and authn.session.unblock
-	// with the outcome success. With it krateo.audit.object_ref.uid and
-	// http.response.status_code are refused; without it, on a success, both are
-	// expected as on any write. The verb and the method say what would have been
-	// written.
+	// authn.username.reserve, authn.username.release and authn.session.unblock and
+	// authn.logout with the outcome success. With it krateo.audit.object_ref.uid
+	// and http.response.status_code are refused; without it, on a success, both
+	// are expected as on any write. The verb and the method say what would have
+	// been written.
 	KeyNoChange = "krateo.audit.no_change"
-	// KeyAffectedUserClaim is "krateo.audit.affected_user.claim". The claim of the
-	// identity whose sign-in was ended or unblocked, in the form of
-	// krateo.audit.identity.claim: authn's storage.EncodeClaim(strategy, issuer,
-	// subject), as authn holds it on the credential it removed, never from what
-	// the caller typed. Required on authn.session.end with the outcome success
-	// when krateo.audit.session.credentials_removed is at least 1: credentials of
-	// an identity were removed, so the record says which. When those credentials
-	// hold no claim (they are older than the claim), or a malformed one, the key
-	// is omitted and the record is marked affected_user_claim, never filled from
-	// what the caller typed. Optional otherwise, also on authn.session.unblock.
-	// Refused on any other action.
+	// KeyAffectedUserClaim is "krateo.audit.affected_user.claim". On
+	// authn.username.lookup (v0.31.0), allowed with the outcome success only when
+	// krateo.audit.lookup.names_found is at least 1, as authn holds it. On
+	// authn.session.end and authn.session.unblock: the claim of the identity whose
+	// sign-in was ended or unblocked, in the form of krateo.audit.identity.claim:
+	// authn's storage.EncodeClaim(strategy, issuer, subject), as authn holds it on
+	// the credential it removed, never from what the caller typed. Required on
+	// authn.session.end with the outcome success when
+	// krateo.audit.session.credentials_removed is at least 1: credentials of an
+	// identity were removed, so the record says which. When those credentials hold
+	// no claim (they are older than the claim), or a malformed one, the key is
+	// omitted and the record is marked affected_user_claim, never filled from what
+	// the caller typed. Optional otherwise, also on authn.session.unblock. Refused
+	// on any other action.
 	KeyAffectedUserClaim = "krateo.audit.affected_user.claim"
 	// KeySessionSigninBlocked is "krateo.audit.session.signin_blocked". Whether
 	// the person was blocked from signing in again on this installation by ending
@@ -210,20 +214,21 @@ const (
 	KeySessionSigninBlocked = "krateo.audit.session.signin_blocked"
 	// KeySessionCredentialsRemoved is "krateo.audit.session.credentials_removed".
 	// How many credentials the ending removed: 0 or more (0 when the sign-in had
-	// already been ended, a repeat). Required on authn.session.end with the
-	// outcome success; allowed on authn.session.end with the outcome failure,
-	// where it says how many went before the failure (a partial removal); refused
-	// anywhere else.
+	// already been ended, a repeat). Required on authn.session.end and
+	// authn.logout (v0.31.0) with the outcome success; allowed on both with the
+	// outcome failure, where it says how many went before the failure (a partial
+	// removal); refused anywhere else.
 	KeySessionCredentialsRemoved = "krateo.audit.session.credentials_removed" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// KeySessionCredentialsRemaining is "krateo.audit.session.credentials_remaining".
 	// How many credentials the ending could not remove: 1 or more. Only on
-	// authn.session.end with the outcome failure, optional, written when authn
-	// knows.
+	// authn.session.end or authn.logout (v0.31.0) with the outcome failure,
+	// optional, written when authn knows.
 	KeySessionCredentialsRemaining = "krateo.audit.session.credentials_remaining" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// KeySessionIssuedBefore is "krateo.audit.session.issued_before_time_unix_nano".
 	// The time, in nanoseconds since the Unix epoch, before which every token of
-	// the person is refused once the sign-in is ended: the bound authn set. Only
-	// on authn.session.end, optional.
+	// the person is refused once the sign-in is ended: the bound authn set. On
+	// authn.session.end optional; on authn.logout (v0.31.0) required with the
+	// outcome success, optional otherwise.
 	KeySessionIssuedBefore = "krateo.audit.session.issued_before_time_unix_nano"
 	// KeyAssertedCauseAPIGroup is "krateo.audit.asserted.cause_ref.api_group". The
 	// API group of the object the caller says caused the call. Omitted for the
@@ -746,6 +751,17 @@ const (
 	// audit.compare, always, also when the stream could not be compared; refused
 	// anywhere else.
 	KeyCompareFinal = "krateo.audit.compare.final"
+	// KeyLookupIdentityClaim is "krateo.audit.lookup.identity_claim". The identity
+	// claim the caller asked about (not under krateo.audit.asserted.: that prefix
+	// is for keys that are never identity), in the form of
+	// krateo.audit.identity.claim, exactly as the caller stated it (it is not
+	// verified here). Required on authn.username.lookup with the outcome success;
+	// refused anywhere else.
+	KeyLookupIdentityClaim = "krateo.audit.lookup.identity_claim"
+	// KeyLookupNamesFound is "krateo.audit.lookup.names_found". How many platform
+	// names belong to the identity asked about: 0 or more. Required on
+	// authn.username.lookup with the outcome success; refused anywhere else.
+	KeyLookupNamesFound = "krateo.audit.lookup.names_found"
 	// KeyReviewDecision is "krateo.audit.review.decision". What was decided about
 	// the person's access: keep or revoke. Required on campaign.decide; refused
 	// anywhere else.
@@ -2241,12 +2257,22 @@ const (
 	// account the name is reserved for.
 	CondReservedForRequired Condition = "reserved_for_required"
 	// CondNoChangeAllowed: krateo.action is authn.username.reserve or
-	// authn.username.release, or (v0.29.0) authn.session.unblock, and the outcome
-	// is success: krateo.audit.no_change may be written (audit.NoChangeActions).
+	// authn.username.release, or (v0.29.0) authn.session.unblock, or (v0.31.0)
+	// authn.logout, and the outcome is success: krateo.audit.no_change may be
+	// written (audit.NoChangeActions).
 	CondNoChangeAllowed Condition = "no_change_allowed"
 	// CondNoChange: krateo.audit.no_change is present: the action succeeded and
 	// nothing was written, so the record carries no status code and no object uid.
 	CondNoChange Condition = "no_change"
+	// CondLookupSucceeded: krateo.action is authn.username.lookup and
+	// krateo.audit.outcome is success: the record says what was asked for and how
+	// many names were found.
+	CondLookupSucceeded Condition = "lookup_succeeded"
+	// CondAffectedClaimAllowed: krateo.audit.affected_user.claim may be written:
+	// krateo.action is authn.session.end or authn.session.unblock
+	// (session_action), or authn.username.lookup with the outcome success and
+	// krateo.audit.lookup.names_found at least 1 (v0.31.0).
+	CondAffectedClaimAllowed Condition = "affected_claim_allowed"
 	// CondSessionAction: krateo.action is authn.session.end or
 	// authn.session.unblock (audit.SessionActions).
 	CondSessionAction Condition = "session_action"
@@ -2254,20 +2280,35 @@ const (
 	// authn.session.unblock and krateo.audit.outcome is success: the person's
 	// sign-in was ended or unblocked, so the record names the person.
 	CondSessionSucceeded Condition = "session_succeeded"
-	// CondSessionEnd: krateo.action is authn.session.end.
+	// CondSessionEnd: krateo.action is authn.session.end or (v0.31.0)
+	// authn.logout: the call removes the credentials of a sign-in.
 	CondSessionEnd Condition = "session_end"
 	// CondSessionEndSucceeded: krateo.action is authn.session.end and
 	// krateo.audit.outcome is success: the sign-in was ended, and the record says
 	// how many credentials went and whether the person can sign in again.
 	CondSessionEndSucceeded Condition = "session_end_succeeded"
-	// CondSessionEndCounted: krateo.action is authn.session.end and
-	// krateo.audit.outcome is success or failure: the call got as far as removing
-	// credentials, so it can say how many it removed (also when it removed some
-	// and failed on the rest).
+	// CondSessionEndCounted: krateo.action is authn.session.end or (v0.31.0)
+	// authn.logout and krateo.audit.outcome is success or failure: the call got as
+	// far as removing credentials, so it can say how many it removed (also when it
+	// removed some and failed on the rest).
 	CondSessionEndCounted Condition = "session_end_counted"
-	// CondSessionEndFailed: krateo.action is authn.session.end and
-	// krateo.audit.outcome is failure.
+	// CondSessionEndFailed: krateo.action is authn.session.end or (v0.31.0)
+	// authn.logout and krateo.audit.outcome is failure.
 	CondSessionEndFailed Condition = "session_end_failed"
+	// CondSessionRemovalSucceeded: krateo.action is authn.session.end or
+	// authn.logout and krateo.audit.outcome is success: the credentials were
+	// removed, and the record says how many
+	// (krateo.audit.session.credentials_removed).
+	CondSessionRemovalSucceeded Condition = "session_removal_succeeded"
+	// CondLogoutSucceeded: krateo.action is authn.logout and krateo.audit.outcome
+	// is success: the record says from when the person's tokens are refused
+	// (krateo.audit.session.issued_before_time_unix_nano).
+	CondLogoutSucceeded Condition = "logout_succeeded"
+	// CondLogoutActorNotHuman: krateo.action is authn.logout, the outcome is not
+	// denied and krateo.audit.actor_class is present and not human: the actor of a
+	// logout that was carried out is the person. A denied logout may be of a
+	// caller that is not a person (denial reason subject_not_a_person).
+	CondLogoutActorNotHuman Condition = "logout_actor_not_human"
 	// CondSessionClaimRequired: krateo.action is authn.session.end,
 	// krateo.audit.outcome is success and krateo.audit.session.credentials_removed
 	// is at least 1: credentials of an identity were removed, so the record must
@@ -2434,7 +2475,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM, WriterIdentityProvider}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondCompareAction, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondPersonNamed, CondReviewPersonUnexpected, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondCompareAction, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondPersonNamed, CondReviewPersonUnexpected, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondLookupSucceeded, CondAffectedClaimAllowed, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionRemovalSucceeded, CondLogoutSucceeded, CondLogoutActorNotHuman, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMObjectStored, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "stream_id", "grant_id", "content_object_key", "content_hash", "refused_value", "writer", "target"}
 
@@ -2656,7 +2697,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		Description:    "The class of the principal in user.name, as its credential proves it: authn's signed `principal` claim (UserInfo.ActorPrincipal()). Omitted, never defaulted, when the claim is absent or unknown. Under TOKEN_PASSTHROUGH an agent replays a person's token, so the class is human; only a /delegate token names the agent. public (v0.15.0, the request writer's only) is a request that carried no credential at all, served as the writer's configured public identity: never a credential's class, and never beside a key that names a person. Forbidden, and never marked when absent, on a request record whose caller was never identified (v0.26.0, krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected). The identity_provider writer (v0.27.0) writes it when an actor is known (user.id) and the reader could establish its class; human, or the class of a program. There is no class unknown: when the reader cannot establish it (an actor of a realm it may not look into) it omits the key and marks it actor_class, as every writer does, and then krateo.audit.identity_provider.client_id is required, so that the actor can still be recognised. Forbidden on idp.account.reset_requested, which has no actor.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:          {Level: LevelConditional, When: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown, Values: []string{"human", "agent", "controller", "service", "public"}},
+			WriterRequest:          {Level: LevelConditional, When: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown, NotWhen: CondLogoutActorNotHuman, Values: []string{"human", "agent", "controller", "service", "public"}},
 			WriterGateway:          {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
 			WriterAction:           {Level: LevelRequired, Values: []string{"human", "agent", "controller", "service"}},
 			WriterController:       {Level: LevelRequired, NotWhen: CondReviewActorMismatch, Values: []string{"human", "agent", "controller", "service"}},
@@ -2951,7 +2992,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "true when the action succeeded and nothing was written: the same account reserves a name it already holds, or there was nothing to release. From v0.29.0 also: there was nothing blocked to unblock (authn.session.unblock). An explicit statement, because a missing status code or object uid would read as a gap. Only the value true, only on authn.username.reserve, authn.username.release and authn.session.unblock with the outcome success. With it krateo.audit.object_ref.uid and http.response.status_code are refused; without it, on a success, both are expected as on any write. The verb and the method say what would have been written.",
+		Description:    "true when the action succeeded and nothing was written: the same account reserves a name it already holds, or there was nothing to release. From v0.29.0 also: there was nothing blocked to unblock (authn.session.unblock), and (v0.31.0) nothing of the sign-in was left to remove (authn.logout). An explicit statement, because a missing status code or object uid would read as a gap. Only the value true, only on authn.username.reserve, authn.username.release and authn.session.unblock and authn.logout with the outcome success. With it krateo.audit.object_ref.uid and http.response.status_code are refused; without it, on a success, both are expected as on any write. The verb and the method say what would have been written.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -2973,12 +3014,12 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondSessionAction,
+		OnlyWhen:       CondAffectedClaimAllowed,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The claim of the identity whose sign-in was ended or unblocked, in the form of krateo.audit.identity.claim: authn's storage.EncodeClaim(strategy, issuer, subject), as authn holds it on the credential it removed, never from what the caller typed. Required on authn.session.end with the outcome success when krateo.audit.session.credentials_removed is at least 1: credentials of an identity were removed, so the record says which. When those credentials hold no claim (they are older than the claim), or a malformed one, the key is omitted and the record is marked affected_user_claim, never filled from what the caller typed. Optional otherwise, also on authn.session.unblock. Refused on any other action.",
+		Description:    "On authn.username.lookup (v0.31.0), allowed with the outcome success only when krateo.audit.lookup.names_found is at least 1, as authn holds it. On authn.session.end and authn.session.unblock: the claim of the identity whose sign-in was ended or unblocked, in the form of krateo.audit.identity.claim: authn's storage.EncodeClaim(strategy, issuer, subject), as authn holds it on the credential it removed, never from what the caller typed. Required on authn.session.end with the outcome success when krateo.audit.session.credentials_removed is at least 1: credentials of an identity were removed, so the record says which. When those credentials hold no claim (they are older than the claim), or a malformed one, the key is omitted and the record is marked affected_user_claim, never filled from what the caller typed. Optional otherwise, also on authn.session.unblock. Refused on any other action.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end, the outcome is success and credentials_removed is at least 1", Check: CondSessionClaimRequired, Markable: true},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -3032,9 +3073,9 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            minOf(0),
 		LessThan:       "",
-		Description:    "How many credentials the ending removed: 0 or more (0 when the sign-in had already been ended, a repeat). Required on authn.session.end with the outcome success; allowed on authn.session.end with the outcome failure, where it says how many went before the failure (a partial removal); refused anywhere else.",
+		Description:    "How many credentials the ending removed: 0 or more (0 when the sign-in had already been ended, a repeat). Required on authn.session.end and authn.logout (v0.31.0) with the outcome success; allowed on both with the outcome failure, where it says how many went before the failure (a partial removal); refused anywhere else.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end and the outcome is success", Check: CondSessionEndSucceeded},
+			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end or authn.logout and the outcome is success", Check: CondSessionRemovalSucceeded},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
@@ -3059,7 +3100,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            minOf(1),
 		LessThan:       "",
-		Description:    "How many credentials the ending could not remove: 1 or more. Only on authn.session.end with the outcome failure, optional, written when authn knows.",
+		Description:    "How many credentials the ending could not remove: 1 or more. Only on authn.session.end or authn.logout (v0.31.0) with the outcome failure, optional, written when authn knows.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -3086,9 +3127,9 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "The time, in nanoseconds since the Unix epoch, before which every token of the person is refused once the sign-in is ended: the bound authn set. Only on authn.session.end, optional.",
+		Description:    "The time, in nanoseconds since the Unix epoch, before which every token of the person is refused once the sign-in is ended: the bound authn set. On authn.session.end optional; on authn.logout (v0.31.0) required with the outcome success, optional otherwise.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:          {Level: LevelOptional},
+			WriterRequest:          {Level: LevelConditional, When: "the action is authn.logout and the outcome is success", Check: CondLogoutSucceeded},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
@@ -4981,6 +5022,60 @@ var schemaKeys = []KeySpec{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare", Check: CondCompareAction},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyLookupIdentityClaim,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "identity_claim",
+		Marker:         "",
+		Identity:       true,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondLookupSucceeded,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		Description:    "The identity claim the caller asked about (not under krateo.audit.asserted.: that prefix is for keys that are never identity), in the form of krateo.audit.identity.claim, exactly as the caller stated it (it is not verified here). Required on authn.username.lookup with the outcome success; refused anywhere else.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelConditional, When: "the action is authn.username.lookup and the outcome is success", Check: CondLookupSucceeded},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyLookupNamesFound,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondLookupSucceeded,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		Description:    "How many platform names belong to the identity asked about: 0 or more. Required on authn.username.lookup with the outcome success; refused anywhere else.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelConditional, When: "the action is authn.username.lookup and the outcome is success", Check: CondLookupSucceeded},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},

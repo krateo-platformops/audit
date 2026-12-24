@@ -319,6 +319,15 @@ type Event struct {
 	// pointer to 0 is written, because 0 is the answer of a good day. Only on
 	// ActionAuditCompare without a reason; a negative count is left out.
 	CompareAtSource, CompareInTrail, CompareFetchedAgain, CompareStillMissing, CompareOnlyInTrail, CompareRefused, CompareUnknownType *int64
+	// LookupIdentityClaim is the identity claim a caller of
+	// ActionAuthnUsernameLookup asked about
+	// (krateo.audit.lookup.identity_claim, v0.31.0), of format identity_claim,
+	// and LookupNamesFound how many platform names belong to it
+	// (krateo.audit.lookup.names_found; nil is "not stated", a pointer to 0 is
+	// written). Both only on that action, where they are required with the
+	// outcome success; Emit leaves them out anywhere else.
+	LookupIdentityClaim string
+	LookupNamesFound    *int64
 	// ReviewDecision (keep or revoke) and ReviewDecidedBy (person, deadline or
 	// person_unattested) are the decision of ActionCampaignDecide
 	// (krateo.audit.review.decision and .decided_by, v0.30.0), the controller
@@ -1095,6 +1104,17 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	// Ending a sign-in (v0.29.0): each key only where its own rule allows it, so
 	// Emit never writes what Check refuses (emit drops them all for a writer other
 	// than the request writer).
+	if ev.Action == ActionAuthnUsernameLookup {
+		if ev.Outcome == OutcomeSuccess && ValidIdentityClaim(ev.LookupIdentityClaim) {
+			add(KeyLookupIdentityClaim, ev.LookupIdentityClaim)
+		}
+		if ev.Outcome == OutcomeSuccess && ev.LookupNamesFound != nil && *ev.LookupNamesFound >= 0 {
+			attrs = append(attrs, attribute.Int64(KeyLookupNamesFound, *ev.LookupNamesFound))
+		}
+		if ev.Outcome == OutcomeSuccess && ev.LookupNamesFound != nil && *ev.LookupNamesFound >= 1 && ValidIdentityClaim(ev.AffectedUserClaim) {
+			add(KeyAffectedUserClaim, ev.AffectedUserClaim)
+		}
+	}
 	if slices.Contains(sessionActions, ev.Action) {
 		if ValidIdentityClaim(ev.AffectedUserClaim) {
 			add(KeyAffectedUserClaim, ev.AffectedUserClaim)
@@ -1107,10 +1127,10 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 		add(KeyAssertedCauseUID, ev.AssertedCause.UID)
 		num(KeyAssertedCauseGeneration, ev.AssertedCause.Generation)
 	}
-	if ev.Action == ActionAuthnSessionEnd {
-		if ev.Outcome == OutcomeSuccess && ev.SessionSigninBlocked != nil {
-			attrs = append(attrs, attribute.Bool(KeySessionSigninBlocked, *ev.SessionSigninBlocked))
-		}
+	if ev.Action == ActionAuthnSessionEnd && ev.Outcome == OutcomeSuccess && ev.SessionSigninBlocked != nil {
+		attrs = append(attrs, attribute.Bool(KeySessionSigninBlocked, *ev.SessionSigninBlocked))
+	}
+	if slices.Contains(removalActions, ev.Action) {
 		if (ev.Outcome == OutcomeSuccess || ev.Outcome == OutcomeFailure) && ev.SessionCredentialsRemoved != nil && *ev.SessionCredentialsRemoved >= 0 {
 			attrs = append(attrs, attribute.Int64(KeySessionCredentialsRemoved, *ev.SessionCredentialsRemoved))
 		}

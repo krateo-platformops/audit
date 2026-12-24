@@ -394,6 +394,24 @@ func TestV30_ReviewSubject(t *testing.T) {
 	}
 }
 
+func TestV30_CompareUnknownSourceIsMissing(t *testing.T) {
+	ev := Event{
+		UserName: "example-compare", ActorClass: ClassController, Action: ActionAuditCompare, Verb: "get", Outcome: OutcomeSuccess,
+		CompareDay: "2026-12-22", CompareSource: "something_new", CompareFinal: ptrBool(false), IdentityProvider: IdentityProvider{Realm: "example-realm"},
+		CompareAtSource: ptrInt(0), CompareInTrail: ptrInt(0), CompareFetchedAgain: ptrInt(0), CompareStillMissing: ptrInt(0),
+		CompareOnlyInTrail: ptrInt(0), CompareRefused: ptrInt(0), CompareUnknownType: ptrInt(0),
+	}
+	e, rec := newEmitter(t, WithWriter(WriterAction))
+	e.Emit(spanCtx(t), ev)
+	got := attrs(rec.records[0])
+	if _, ok := got[KeyCompareSource]; ok {
+		t.Error("an unknown source was written")
+	}
+	if v := Check(WriterAction, kvs(got)); !slices.Contains(v, vio(KeyCompareSource, ReasonMissing)) {
+		t.Errorf("the record is clean: %v", v)
+	}
+}
+
 func TestV30_CompareUnknownReasonIsNotComplete(t *testing.T) {
 	for _, outcome := range []string{OutcomeFailure, OutcomeSuccess} {
 		ev := Event{

@@ -106,13 +106,18 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondUsernameReservation:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.UsernameReservationActions()) + ")",
 	audit.CondReservedForRequired: "(" + attr(audit.KeyAction) + " IN " + inList(audit.UsernameReservationActions()) + " AND (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
 		" OR " + attr(audit.KeyDenialReason) + " IN " + inList(nameReasons()) + "))",
-	audit.CondNoChangeAllowed:     "(" + attr(audit.KeyAction) + " IN " + inList(audit.NoChangeActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
-	audit.CondSessionAction:       "(" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + ")",
-	audit.CondSessionSucceeded:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
-	audit.CondSessionEnd:          "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + ")",
-	audit.CondSessionEndSucceeded: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
-	audit.CondSessionEndCounted:   "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeSuccess) + ", " + lit(audit.OutcomeFailure) + "))",
-	audit.CondSessionEndFailed:    "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + ")",
+	audit.CondNoChangeAllowed:         "(" + attr(audit.KeyAction) + " IN " + inList(audit.NoChangeActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondSessionAction:           "(" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + ")",
+	audit.CondSessionSucceeded:        "(" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondSessionEnd:              "(" + attr(audit.KeyAction) + " IN " + inList(removalActionsSQL) + ")",
+	audit.CondSessionEndSucceeded:     "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondSessionEndCounted:       "(" + attr(audit.KeyAction) + " IN " + inList(removalActionsSQL) + " AND " + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeSuccess) + ", " + lit(audit.OutcomeFailure) + "))",
+	audit.CondSessionEndFailed:        "(" + attr(audit.KeyAction) + " IN " + inList(removalActionsSQL) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + ")",
+	audit.CondSessionRemovalSucceeded: "(" + attr(audit.KeyAction) + " IN " + inList(removalActionsSQL) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondLookupSucceeded:         "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnUsernameLookup) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondAffectedClaimAllowed:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnUsernameLookup) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND match(" + attr(audit.KeyLookupNamesFound) + ", '^[1-9][0-9]*$')))",
+	audit.CondLogoutSucceeded:         "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnLogout) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondLogoutActorNotHuman:     "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnLogout) + " AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyActorClass) + " != '' AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassHuman)) + ")",
 	// credentials_removed at least 1: a whole number written without a leading zero, 1 or more (ints are stored as text).
 	audit.CondSessionClaimRequired: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND match(" + attr(audit.KeySessionCredentialsRemoved) + ", '^[1-9][0-9]*$'))",
 	audit.CondAffectedUserNamed:    "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonBadCredentials) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + ")",
@@ -207,6 +212,9 @@ func nameReasons() []string {
 	}
 	return out
 }
+
+// removalActionsSQL are the actions that remove the credentials of a sign-in and count them.
+var removalActionsSQL = []string{audit.ActionAuthnSessionEnd, audit.ActionAuthnLogout}
 
 func attr(k string) string { return "LogAttributes[" + lit(k) + "]" }
 

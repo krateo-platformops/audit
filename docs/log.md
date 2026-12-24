@@ -9,6 +9,44 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-23**: v0.31.0 (in preparation, not tagged). Everything is additive:
+  every record valid in v0.30.0 stays valid with the same result.
+  - **A person ends their own access.** `authn.logout` (request writer,
+    `audit.ActionAuthnLogout`, `audit.LogoutActions()`; not one of
+    `audit.SessionActions()`, which all name an affected person). The actor is
+    the person: class human unless the logout was refused (new condition
+    `logout_actor_not_human`). `krateo.audit.affected_user.*`,
+    `krateo.audit.session.signin_blocked` and `krateo.audit.asserted.cause_ref.*`
+    are refused. A success requires `krateo.audit.session.credentials_removed`
+    and `krateo.audit.session.issued_before_time_unix_nano` (required on this
+    action, optional on `authn.session.end`), and writes `krateo.audit.no_change`
+    when nothing was left; a failure (503) may say what went and what is left;
+    a refusal carries `subject_not_a_person` or `session_ended`
+    (`audit.ReasonActions`), not `session_end_not_allowed`. The conditions
+    `session_end`, `session_end_counted` and `session_end_failed` now hold for
+    both actions; `session_removal_succeeded` and `logout_succeeded` are new.
+  - **Which platform names belong to an identity.** `authn.username.lookup`
+    (request writer, `audit.ActionAuthnUsernameLookup`), modelled on
+    `authn.username.check`. New keys `krateo.audit.lookup.identity_claim`
+    (format identity_claim, required with the outcome success) and
+    `krateo.audit.lookup.names_found` (int, 0 or more, required with the
+    outcome success). `krateo.audit.affected_user.claim` may also be written on
+    it, only with the outcome success and `names_found` of at least 1
+    (condition `affected_claim_allowed`). Event fields `LookupIdentityClaim`
+    and `LookupNamesFound`.
+    The claim key sits under `krateo.audit.lookup.`, not `krateo.audit.asserted.`, because an asserted key is never an identity.
+  - **session_ended on snowplow's calls.** `session_ended` is now also allowed
+    on `call`, `call.dryRun`, `export`, `debug.shadowParity`, `restaction` and
+    `authn.logout`, never on `restaction.dryRun`: the token was issued before
+    the moment the person's sign-in was ended. A token that is unreadable,
+    without an issue time, or no credential at all stays
+    `session_credential_missing`.
+  - **Tests and texts.** An unknown comparison source is left out and reported
+    missing. The condition `group_known` does not hold for `group.read`
+    (v0.30.0 behaviour, now written down): a refusal of a read says nothing of
+    the group or the person, so neither is required of it; for the five other
+    group actions it is as before.
+
 - **2026-12-23**: v0.30.0 (in preparation, not tagged). Everything is additive:
   every record valid in v0.29.0 stays valid with the same result (the
   compatibility corpus draws no key and no action of this release).

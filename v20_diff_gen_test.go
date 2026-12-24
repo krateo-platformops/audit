@@ -81,12 +81,15 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	"krateo.audit.compare.at_source", "krateo.audit.compare.in_trail", "krateo.audit.compare.fetched_again", "krateo.audit.compare.still_missing",
 	"krateo.audit.compare.only_in_trail", "krateo.audit.compare.refused", "krateo.audit.compare.unknown_type",
 	// v0.30.0: the decision of an access review.
-	"krateo.audit.review.decision", "krateo.audit.review.decided_by", "krateo.audit.review.subject_kind", "krateo.audit.review.subject_name", "krateo.audit.review.subject_namespace"}
+	"krateo.audit.review.decision", "krateo.audit.review.decided_by", "krateo.audit.review.subject_kind", "krateo.audit.review.subject_name", "krateo.audit.review.subject_namespace",
+	// v0.31.0: which platform names belong to an identity.
+	"krateo.audit.lookup.identity_claim", "krateo.audit.lookup.names_found"}
 
 // diffUsesNewAction reports whether the record is one of the two exchanges,
 // whose success the release makes stricter (the audience, the approver).
 func diffUsesNewAction(action string) bool {
-	return action == "grant.exchange" || action == "token.exchange"
+	return action == "grant.exchange" || action == "token.exchange" ||
+		action == "authn.logout" || action == "authn.username.lookup" // v0.31.0: new actions, written out so the file compiles against older tags
 }
 
 // diffNonCanonicalPath reports whether a path has an empty segment, a `.` or

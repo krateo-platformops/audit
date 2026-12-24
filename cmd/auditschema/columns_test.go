@@ -115,6 +115,9 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeySessionCredentialsRemoved:   attribute.Int64Value(2),
 	audit.KeySessionCredentialsRemaining: attribute.Int64Value(1),
 	audit.KeySessionIssuedBefore:         attribute.Int64Value(1700000000000000000),
+	// which platform names belong to an identity (v0.31.0)
+	audit.KeyLookupIdentityClaim: attribute.StringValue(`["oidc","https://idp.example.com/realms/krateo","00000000-0000-4000-8000-000000000001"]`),
+	audit.KeyLookupNamesFound:    attribute.Int64Value(2),
 	// the nightly comparison (v0.30.0)
 	audit.KeyCompareDay:                 attribute.StringValue("2026-12-22"),
 	audit.KeyCompareFinal:               attribute.BoolValue(false),
@@ -528,6 +531,8 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		}
 		end := drop(setKey(rich, s(audit.KeyAction, audit.ActionAuthnSessionEnd), s(audit.KeyOutcome, audit.OutcomeSuccess)), audit.KeyDenialReason)
 		unblock := setKey(end, s(audit.KeyAction, audit.ActionAuthnSessionUnblock))
+		lookup := setKey(end, s(audit.KeyAction, audit.ActionAuthnUsernameLookup))
+		logout := setKey(end, s(audit.KeyAction, audit.ActionAuthnLogout), s(audit.KeyActorClass, "human"))
 		failed := setKey(end, s(audit.KeyOutcome, audit.OutcomeFailure))
 		endRefused := setKey(end, s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonSessionEndNotAllowed))
 		rows = append(rows,
@@ -550,6 +555,23 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"account_blocked on a token exchange", setKey(endRefused, s(audit.KeyAction, audit.ActionTokenExchange), s(audit.KeyDenialReason, audit.DenialReasonAccountBlocked))},
 			fixtureRow{"account_blocked on an end", setKey(endRefused, s(audit.KeyDenialReason, audit.DenialReasonAccountBlocked))},
 			fixtureRow{"session_end_not_allowed on a call", setKey(endRefused, s(audit.KeyAction, "example.action"))},
+			// v0.31.0: which names belong to an identity.
+			fixtureRow{"a lookup that found names", lookup},
+			fixtureRow{"a lookup, nothing found, a claim", setKey(lookup, attribute.Int64(audit.KeyLookupNamesFound, 0))},
+			fixtureRow{"a lookup, no claim asked", drop(lookup, audit.KeyLookupIdentityClaim)},
+			fixtureRow{"a lookup, no count", drop(lookup, audit.KeyLookupNamesFound)},
+			fixtureRow{"a lookup refused", setKey(lookup, s(audit.KeyOutcome, audit.OutcomeDenied))},
+			// v0.31.0: a person ends their own access.
+			fixtureRow{"a logout that succeeded", logout},
+			fixtureRow{"a logout, no count", drop(logout, audit.KeySessionCredentialsRemoved)},
+			fixtureRow{"a logout, no issued before", drop(logout, audit.KeySessionIssuedBefore)},
+			fixtureRow{"a logout of a service", setKey(logout, s(audit.KeyActorClass, "service"))},
+			fixtureRow{"a logout that failed", setKey(logout, s(audit.KeyOutcome, audit.OutcomeFailure))},
+			fixtureRow{"a logout that failed, of an agent", setKey(logout, s(audit.KeyOutcome, audit.OutcomeFailure), s(audit.KeyActorClass, "agent"))},
+			fixtureRow{"a logout with nothing left, no change", setKey(logout, attribute.Bool(audit.KeyNoChange, true))},
+			fixtureRow{"a logout refused, not a person", setKey(logout, s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyActorClass, "service"), s(audit.KeyDenialReason, audit.DenialReasonSubjectNotAPerson))},
+			fixtureRow{"a logout refused, session ended", setKey(logout, s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonSessionEnded))},
+			fixtureRow{"a logout refused, session_end_not_allowed", setKey(logout, s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonSessionEndNotAllowed))},
 		)
 	}
 	if w == audit.WriterAction {
