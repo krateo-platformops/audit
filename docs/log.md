@@ -57,6 +57,12 @@ timestamp: 2026-12-22T00:00:00Z
     receiver refused in two until one record is left, and counts the records it
     could not send, by reason (`queue_full`, `refused`, `too_large`, `shutdown`),
     in the metric `krateo.audit.queue.not_sent` and in `Queue.NotSent()`.
+    The answer of the receiver is read by the OTLP rules: a network fault and an answer
+    that says to try again are repeated without a limit; every other answer is final and cuts the
+    request in two; an answer that says a request was partly accepted is never repeated or cut (the
+    records it names are counted as refused); an error that says nothing about the receiver is
+    repeated for `WithQueueUnknownLimit` (5 minutes), then cut in two. The wait for room ends with the
+    context of the caller. `Queue` holds its records in memory only.
   - **A record of what could not be sent.** The action `audit.gap` (writers
     request, gateway, action and controller; outcome `failure`; no person, no
     verb and no request keys): `krateo.audit.gap.count`, `first_unix_nano`,
