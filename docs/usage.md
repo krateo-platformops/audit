@@ -1235,6 +1235,8 @@ controller writer emits today stays valid.
   write it, and a later release may require it. In this release it is
   optional: a `membership.join` or `membership.leave` record without it
   conforms, and Emit does not mark an absent group.
+  `membership.leave` and `membership.join` carry `object_ref.uid` when the writer knows it; the check does
+  not demand it.
 - **The format.** A full path: a leading `/`, non-empty segments, no trailing
   `/`, no `//`, valid UTF-8, at most 1000 characters, and no control, format
   (soft hyphen, zero-width, bidirectional and tag characters) or line or
