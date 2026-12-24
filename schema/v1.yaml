@@ -1413,24 +1413,36 @@ standalone_markers:
       reader's cue, on a pam record, that the writer was not declared.
   - id: value_length
     description: >-
-      a value of this record was cut, or an entry of a list left out, because of
-      its size (v0.33.0): every value has a limit (a string 4,096 bytes, an
-      entry of a list 512 bytes, a list 32,768 bytes in all). A string is cut at
-      a character boundary; an entry that is too long is never cut, it is left
-      out. The four access lists (recipients, recipients_before, rules_added,
-      rules_removed) name an entry left out as access_list_entry, with the count
-      of what there really is. Any list of strings has a limit in entries and
-      bytes (the general one is 50 entries and 8,192 bytes, the first entries
-      kept). A record is at most 120,000 bytes: when the values together are
-      still too large, free text is cut first (a string to 1,024 bytes, the
-      largest first), then the lists, then the four access lists; the actor, the
-      action, the verb, the object, the outcome and the person are never cut.
-      Any writer may raise it.
+      a text of this record is still there but was cut because of its size
+      (v0.33.0): details shortened, not a gap. A string above 4,096 bytes is cut
+      at a character boundary (a name is marked name_cut instead). A record is at
+      most 120,000 bytes: when the values together are still too large, free text
+      is cut first (a string to 1,024 bytes, the largest first), then the lists,
+      then the four access lists; the actor, the action, the verb, the object, the
+      outcome and the person are never cut. Any writer may raise it.
+  - id: value_left_out
+    description: >-
+      a value of this record was left out completely, or entries of a list were
+      left out, because of its size (v0.33.0): a gap. A key of a format that is
+      compared as a whole (a claim, a hash, an id, a time) is never cut: over its
+      limit it is not written, and krateo.audit.left_out_bytes has the length of
+      the longest value left out. The steps in the middle of a long chain of
+      delegation, the entries of a list with no rule of its own and what is left
+      when the record is still too large are left out the same way. Any writer
+      may raise it.
+  - id: roles_cut
+    description: >-
+      the groups of a person (user.roles or krateo.audit.impersonated_user.roles)
+      did not all fit (v0.33.0): a gap. A group that is missing from the list
+      says nothing about the person: the count key has the real number. The groups
+      the record names as the basis of an access are kept first.
   - id: name_cut
     description: >-
-      a name in this record (of a person, an object, a host or a group) was longer
-      than 4,096 bytes and was cut (v0.33.0): the name is not complete and is
-      never the name of anybody. The key is present with the beginning of the name.
+      a name in this record (of a person, an object, a host, a group, a namespace
+      or any value that says who acted or on what) was longer than its limit
+      (4,096 bytes, 512 for an entry of a list, 256 for the other values that
+      say who acted or on what) and was cut (v0.33.0): the value is not complete
+      and is never the name of anybody. The key is present with the beginning of it.
   - id: source_ips_cut
     description: >-
       krateo.request.source_ips was cut to its last entries (v0.33.0): at most 32
@@ -1442,7 +1454,9 @@ standalone_markers:
     description: >-
       at least one entry of a list of this record (the recipients before or
       after, the permissions added or removed, v0.33.0) could not be written
-      because it did not fit the list's format. The list holds the entries that
+      because it did not fit the list's format or an entry was above 512 bytes. A
+      list that is above its total limit (32,768 bytes or its number of entries)
+      names value_left_out. The list holds the entries that
       could; the count is the real number, the unrecordable ones included.
       One odd entry never removes the list: anybody could otherwise hide a
       right by adding one odd name.
@@ -1756,6 +1770,66 @@ keys:
       controller: {level: conditional, when: the writer impersonated with groups}
       pam: not_applicable
       identity_provider: not_applicable
+
+  - name: krateo.audit.user.roles_count
+    go: UserRolesCount
+    type: int
+    semconv: none
+    minimum: 1
+    description: >-
+      How many groups the principal in user.name has, the real number. Written
+      only when user.roles holds fewer entries than the principal has (the list
+      is limited to 32,768 bytes, an entry to 512): a count above the length of
+      user.roles says the list is cut. The groups the record names as the
+      basis of an access (the groups among the recipients of a role binding, the
+      group of a membership) are kept first. The record names roles_cut. If the
+      count is larger than the list, the list is not complete: a group missing
+      from it does not mean that the person was not a member.
+    writers:
+      request: optional
+      gateway: optional
+      action: optional
+      controller: optional
+      pam: optional
+      identity_provider: not_applicable
+
+  - name: krateo.audit.impersonated_user.roles_count
+    go: ImpersonatedRolesCount
+    type: int
+    semconv: none
+    minimum: 1
+    description: >-
+      How many groups the writer impersonated, the real number. Written only
+      when krateo.audit.impersonated_user.roles holds fewer entries than there
+      were, as krateo.audit.user.roles_count does for user.roles. If the count
+      is larger than the list, the list is not complete: a group missing from it
+      does not mean that the impersonated person was not a member.
+    writers:
+      request: optional
+      gateway: not_established
+      action: optional
+      controller: optional
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.left_out_bytes
+    go: LeftOutBytes
+    type: int
+    semconv: none
+    minimum: 1
+    description: >-
+      The length in bytes of the longest value that was left out of this record
+      completely because it was too long (the marker value_left_out): a value of
+      a format that is compared as a whole, such as the claim of an identity
+      (krateo.audit.identity.claim, 8,192 bytes at most), is never cut. Written
+      only with the marker.
+    writers:
+      request: optional
+      gateway: optional
+      action: optional
+      controller: optional
+      pam: optional
+      identity_provider: optional
 
   - name: krateo.audit.affected_user.name
     go: AffectedUser
@@ -4201,7 +4275,7 @@ keys:
       by krateo.audit.access.basis): one entry each, `User/<name>`,
       `Group/<name>` or `ServiceAccount/<namespace>/<name>` (format
       access_recipient). The names are identity data. Sorted, each at most once,
-      at most 50: with more, the list is cut and
+      at most 50: with more, the list is cut, the record names value_left_out and
       krateo.audit.access.recipients_count says how many there really are (a
       count above the list's length means: read the binding itself; a person
       can be missing from a cut list). An empty list means the binding has no
@@ -4230,7 +4304,7 @@ keys:
     description: >-
       How many recipients the binding has, the real number: entries that could
       not be recorded and entries beyond the 50 of the list are counted, a
-      repeated entry once. A count above the length of
+      repeated entry once; a list cut at its limit names value_left_out. A count above the length of
       krateo.audit.access.recipients says the list is cut or lacks an entry.
       Written with the list. A list of none has the count 0.
     writers:
@@ -4280,7 +4354,8 @@ keys:
     description: >-
       The real number of recipients before the change, as
       krateo.audit.access.recipients_count counts them. Written with
-      krateo.audit.access.recipients_before.
+      krateo.audit.access.recipients_before. A list cut at its limit names
+      value_left_out.
     writers:
       request: optional
       gateway: not_applicable
@@ -4384,7 +4459,8 @@ keys:
     only_when: access_role_write
     description: >-
       The real number of permissions in krateo.audit.access.rules_added; a
-      count above the list's length says the list is cut or lacks an entry.
+      count above the list's length says the list is cut or lacks an entry. A
+      list cut at its limit names value_left_out.
     writers:
       request: optional
       gateway: not_applicable
@@ -4401,7 +4477,8 @@ keys:
     only_when: access_role_write
     description: >-
       The real number of permissions in krateo.audit.access.rules_removed; a
-      count above the list's length says the list is cut or lacks an entry.
+      count above the list's length says the list is cut or lacks an entry. A
+      list cut at its limit names value_left_out.
     writers:
       request: optional
       gateway: not_applicable

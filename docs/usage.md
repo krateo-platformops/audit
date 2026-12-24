@@ -1573,9 +1573,22 @@ does this for every key, so a key added later is limited as well. An entry of th
 four access lists is at most `audit.MaxAccessEntryBytes` (512) bytes and a list at
 most `audit.MaxAccessListBytes` (32,768) bytes in all: an entry that is too long is
 left out (never cut), counted and named `access_list_entry`, and a list stops at the
-first entry that no longer fits. A writer that cuts a value itself, for a field of its
+first entry that no longer fits or at its number of entries (50 recipients, 200
+permissions): the record then names `value_left_out`, and the count has the real number. A writer that cuts a value itself, for a field of its
 own, cuts at the same place by using these constants. Check reports `too-long` for a
 value above the limits on a record that shows v0.33.0 only.
+
+The groups of a person (`Event.UserRoles`, `Event.ImpersonatedRoles`) have
+`audit.MaxRolesBytes` (32,768) bytes in all and no limit of 50 entries; an entry
+above `audit.MaxAccessEntryBytes` is cut (`name_cut`). When the list does not fit,
+the groups the record names as the basis of an access come first and the key
+`krateo.audit.user.roles_count` (`krateo.audit.impersonated_user.roles_count`) says
+how many groups there are. A step of `Event.Delegation` is cut the same way
+(`name_cut`); a chain of more than `audit.MaxDelegationEntries` steps or
+`audit.MaxDelegationBytes` bytes keeps its first steps and its last one. A value of a
+format that is compared as a whole (a claim, a hash, an id, a time) is never cut: above
+`audit.StringLimit` it is not written and the record names `value_left_out`. The record as a whole is at most
+`audit.MaxRecordBytes` bytes whatever the values are.
 
 ## Adopting v0.32.0: the link between a sign-in's two records
 

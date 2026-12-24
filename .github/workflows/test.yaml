@@ -56,7 +56,8 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Test (race, coverage)
-        run: go test -race -covermode=atomic -coverprofile=coverage.txt ./...
+        # the package needs about 9 minutes with -race; go test's default limit is 10
+        run: go test -race -timeout 30m -covermode=atomic -coverprofile=coverage.txt ./...
       - name: Fail when the generated files were stale
         if: always() && steps.generated.outcome == 'failure'
         run: exit 1
@@ -91,7 +92,8 @@ jobs:
           GOTOOLCHAIN: auto # as above
         run: |
           go vet .
-          go test -race .
+          # the package needs about 9 minutes with -race; go test's default limit is 10
+          go test -race -timeout 30m .
 
   lint-docs:
     uses: krateo-platformops/.github/.github/workflows/lint-docs.yaml@main # floating: 2026-11-30 same org owns the reusable; pinning buys no review gate this org does not already have and costs a PR in every consumer per shared CI fix

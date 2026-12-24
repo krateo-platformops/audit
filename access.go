@@ -98,7 +98,7 @@ var v33SignalKeys = []string{
 	KeyAccessRulesAdded, KeyAccessRulesRemoved, KeyAccessRulesAddedCount, KeyAccessRulesRemovedCount, KeyAccessRuleNamesChanged,
 	KeyApprovalState, KeyAuthenticationTime, KeyAuthenticationStepUp,
 }
-var v33SignalMarkers = []string{"access_role", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", MarkerAccessListEntry, "authentication_methods", MarkerValueLength, MarkerSourceIPsCut, MarkerNameCut}
+var v33SignalMarkers = []string{"access_role", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", MarkerAccessListEntry, "authentication_methods", MarkerValueLength, MarkerSourceIPsCut, MarkerNameCut, MarkerValueLeftOut, MarkerRolesCut}
 
 // v33Signal is the condition v33_signal: the record shows that its writer knows v0.33.0 (or Check is strict).
 func v33Signal(p *record.Record) bool {
@@ -260,7 +260,8 @@ func validAccessPermission(v string) bool {
 type listResult struct {
 	kept  []string
 	count int64
-	lost  bool // an entry did not fit the format and was left out
+	lost  bool // an entry did not fit the format (or was above MaxAccessEntryBytes) and was left out
+	cut   bool // an entry that could be written was not, because of the list's entries or bytes (value_left_out)
 }
 
 // buildAccessList removes the repeats of items, counts them (the real
@@ -289,23 +290,27 @@ func buildAccessList(items []string, valid func(string) bool, max int, wildcardF
 			return strings.Contains(r.kept[i], "*") && !strings.Contains(r.kept[j], "*")
 		})
 	}
+	// The one place that cuts an access list at its total limit (entries, then bytes): limitValues
+	// finds a list that fits, so the marker value_left_out comes from here.
+	before := len(r.kept)
 	if len(r.kept) > max {
 		r.kept = r.kept[:max]
 	}
 	r.kept = fitBytes(r.kept, MaxAccessListBytes)
+	r.cut = len(r.kept) < before
 	return r
 }
 
 // accessAttributes are the keys of the right a write gave (v0.33.0), from the
-// Event, and whether an entry of a list was left out (the marker
-// access_list_entry). It writes nothing for a record that is no write to a
+// Event, whether an entry of a list was left out (the marker access_list_entry) and whether a list
+// was cut at its total limit (the marker value_left_out). It writes nothing for a record that is no write to a
 // role binding or a role. A list the Event leaves nil is not known: no key,
 // and Emit marks it; an empty one is none.
-func accessAttributes(ev Event) (attrs []attribute.KeyValue, entryLost bool) {
+func accessAttributes(ev Event) (attrs []attribute.KeyValue, entryLost, listCut bool) {
 	binding := accessBindingWriteOf(ev.Action, ev.Group, ev.Resource, ev.Verb)
 	role := accessRoleWriteOf(ev.Group, ev.Resource, ev.Verb)
 	if !binding && !role {
-		return nil, false
+		return nil, false, false
 	}
 	str := func(k, v string) { attrs = append(attrs, attribute.String(k, v)) }
 	list := func(k, kc string, items []string, valid func(string) bool, max int, wild bool) {
@@ -315,6 +320,7 @@ func accessAttributes(ev Event) (attrs []attribute.KeyValue, entryLost bool) {
 		r := buildAccessList(items, valid, max, wild)
 		attrs = append(attrs, attribute.StringSlice(k, r.kept), attribute.Int64(kc, r.count))
 		entryLost = entryLost || r.lost
+		listCut = listCut || r.cut
 	}
 	anyAccess := false
 	if binding {
@@ -358,7 +364,7 @@ func accessAttributes(ev Event) (attrs []attribute.KeyValue, entryLost bool) {
 	if anyAccess && slices.Contains(accessBasisValues, ev.AccessBasis) {
 		str(KeyAccessBasis, ev.AccessBasis)
 	}
-	return attrs, entryLost
+	return attrs, entryLost, listCut
 }
 
 // authenticationAttributes are the second-factor keys of v0.33.0 that are not

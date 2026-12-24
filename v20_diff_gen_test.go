@@ -93,6 +93,8 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	"krateo.audit.access.recipients_before_count", "krateo.audit.access.basis", "krateo.audit.access.rules_added", "krateo.audit.access.rules_removed",
 	"krateo.audit.access.rules_added_count", "krateo.audit.access.rules_removed_count", "krateo.audit.access.rule_names_changed",
 	"krateo.audit.authentication.time", "krateo.audit.authentication.step_up", "krateo.audit.approval.state",
+	// v0.33.0-rc.2: how many groups a person has, written only where the list was cut.
+	"krateo.audit.user.roles_count", "krateo.audit.impersonated_user.roles_count", "krateo.audit.left_out_bytes",
 	// v0.32.0: a recording kept in pieces, the replay's check, the source of a step's time and the steps of a grant.
 	"krateo.audit.content.pieces", "krateo.audit.content.head_sha256", "krateo.audit.content.capture_reason", "krateo.audit.content.check",
 	"krateo.audit.content.given_head_sha256", "krateo.audit.time_source", "krateo.audit.grant.scope_name", "krateo.audit.acted_by.name",
@@ -415,7 +417,8 @@ func diffEventUsesV25(w Writer, ev Event) bool {
 const diffLongEntryMark = "~~~~~~~~"
 
 // diffEventLongEntry names the one exception of the size limits (v0.33.0): an entry of a list of
-// strings above 512 bytes is left out now (the fields UserRoles, and Delegation as class:subject).
+// strings above 512 bytes is left out now (the fields UserRoles, and Delegation as class:subject);
+// and a value above 256 bytes in a protected key that is no name.
 // The pool's 1,001-character text is such an entry. No other field is excepted: every other text of the pool
 // is under every limit, and a record that differs for another reason still fails the comparison.
 func diffEventLongEntry(ev Event) bool {
@@ -426,6 +429,16 @@ func diffEventLongEntry(ev Event) bool {
 	}
 	for _, l := range ev.Delegation {
 		if len(string(l.Class))+1+len(l.Subject) > 512 {
+			return true
+		}
+	}
+	// the second named exception (v0.33.0): a value above 256 bytes in a protected key that is no
+	// name (the action, the verb, the outcome, the actor class, the record's own ids and the parts
+	// of the object's reference) is cut now, and a protected value of a format that is compared as a
+	// whole is left out. Written with field names, so this file compiles against older tags.
+	for _, v := range []string{ev.Action, ev.Verb, ev.Outcome, string(ev.ActorClass), ev.RequestID, ev.RecordPhase, ev.Group, ev.Version,
+		ev.Resource, ev.Subresource, ev.Kind, ev.Namespace, ev.ObjectUID, ev.Container} {
+		if len(v) > 256 {
 			return true
 		}
 	}

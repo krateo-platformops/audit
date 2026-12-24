@@ -42,14 +42,15 @@ timestamp: 2026-12-22T00:00:00Z
     limits allow, so a limit that is raised later turns it red.
   - **Every value has a size limit.** A string value is at most
     `audit.MaxValueBytes` (4,096) bytes; a longer one is cut at a character boundary
-    and the record names the new marker `value_length`. The rule is one rule at the
+    and the record names the new marker `value_length` (a text that is still there but cut). The rule is one rule at the
     end of `Emit`, over every key, and it also covers the body. An entry of the four
     access lists is at most `audit.MaxAccessEntryBytes` (512) bytes and a list at
     most `audit.MaxAccessListBytes` (32,768) bytes in all: an entry that is too
     long is left out, counted and named `access_list_entry` (never cut), and a list
-    stops at the first entry that no longer fits, with the count saying how many there
-    are. Any other list of strings has the same two limits per entry and per list, and
-    is marked `value_length`. The writers cut at the same place by using the
+    stops at the first entry that no longer fits or at its number of entries, the record
+    names `value_left_out` and the count says how many there are. Any other list of
+    strings has the same two limits per entry and per list, and is marked
+    `value_left_out`. The writers cut at the same place by using the
     constants. `krateo.request.source_ips` has its own limit
     (`audit.MaxSourceIPs`, 32 entries, and `MaxSourceIPsBytes`, 2,048 bytes): a long
     list keeps its last entries, in order, the last one always, and the record names
@@ -70,6 +71,31 @@ timestamp: 2026-12-22T00:00:00Z
     verb, the object, the outcome and the person are never cut by it. `Check` reports
     a value above the limits (`too-long`) only on a record that shows v0.33.0; a
     record stored before stays valid.
+    The groups of a person (`user.roles`, `krateo.audit.impersonated_user.roles`) have
+    `audit.MaxRolesBytes` (32,768) bytes in all and no limit of 50 entries; an entry
+    above 512 bytes is cut and the record names `name_cut`. When the list does not fit,
+    the groups the record names as the basis of an access (the groups among the
+    recipients of a role binding, the group of a membership) come first, the record
+    names `roles_cut`, and `krateo.audit.user.roles_count`
+    (`krateo.audit.impersonated_user.roles_count`) gives the number of groups; it is
+    written only when the list is shorter than it was. If the count is larger than the
+    list, the list is not complete: a group missing from it does not mean that the
+    person was not a member. `krateo.audit.delegation` has `audit.MaxDelegationEntries`
+    (64) entries and `audit.MaxDelegationBytes` (16,384) bytes; an entry above 512 bytes
+    is cut (`name_cut`), and a chain that does not fit keeps its first entries and its
+    last one (`value_left_out`). A value of a format that is compared as a whole or
+    checked by its form (a claim, a hash, an id, a time; `audit.Formats` says which)
+    is never cut: above its limit (`audit.StringLimit`, 8,192 bytes for a claim, 4,096
+    for the others) the key is not written, the record names `value_left_out` and
+    `krateo.audit.left_out_bytes` has the length. The values that say who acted, for
+    whom, what, on which object or target and with which result are protected: each
+    has a limit of its own (a name 4,096 bytes, any other value
+    `audit.MaxProtectedValueBytes`, 256), and together with the claims they stay below
+    `audit.MaxProtectedBytes` (100,000); a test over the schema proves the sum. So the
+    record is at most `audit.MaxRecordBytes` for every combination of values. What was
+    cut is named: `value_length` and `source_ips_cut` mean details shortened (a text is
+    still there); `name_cut`, `access_list_entry`, `value_left_out` and `roles_cut` mean
+    that something is missing.
   - **Where the object lives.** `krateo.audit.object_ref.scope` (`cluster` or
     `namespaced`; request, controller and action writers). Absent means not
     known, with no marker. `Emit` writes `namespaced` itself when the event has

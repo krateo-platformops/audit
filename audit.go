@@ -206,7 +206,7 @@ type Event struct {
 	// The right a write to a role binding, a cluster role binding, a role or a
 	// cluster role gave (v0.33.0; the request writer and the controller
 	// writer). Emit writes every list the same way for every writer: repeats
-	// removed, sorted, cut (50 recipients, 200 permissions) and counted, an entry
+	// removed, sorted, cut (50 recipients, 200 permissions; the record names value_left_out) and counted, an entry
 	// that does not fit the list's format left out and counted, and the marker
 	// access_list_entry named. The writer hands over the full list, in any
 	// order. A list that is nil is not known (the key is left out and marked);
@@ -952,12 +952,12 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		return timeErr
 	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
-	accessLost := false
+	accessLost, accessCut := false, false
 	if e.writer == "" || e.writer == WriterRequest || e.writer == WriterController {
 		// The right a write to a role binding or a role gave (v0.33.0): the
 		// lists are made here, so that every writer writes them the same way.
 		var extra []attribute.KeyValue
-		extra, accessLost = accessAttributes(ev)
+		extra, accessLost, accessCut = accessAttributes(ev)
 		attrs = append(attrs, extra...)
 	}
 	if e.writer == "" || e.writer == WriterRequest {
@@ -1003,11 +1003,30 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	attrs = withLegacyKeysFor(e.writer, attrs)
 	// Every value has a size limit (v0.33.0): ONE rule over every key, so that a key added later
 	// is limited too. A value that was cut, or an entry that was left out, is marked.
-	cutMarkers := limitValues(attrs)
+	var leftOutBytes int
+	attrs, leftOutBytes = dropLongWhole(attrs)
+	roleTotals := roleCounts(attrs)
+	cutByKey := map[string][]string{}
+	limitValuesBy(attrs, func(k, m string) { cutByKey[k] = append(cutByKey[k], m) })
+	var extraMarkers []string
+	if accessCut {
+		// an access list above its total limit (entries or bytes): the list is made, and cut, in
+		// buildAccessList, so that limitValues finds one that fits
+		extraMarkers = append(extraMarkers, MarkerValueLeftOut)
+	}
+	if leftOutBytes > 0 {
+		// a value of a format that is whole or not at all was too long: left out, never cut
+		extraMarkers = append(extraMarkers, MarkerValueLeftOut)
+		attrs = append(attrs, attribute.Int64(KeyLeftOutBytes, int64(leftOutBytes)))
+	}
 	var refused []string
 	if StrictEmit(e.writer) {
 		attrs, refused = strictAttributes(e.writer, attrs)
+		// a count is written only for a list the writer may write: one the strict step dropped has none
+		roleTotals = rolesStillThere(roleTotals, attrs)
 	}
+	// a marker of a cut stays only for a key the record still has
+	cutMarkers := markersOfKeys(cutByKey, attrs, extraMarkers)
 	body := ev.Message
 	if StrictEmit(e.writer) {
 		body = strictBody(e.writer, attrs)
@@ -1022,8 +1041,24 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		}
 	}
 	// The net under the limits of each value: the whole record fits MaxRecordBytes.
-	if fitRecord(attrs, len(body)) && !slices.Contains(cutMarkers, MarkerValueLength) {
-		cutMarkers = append(cutMarkers, MarkerValueLength)
+	var fitMarkers []string
+	var fitLeftOut int
+	attrs, fitMarkers, fitLeftOut = fitRecord(attrs, len(body))
+	if fitLeftOut > 0 {
+		attrs = setLeftOut(attrs, fitLeftOut)
+	}
+	for _, m := range fitMarkers {
+		if !slices.Contains(cutMarkers, m) {
+			cutMarkers = append(cutMarkers, m)
+		}
+	}
+	// a list of groups that is shorter than it was says how many there are
+	var roleMarkers []string
+	attrs, roleMarkers = withRoleCounts(attrs, roleTotals)
+	for _, m := range roleMarkers {
+		if !slices.Contains(cutMarkers, m) {
+			cutMarkers = append(cutMarkers, m)
+		}
 	}
 	markers := missingMarkers(e.markingWriters(attrs), attrs)
 	for _, m := range cutMarkers {
