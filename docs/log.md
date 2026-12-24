@@ -9,40 +9,44 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
-- **2026-12-24**: v0.32.0, one sign-in, two records: the link between the
-  identity provider's record and authn's. New key
-  `krateo.audit.identity_provider.session_sha256` (format `sha256_hex`): the
-  hash of the provider's session id, never the id, formed by
-  `audit.IdentityProviderSessionHash` so that both writers do it the same way
-  (test vector: `IdentityProviderSessionHash("example-session-id")` is
-  `647036fec4233804e508628db8108f47e818508b2de6b459f56114dccc262c9a`). The
-  hash of no input is refused, and the helper returns "" for no session id.
-  Allowed on the identity_provider writer's `idp.signin`, `idp.signout` and
-  `idp.account.*`, and on the request writer's `authn.login.oidc` and
-  `authn.stepup.oidc` (a verified ID token: `authn.login.oauth` has none and
-  `authn.logout` has no value). `krateo.audit.identity_provider.client_id` is
-  now also the request writer's, on `authn.login.oidc`, `authn.login.oauth`
-  and `authn.stepup.oidc`. Both optional, never marked, refused on every other
-  action; Emit leaves them out there, Check reports them unexpected, and the
-  SQL form counts them. New conditions `idp_link_actions`,
-  `idp_session_link_actions`, `idp_session_actions` and `idp_session_hash_null`;
-  new helpers `SignInLinkActions`, `SignInSessionActions` and
-  `IdentityProviderSessionActions`; new Event field
-  `IdentityProvider.SessionSHA256`. There is no display name of the client: the
-  reader cannot fill it, so it is not in the schema. A page
-  that hides a provider's record for a sign-in authn also recorded matches on
-  the hash AND the same client id within a window, never on the hash alone.
-  Also in v0.32.0: two new actions of the identity_provider writer,
-  `idp.account.provider_linked` and `idp.account.provider_unlinked` (an outside
-  provider linked to an account or unlinked from it). They are account actions
-  (affected user, time of the event, `session_sha256` and `client_id` optional).
-  `krateo.audit.identity_provider.broker` is required on a success of both (new
-  condition `idp_provider_link_succeeded`), and its description now covers both
-  uses. The person's name or id at the outside provider is never written.
-  Also `idp.account.created` (an account came into being through a sign-in or
-  by self-registration; an administrator's creation is `idp.admin.create`, not
-  this): an account action, `broker` optional on it, set only when it came
-  through an outside provider. The closed list then has sixteen actions.
+- **2026-12-24**: v0.32.0, the identity provider's records (writer
+  `identity_provider`) and the link to authn's. Everything is additive.
+  - **One sign-in, two records.** New key
+    `krateo.audit.identity_provider.session_sha256` (format `sha256_hex`): the
+    hash of the provider's session id, never the id, formed by
+    `audit.IdentityProviderSessionHash` so that both writers do it the same way
+    (test vector: `IdentityProviderSessionHash("example-session-id")` is
+    `647036fec4233804e508628db8108f47e818508b2de6b459f56114dccc262c9a`). The
+    hash of no input is refused, and the helper returns "" for no session id.
+    It is allowed on the identity_provider writer's `idp.signin`, `idp.signout`
+    and `idp.account.*`, and on the request writer's `authn.login.oidc` and
+    `authn.stepup.oidc` (a verified ID token: `authn.login.oauth` has none and
+    `authn.logout` has no value). `krateo.audit.identity_provider.client_id` is
+    now also the request writer's, on `authn.login.oidc`, `authn.login.oauth`
+    and `authn.stepup.oidc` (before, it was not for the request writer: a
+    behaviour change). Both keys are optional, never marked and refused on every
+    other action; Emit leaves them out there, Check reports them unexpected, and
+    the SQL form counts them. New conditions `idp_link_actions`,
+    `idp_session_link_actions`, `idp_session_actions` and
+    `idp_session_hash_null`; new helpers `SignInLinkActions`,
+    `SignInSessionActions` and `IdentityProviderSessionActions`; new Event field
+    `IdentityProvider.SessionSHA256`. A view that hides a provider's record for
+    a sign-in authn also recorded matches on the hash AND the same client id
+    within a window of time, never on the hash alone.
+  - **Three new actions of the identity_provider writer**, all account actions
+    (affected user required on a success, time of the event, `session_sha256`
+    and `client_id` optional); the writer's closed list now has sixteen actions.
+    `idp.account.provider_linked` and `idp.account.provider_unlinked`: an outside
+    identity provider was linked to an account, or unlinked from it.
+    `krateo.audit.identity_provider.broker` (the outside provider's alias) is
+    required on a success of both (new condition
+    `idp_provider_link_succeeded`) and its description covers both uses; a
+    failure takes an error code and needs no broker. `idp.account.created`: an
+    account came into being through a sign-in or by self-registration; `broker`
+    is optional on it and set only when it came through an outside provider. An
+    administrator's creation of an account is `idp.admin.create`, not this
+    action. The person's name or id at the outside provider is never written:
+    there is no key for it.
 - **2026-12-23**: v0.32.0, what a `campaign.decide` record says (controller
   writer; no released program writes it yet, so the keys are required at once,
   an exception for this action only; no other action is loosened or
@@ -62,9 +66,8 @@ timestamp: 2026-12-22T00:00:00Z
   `authn.username.lookup`, the caller's mapping does not allow the lookup), and
   `username_check_not_allowed` is now refused on `authn.username.lookup`
   (`bound_reason_off_action`; v0.31.0 had no record that used it there).
-- **2026-12-23**: session recordings kept in pieces (branch
-  `feat/pam-recording-pieces`, based on v0.31.0; the version number is given
-  where it is merged). Everything is additive: a record valid before stays
+- **2026-12-23**: v0.32.0, session recordings kept in pieces (branch
+  `feat/pam-recording-pieces`, based on v0.31.0). Everything is additive: a record valid before stays
   valid with the same result, except a pam.replay, which nothing writes yet
   (coverage.md: not audited): its new keys are required at once.
   - Three keys of the pam writer, on the close record of a recorded stream:
