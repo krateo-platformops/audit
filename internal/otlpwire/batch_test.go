@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -137,6 +138,38 @@ func longVerb(i int) audit.Event {
 	return e
 }
 
+// worstPerson: every text of the Event a megabyte of three-byte characters (or bytes that are no
+// UTF-8: one becomes three), 5,000 groups for the person and for the impersonated person, 40 steps
+// of delegation with a long subject, a claim of 5,000 bytes, and full lists of recipients.
+func worstPerson(i int) audit.Event {
+	e := fullBinding(i)
+	text := strings.Repeat("\u20ac", 1<<18)
+	if i%2 == 1 {
+		text = strings.Repeat("\xff", 1<<20)
+	}
+	rv := reflect.ValueOf(&e).Elem()
+	for k := 0; k < rv.NumField(); k++ {
+		f := rv.Type().Field(k)
+		switch f.Name {
+		case "Action", "Verb", "Outcome", "Group", "Version", "Resource", "DenialReason", "HTTPMethod", "AccessBasis", "AccessRoleKind", "ActorClass", "RecordPhase":
+			continue
+		}
+		if f.Type.Kind() == reflect.String && f.IsExported() {
+			rv.Field(k).SetString(text)
+		}
+	}
+	var groups, steps = []string{}, []audit.Link{}
+	for j := 0; j < 5000; j++ {
+		groups = append(groups, fmt.Sprintf("group-%05d", j))
+	}
+	for j := 0; j < 40; j++ {
+		steps = append(steps, audit.Link{Class: audit.ClassAgent, Subject: text[:5000]})
+	}
+	e.UserRoles, e.ImpersonatedRoles, e.Delegation = groups, groups, steps
+	e.IdentityClaim = `["oidc","https://idp.example.com/` + strings.Repeat("a", 5000) + `","subject"]`
+	return e
+}
+
 func TestExportMaxBatch_FullRecordsFitTheLimit(t *testing.T) {
 	col := &sizeCollector{}
 	srv := httptest.NewServer(col)
@@ -151,14 +184,15 @@ func TestExportMaxBatch_FullRecordsFitTheLimit(t *testing.T) {
 		e.Emit(context.Background(), fullBinding(i))
 		e.Emit(context.Background(), fullRole(i))
 		e.Emit(context.Background(), longVerb(i))
+		e.Emit(context.Background(), worstPerson(i))
 	}
 	if err := lp.Shutdown(context.Background()); err != nil {
 		t.Fatalf("shutdown (flush): %v", err)
 	}
 	col.mu.Lock()
 	defer col.mu.Unlock()
-	if col.records != 3*audit.ExportMaxBatch {
-		t.Fatalf("the collector received %d of %d records", col.records, 3*audit.ExportMaxBatch)
+	if col.records != 4*audit.ExportMaxBatch {
+		t.Fatalf("the collector received %d of %d records", col.records, 4*audit.ExportMaxBatch)
 	}
 	if col.maxCount > audit.ExportMaxBatch {
 		t.Errorf("a request held %d records, more than ExportMaxBatch = %d", col.maxCount, audit.ExportMaxBatch)

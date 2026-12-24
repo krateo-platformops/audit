@@ -529,9 +529,13 @@ func TestDifferential_V0190(t *testing.T) {
 			t.Errorf("%s: %d records here, %d in the file", k, len(g)/8, len(w)/8)
 			continue
 		}
-		n, compared := 0, 0
+		n, compared, longMarks := 0, 0, 0
 		for i := 0; i+8 <= len(w); i += 8 {
-			if g[i:i+8] == "--------" || g[i:i+8] == diffLongEntryMark {
+			if g[i:i+8] == diffLongEntryMark {
+				longMarks++ // a value above its key's limit (v0.33.0): counted apart, below
+				continue
+			}
+			if g[i:i+8] == "--------" {
 				continue // a record that uses a new value or action: outside the differential
 			}
 			compared++
@@ -542,8 +546,11 @@ func TestDifferential_V0190(t *testing.T) {
 		if n > 0 {
 			t.Errorf("%s: %d of %d records differ from v0.19.0", k, n, compared)
 		}
-		if compared < len(w)/8*3/4 {
-			t.Errorf("%s: only %d of %d records compared", k, compared, len(w)/8)
+		// The records with a value above its key's limit are a separate count: they are outside the
+		// comparison by the limits of v0.33.0, so 3/4 is asked of the rest (the old minimum, for the
+		// new values and actions), and an absolute half of the corpus, so a growing exception cannot empty it.
+		if rest := len(w)/8 - longMarks; compared < rest*3/4 || compared < len(w)/8/2 {
+			t.Errorf("%s: only %d of %d records compared (%d outside by a value above its limit)", k, compared, len(w)/8, longMarks)
 		}
 	}
 }

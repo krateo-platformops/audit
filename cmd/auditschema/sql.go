@@ -513,7 +513,17 @@ func valueTooLongSQL() string {
 	}
 	arr := func(k string) string { return "JSONExtract(" + attr(k) + ", 'Array(String)')" }
 	var parts []string
-	parts = append(parts, fmt.Sprintf("arrayExists((k, v) -> NOT has(%s, k) AND length(v) > %d, mapKeys(LogAttributes), mapValues(LogAttributes))", lits(lists), audit.MaxValueBytes))
+	// a key whose limit is above audit.MaxValueBytes (the claims) has its own comparison
+	var wide []string
+	for _, k := range audit.Keys() {
+		if k.Type == audit.TypeString && audit.StringLimit(k.Name) > audit.MaxValueBytes {
+			wide = append(wide, k.Name)
+		}
+	}
+	parts = append(parts, fmt.Sprintf("arrayExists((k, v) -> NOT has(%s, k) AND length(v) > %d, mapKeys(LogAttributes), mapValues(LogAttributes))", lits(append(slices.Clone(lists), wide...)), audit.MaxValueBytes))
+	for _, k := range wide {
+		parts = append(parts, fmt.Sprintf("length(%s) > %d", attr(k), audit.StringLimit(k)))
+	}
 	for _, k := range lists {
 		n, b := audit.ListLimit(k)
 		parts = append(parts, fmt.Sprintf("arrayExists(e -> length(e) > %d, %s)", audit.MaxAccessEntryBytes, arr(k)),
@@ -663,7 +673,7 @@ var (
 		attr(audit.KeyAccessRecipientsBeforeCount) + " != '' OR " + attr(audit.KeyAccessBasis) + " != '' OR " + attr(audit.KeyAccessRulesAdded) + " != '' OR " + attr(audit.KeyAccessRulesRemoved) + " != '' OR " +
 		attr(audit.KeyAccessRulesAddedCount) + " != '' OR " + attr(audit.KeyAccessRulesRemovedCount) + " != '' OR " + attr(audit.KeyAccessRuleNamesChanged) + " != '' OR " + attr(audit.KeyApprovalState) + " != '' OR " +
 		attr(audit.KeyAuthenticationTime) + " != '' OR " + attr(audit.KeyAuthenticationStepUp) + " != '' OR " + marked("access_role") + " OR " + marked("access_recipients") + " OR " + marked("access_recipients_before") +
-		" OR " + marked("access_rules_added") + " OR " + marked("access_rules_removed") + " OR " + marked("access_list_entry") + " OR " + marked("authentication_methods") + " OR " + marked(audit.MarkerValueLength) + " OR " + marked(audit.MarkerSourceIPsCut) + " OR " + marked(audit.MarkerNameCut) + ")"
+		" OR " + marked("access_rules_added") + " OR " + marked("access_rules_removed") + " OR " + marked("access_list_entry") + " OR " + marked("authentication_methods") + " OR " + marked(audit.MarkerValueLength) + " OR " + marked(audit.MarkerSourceIPsCut) + " OR " + marked(audit.MarkerValueLeftOut) + " OR " + marked(audit.MarkerRolesCut) + " OR " + marked(audit.MarkerNameCut) + ")"
 	accessCreatedByUpdateSQL = "(" + accessBindingWriteSQL + " AND " + attr(audit.KeyVerb) + " IN ('update', 'patch') AND " + attr(audit.KeyHTTPStatusCode) + " = '201')"
 	accessAnyKeySQL          = attr(audit.KeyAccessRoleKind) + " != '' OR " + attr(audit.KeyAccessRoleName) + " != '' OR " + attr(audit.KeyAccessRecipients) + " != '' OR " +
 		attr(audit.KeyAccessRecipientsBefore) + " != '' OR " + attr(audit.KeyAccessRulesAdded) + " != '' OR " + attr(audit.KeyAccessRulesRemoved) + " != ''"

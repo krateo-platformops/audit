@@ -361,7 +361,7 @@ func TestLimits_EveryListKeyHasALimit(t *testing.T) {
 			items = append(items, fmt.Sprintf("%s%03d", strings.Repeat("a", 300), i))
 		}
 		entries, bytes := ListLimit(k.Name)
-		if entries <= 0 || bytes <= 0 || entries > 200 || bytes > MaxAccessListBytes {
+		if entries <= 0 || bytes <= 0 || entries > MaxRolesEntries || bytes > MaxAccessListBytes {
 			t.Errorf("%s: limit of %d entries and %d bytes", k.Name, entries, bytes)
 		}
 		if _, own := listLimits[k.Name]; !own && (entries != MaxListEntries || bytes != MaxListBytes) {
@@ -537,12 +537,12 @@ func TestLimits_EverySchemaStringKeyIsLimited(t *testing.T) {
 			continue
 		}
 		n++
-		attrs := []attribute.KeyValue{attribute.String(k.Name, longValue("a", 5000))}
+		attrs := []attribute.KeyValue{attribute.String(k.Name, longValue("a", StringLimit(k.Name)+1000))}
 		markers := limitValues(attrs)
-		if len(attrs[0].Value.AsString()) > MaxValueBytes || len(markers) != 1 {
+		if len(attrs[0].Value.AsString()) > StringLimit(k.Name) || len(markers) != 1 {
 			t.Errorf("%s: %d bytes after the limit, markers %v", k.Name, len(attrs[0].Value.AsString()), markers)
 		}
-		if want := MarkerValueLength; nameKey(k.Name) {
+		if want := MarkerValueLength; cutIsName(k.Name) {
 			if markers[0] != MarkerNameCut {
 				t.Errorf("%s is a name: markers %v", k.Name, markers)
 			}

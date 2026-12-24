@@ -95,6 +95,29 @@ const (
 	// KeyImpersonatedRoles is "krateo.audit.impersonated_user.roles". The groups
 	// the writer impersonated (Kubernetes impersonatedUser.groups).
 	KeyImpersonatedRoles = "krateo.audit.impersonated_user.roles"
+	// KeyUserRolesCount is "krateo.audit.user.roles_count". How many groups the
+	// principal in user.name has, the real number. Written only when user.roles
+	// holds fewer entries than the principal has (the list is limited to 32,768
+	// bytes, an entry to 512): a count above the length of user.roles says the
+	// list is cut. The groups the record names as the basis of an access (the
+	// groups among the recipients of a role binding, the group of a membership)
+	// are kept first. The record names roles_cut. If the count is larger than the
+	// list, the list is not complete: a group missing from it does not mean that
+	// the person was not a member.
+	KeyUserRolesCount = "krateo.audit.user.roles_count"
+	// KeyImpersonatedRolesCount is "krateo.audit.impersonated_user.roles_count".
+	// How many groups the writer impersonated, the real number. Written only when
+	// krateo.audit.impersonated_user.roles holds fewer entries than there were, as
+	// krateo.audit.user.roles_count does for user.roles. If the count is larger
+	// than the list, the list is not complete: a group missing from it does not
+	// mean that the impersonated person was not a member.
+	KeyImpersonatedRolesCount = "krateo.audit.impersonated_user.roles_count"
+	// KeyLeftOutBytes is "krateo.audit.left_out_bytes". The length in bytes of the
+	// longest value that was left out of this record completely because it was too
+	// long (the marker value_left_out): a value of a format that is compared as a
+	// whole, such as the claim of an identity (krateo.audit.identity.claim, 8,192
+	// bytes at most), is never cut. Written only with the marker.
+	KeyLeftOutBytes = "krateo.audit.left_out_bytes"
 	// KeyAffectedUser is "krateo.audit.affected_user.name". The user the action
 	// was done TO, when that is not the actor: separates "done to alice" from
 	// "done by alice". Never equal to user.name, except on membership.join and
@@ -850,23 +873,24 @@ const (
 	// krateo.audit.access.basis): one entry each, `User/<name>`, `Group/<name>` or
 	// `ServiceAccount/<namespace>/<name>` (format access_recipient). The names are
 	// identity data. Sorted, each at most once, at most 50: with more, the list is
-	// cut and krateo.audit.access.recipients_count says how many there really are
-	// (a count above the list's length means: read the binding itself; a person
-	// can be missing from a cut list). An empty list means the binding has no
-	// recipients, never "not known"; not known is the key's absence with the
-	// marker access_recipients. An entry that cannot be recorded is left out of
-	// the list, counted all the same, and the marker access_list_entry says that
-	// at least one entry of a list of this record was left out. Written on the
-	// writes of role bindings and cluster role bindings (create, update, patch,
-	// delete). Whoever searches for a person reads this list and
+	// cut, the record names value_left_out and
+	// krateo.audit.access.recipients_count says how many there really are (a count
+	// above the list's length means: read the binding itself; a person can be
+	// missing from a cut list). An empty list means the binding has no recipients,
+	// never "not known"; not known is the key's absence with the marker
+	// access_recipients. An entry that cannot be recorded is left out of the list,
+	// counted all the same, and the marker access_list_entry says that at least
+	// one entry of a list of this record was left out. Written on the writes of
+	// role bindings and cluster role bindings (create, update, patch, delete).
+	// Whoever searches for a person reads this list and
 	// krateo.audit.access.recipients_before.
 	KeyAccessRecipients = "krateo.audit.access.recipients"
 	// KeyAccessRecipientsCount is "krateo.audit.access.recipients_count". How many
 	// recipients the binding has, the real number: entries that could not be
 	// recorded and entries beyond the 50 of the list are counted, a repeated entry
-	// once. A count above the length of krateo.audit.access.recipients says the
-	// list is cut or lacks an entry. Written with the list. A list of none has the
-	// count 0.
+	// once; a list cut at its limit names value_left_out. A count above the length
+	// of krateo.audit.access.recipients says the list is cut or lacks an entry.
+	// Written with the list. A list of none has the count 0.
 	KeyAccessRecipientsCount = "krateo.audit.access.recipients_count"
 	// KeyAccessRecipientsBefore is "krateo.audit.access.recipients_before". Who
 	// the binding gave its role to before an update or a patch that the API server
@@ -883,7 +907,8 @@ const (
 	// KeyAccessRecipientsBeforeCount is "krateo.audit.access.recipients_before_count".
 	// The real number of recipients before the change, as
 	// krateo.audit.access.recipients_count counts them. Written with
-	// krateo.audit.access.recipients_before.
+	// krateo.audit.access.recipients_before. A list cut at its limit names
+	// value_left_out.
 	KeyAccessRecipientsBeforeCount = "krateo.audit.access.recipients_before_count"
 	// KeyAccessBasis is "krateo.audit.access.basis". Where the values of the
 	// access keys (role, recipients, rules) come from. result: the API server's
@@ -929,11 +954,13 @@ const (
 	KeyAccessRulesRemoved = "krateo.audit.access.rules_removed"
 	// KeyAccessRulesAddedCount is "krateo.audit.access.rules_added_count". The
 	// real number of permissions in krateo.audit.access.rules_added; a count above
-	// the list's length says the list is cut or lacks an entry.
+	// the list's length says the list is cut or lacks an entry. A list cut at its
+	// limit names value_left_out.
 	KeyAccessRulesAddedCount = "krateo.audit.access.rules_added_count"
 	// KeyAccessRulesRemovedCount is "krateo.audit.access.rules_removed_count". The
 	// real number of permissions in krateo.audit.access.rules_removed; a count
-	// above the list's length says the list is cut or lacks an entry.
+	// above the list's length says the list is cut or lacks an entry. A list cut
+	// at its limit names value_left_out.
 	KeyAccessRulesRemovedCount = "krateo.audit.access.rules_removed_count"
 	// KeyAccessRuleNamesChanged is "krateo.audit.access.rule_names_changed". true
 	// when the set of object names some permission of the role is limited to
@@ -3149,7 +3176,7 @@ var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterC
 
 var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondCompareAction, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondReviewDecidedByPerson, CondReviewDecidedByNoPerson, CondPersonNamed, CondReviewPersonUnexpected, CondAccessBindingWrite, CondAccessRoleWrite, CondAccessWrite, CondAccessRoleAllowed, CondAccessBasisNeeded, CondAccessBasisContradictsOutcome, CondObjectScopeContradicts, CondAccessCreatedByUpdate, CondAccessBeforeExpected, CondAccessPersonRecipient, CondAccessRecipientsCountMismatch, CondApprovalStepNoneAllowed, CondAffectedUserRequired, CondV33Signal, CondAccessBindingExpected, CondAccessRoleExpected, CondAccessRulesExpected, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPLinkActions, CondIDPSessionLinkActions, CondIDPSessionActions, CondIDPSessionHashNull, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProviderLinkSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondLookupSucceeded, CondAffectedClaimAllowed, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionRemovalSucceeded, CondLogoutSucceeded, CondLogoutActorNotHuman, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMAuthorisedByGrant, CondPAMReplayListing, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondGrantExpire, CondGrantPersonStep, CondActedByNamed, CondGrantTimesAllowed, CondGrantTimesRequired, CondGrantTimesUnpaired, CondGrantTargetWithoutScope, CondGrantObjectMismatch, CondGrantRequestIDMismatch, CondGrantPhaseMismatch, CondGrantStep, CondPAMReplayAnswered, CondPAMReplayPerson, CondPAMReplayOwnSession, CondPAMCheckContradictsOutcome, CondPAMCheckGiven, CondPAMNullGivenHead, CondPAMStatusExpected, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMCapturePartial, CondPAMCaptureReasoned, CondPAMNotStartedPartial, CondPAMNullHead, CondPAMKeyContradictsPieces, CondPAMInPieces, CondPAMWholeStored, CondPAMObjectStored, CondPAMPiecesAllowed, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
-var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "authentication_methods", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "access_role", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", "stream_id", "grant_id", "content_object_key", "content_hash", "content_head_hash", "grant_scope_name", "refused_value", "writer", "value_length", "name_cut", "source_ips_cut", "access_list_entry", "target"}
+var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "authentication_methods", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "access_role", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", "stream_id", "grant_id", "content_object_key", "content_hash", "content_head_hash", "grant_scope_name", "refused_value", "writer", "value_length", "value_left_out", "roles_cut", "name_cut", "source_ips_cut", "access_list_entry", "target"}
 
 var schemaTarget = TargetRule{
 	Marker: "target",
@@ -3533,6 +3560,93 @@ var schemaKeys = []KeySpec{
 			WriterController:       {Level: LevelConditional, When: "the writer impersonated with groups"},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyUserRolesCount,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(1),
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "How many groups the principal in user.name has, the real number. Written only when user.roles holds fewer entries than the principal has (the list is limited to 32,768 bytes, an entry to 512): a count above the length of user.roles says the list is cut. The groups the record names as the basis of an access (the groups among the recipients of a role binding, the group of a membership) are kept first. The record names roles_cut. If the count is larger than the list, the list is not complete: a group missing from it does not mean that the person was not a member.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelOptional},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelOptional},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyImpersonatedRolesCount,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(1),
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "How many groups the writer impersonated, the real number. Written only when krateo.audit.impersonated_user.roles holds fewer entries than there were, as krateo.audit.user.roles_count does for user.roles. If the count is larger than the list, the list is not complete: a group missing from it does not mean that the impersonated person was not a member.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotEstablished},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyLeftOutBytes,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(1),
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "The length in bytes of the longest value that was left out of this record completely because it was too long (the marker value_left_out): a value of a format that is compared as a whole, such as the claim of an identity (krateo.audit.identity.claim, 8,192 bytes at most), is never cut. Written only with the marker.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelOptional},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelOptional},
+			WriterIdentityProvider: {Level: LevelOptional},
 		},
 	},
 	{
@@ -6193,7 +6307,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       50,
 		EmptyList:      true,
-		Description:    "Who a role binding gives its role to, after the change (or as asked for, by krateo.audit.access.basis): one entry each, `User/<name>`, `Group/<name>` or `ServiceAccount/<namespace>/<name>` (format access_recipient). The names are identity data. Sorted, each at most once, at most 50: with more, the list is cut and krateo.audit.access.recipients_count says how many there really are (a count above the list's length means: read the binding itself; a person can be missing from a cut list). An empty list means the binding has no recipients, never \"not known\"; not known is the key's absence with the marker access_recipients. An entry that cannot be recorded is left out of the list, counted all the same, and the marker access_list_entry says that at least one entry of a list of this record was left out. Written on the writes of role bindings and cluster role bindings (create, update, patch, delete). Whoever searches for a person reads this list and krateo.audit.access.recipients_before.",
+		Description:    "Who a role binding gives its role to, after the change (or as asked for, by krateo.audit.access.basis): one entry each, `User/<name>`, `Group/<name>` or `ServiceAccount/<namespace>/<name>` (format access_recipient). The names are identity data. Sorted, each at most once, at most 50: with more, the list is cut, the record names value_left_out and krateo.audit.access.recipients_count says how many there really are (a count above the list's length means: read the binding itself; a person can be missing from a cut list). An empty list means the binding has no recipients, never \"not known\"; not known is the key's absence with the marker access_recipients. An entry that cannot be recorded is left out of the list, counted all the same, and the marker access_list_entry says that at least one entry of a list of this record was left out. Written on the writes of role bindings and cluster role bindings (create, update, patch, delete). Whoever searches for a person reads this list and krateo.audit.access.recipients_before.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelConditional, When: "a role binding or cluster role binding is written (required, or marked access_recipients)", Check: CondAccessBindingExpected, Markable: true, Format: "access_recipient"},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -6222,7 +6336,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "How many recipients the binding has, the real number: entries that could not be recorded and entries beyond the 50 of the list are counted, a repeated entry once. A count above the length of krateo.audit.access.recipients says the list is cut or lacks an entry. Written with the list. A list of none has the count 0.",
+		Description:    "How many recipients the binding has, the real number: entries that could not be recorded and entries beyond the 50 of the list are counted, a repeated entry once; a list cut at its limit names value_left_out. A count above the length of krateo.audit.access.recipients says the list is cut or lacks an entry. Written with the list. A list of none has the count 0.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -6280,7 +6394,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The real number of recipients before the change, as krateo.audit.access.recipients_count counts them. Written with krateo.audit.access.recipients_before.",
+		Description:    "The real number of recipients before the change, as krateo.audit.access.recipients_count counts them. Written with krateo.audit.access.recipients_before. A list cut at its limit names value_left_out.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -6396,7 +6510,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The real number of permissions in krateo.audit.access.rules_added; a count above the list's length says the list is cut or lacks an entry.",
+		Description:    "The real number of permissions in krateo.audit.access.rules_added; a count above the list's length says the list is cut or lacks an entry. A list cut at its limit names value_left_out.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -6425,7 +6539,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The real number of permissions in krateo.audit.access.rules_removed; a count above the list's length says the list is cut or lacks an entry.",
+		Description:    "The real number of permissions in krateo.audit.access.rules_removed; a count above the list's length says the list is cut or lacks an entry. A list cut at its limit names value_left_out.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
