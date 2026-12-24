@@ -1600,17 +1600,40 @@ processor: `sdklog.NewLoggerProvider(sdklog.WithProcessor(audit.NewQueue(exp)))`
 records in a queue limited by number and by bytes (`WithQueueLimits`, 64 MiB and 100,000 by
 default); when the queue is full `Emit` waits up to `WithQueueWait` (2 s) for room, and a record
 that still does not fit is counted. The wait is in the goroutine that calls `Emit`, so a request
-handler that emits waits too, and the wait does not watch the context of the call; `WithQueueWait(0)`
-turns it off (`Emit` returns at once and the record is counted). The byte limit counts the estimated
-size of what a record holds (keys, values and body), not the memory Go uses for it, and the encoding
-of one request is held on top of it. A request has at most `audit.QueueMaxRecords` (512) records
-and `audit.QueueMaxRequestBytes` (7.5 MiB) encoded bytes. An error of the exporter that says that
-the receiver did not see the request (a refused connection, a reset, no endpoint, a timeout, 429,
-502, 503, 504) is repeated, with a growing wait, until the request is sent; an error that says that
-the receiver looked at it and refused it (`audit.IsFinalRefusal`: a 4xx status other than 408 and
-429, or a body above the limit of the exporter) cuts the request in two and sends the parts, so
-that one refused record does not take the others with it; a record that is refused on its own is
-counted. `Queue.NotSent()` is the number counted, and the metric `krateo.audit.queue.not_sent` counts the
+handler that emits waits too; it ends when the context of the call ends (the record is then counted
+as not sent), and `WithQueueWait(0)` turns it off (`Emit` returns at once and the record is
+counted). The byte limit counts the estimated size of what a record holds (keys, values and body),
+not the memory Go uses for it, and the encoding of one request is held on top of it. A request has
+at most `audit.QueueMaxRecords` (512) records and `audit.QueueMaxRequestBytes` (7.5 MiB) encoded
+bytes.
+
+What the queue does with the answer of the receiver follows the OTLP specification:
+
+- A network fault (a refused connection, a reset, no endpoint, a timeout) and an answer that says to
+  try again are repeated, with a growing wait, without a limit. Over HTTP those are 429, 502, 503 and
+  504 (408 too); over gRPC `Canceled`, `DeadlineExceeded`, `Aborted`, `OutOfRange`, `Unavailable` and
+  `DataLoss`, and `ResourceExhausted` only when the answer carries `RetryInfo`.
+- Every other answer is final (`audit.IsFinalRefusal`): over HTTP every other status (500 and 501
+  too), over gRPC every other code (`ResourceExhausted` for the size of the message is a final answer
+  for size), a request above the size the exporter takes, and an error while encoding. The request is
+  cut in two and the parts are sent, so that one refused record does not take the others with it; a
+  record that is refused on its own is counted.
+- An answer that says a request was partly accepted (HTTP 200 or gRPC OK with `partial_success`) is
+  never repeated and never cut: the records the receiver names as rejected are counted as refused (at
+  most the size of the request), and the request is released. A message with no rejected record
+  counts nothing. A 2xx whose answer cannot be read means that the receiver took the request: it is
+  not repeated.
+- An error that says nothing about what the receiver did is repeated, but only for
+  `WithQueueUnknownLimit` (5 minutes by default); after that the request is cut in two and counted, so
+  that one record cannot block the queue.
+
+The exporter repeats a request by itself before it gives the queue an error (`otlploghttp` by default,
+with a first pause of 5 s, inside the 30 s of one try). Switch that off, so that the queue is the one
+that repeats: `otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false})`, and the same for
+`otlploggrpc` (`otlploggrpc.WithRetry(otlploggrpc.RetryConfig{Enabled: false})`). The queue classifies
+the errors with the exporter's own repeats on and off.
+
+`Queue.NotSent()` is the number counted, and the metric `krateo.audit.queue.not_sent` counts the
 same by `reason` (`queue_full`, `refused`, `too_large` or `shutdown`, and nothing else).
 `WithQueueGapReporter` is called, with no lock held, once there is room again, with a `Gap` (the
 number, the time of the first and of the last record, the reason, the writer): pass it to
@@ -1619,9 +1642,12 @@ says how many records could not be sent, since when and why (`krateo.audit.gap.c
 `.first_unix_nano`, `.last_unix_nano`, `.reason`); it has the outcome `failure`, names no person and
 no request, and holds nothing of the records it counts. There is one record per reason, and what is
 counted in between is added up (`WithQueueGapInterval`, one minute by default). The call is made
-with a context that lets the queue take that record when it is full. `Shutdown` sends what is in the queue until its context
-ends and counts the rest: pass it a context with a deadline shorter than the grace period of the
-pod (`terminationGracePeriodSeconds`), or the process is stopped before the queue has given up.
+with a context that lets the queue take that record when it is full. One queue can serve two writers
+(for example the request and the controller writer of one process): the record of a gap is written by
+the writer the reporter uses, and it counts the whole queue, not one writer. `Shutdown` sends what is
+in the queue until its context ends and counts the rest: pass it a context with a deadline shorter
+than the grace period of the pod (`terminationGracePeriodSeconds`), or the process is stopped before
+the queue has given up.
 
 ## Adopting v0.34.0: from a person to a group
 

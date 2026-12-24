@@ -7,12 +7,8 @@ package audit
 
 import (
 	"context"
-	"errors"
 	"log/slog"
-	"regexp"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -32,6 +28,9 @@ const (
 	// QueueDefaultBytes and QueueDefaultRecords bound what waits in the queue and what is being sent.
 	QueueDefaultBytes   = 64 << 20
 	QueueDefaultRecords = 100000
+	// QueueDefaultUnknownLimit is how long a request is repeated after an error that says nothing about
+	// what the receiver did (see WithQueueUnknownLimit) before it is cut in two and counted.
+	QueueDefaultUnknownLimit = 5 * time.Minute
 	// QueueDefaultWait is how long a caller of OnEmit waits for room before the record is counted as not sent.
 	QueueDefaultWait = 2 * time.Second
 )
@@ -61,7 +60,8 @@ type queueOptions struct {
 	backoffMin           time.Duration
 	backoffMax           time.Duration
 	exportTimeout        time.Duration
-	final                func(error) bool
+	final                func(error) bool // nil: the answers of the receiver are classified by classifyAnswer alone
+	unknownLimit         time.Duration
 	onGap                func(context.Context, Gap)
 	writer               Writer
 	gapInterval          time.Duration
@@ -78,7 +78,7 @@ func WithQueueLimits(maxBytes, maxRecords int) QueueOption {
 }
 
 // WithQueueWait sets how long a record waits for room (default QueueDefaultWait). The wait is in the
-// goroutine that calls Emit and does not watch the context; 0 turns it off.
+// goroutine that calls Emit and ends when the context of the call ends; 0 turns it off.
 func WithQueueWait(d time.Duration) QueueOption { return func(o *queueOptions) { o.wait = d } }
 
 // WithQueueRequest sets the most records and the most encoded bytes of one request.
@@ -97,11 +97,21 @@ func WithQueueExportTimeout(d time.Duration) QueueOption {
 	return func(o *queueOptions) { o.exportTimeout = d }
 }
 
-// WithQueueFinalError decides which error of the exporter is final: the receiver looked at the request
-// and refused it, so sending it again would be refused again. Every other error is repeated. The
-// default is IsFinalRefusal.
+// WithQueueFinalError names errors of the exporter that are final in addition to those the queue
+// recognises (see IsFinalRefusal): the receiver looked at the request and refused it, so sending it
+// again would be refused again. It can only add: an answer that says "partly accepted" or "taken" is
+// never made final by it.
 func WithQueueFinalError(f func(error) bool) QueueOption {
 	return func(o *queueOptions) { o.final = f }
+}
+
+// WithQueueUnknownLimit sets how long a request is repeated after an error that is neither a network
+// fault (a refused connection, a reset, no endpoint, a timeout) nor an answer of the receiver
+// (default QueueDefaultUnknownLimit, 5 minutes): after that time it is cut in two, as a refused request
+// is, so that one record cannot block the queue. Network faults and the answers that say "try again"
+// are repeated without a limit. 0 or less: the default.
+func WithQueueUnknownLimit(d time.Duration) QueueOption {
+	return func(o *queueOptions) { o.unknownLimit = d }
 }
 
 // WithQueueGapReporter sets what is called, outside every lock, with the Gap of what the queue could
@@ -173,10 +183,13 @@ func NewQueue(exp sdklog.Exporter, opts ...QueueOption) *Queue {
 		maxBytes: QueueDefaultBytes, maxRecords: QueueDefaultRecords, wait: QueueDefaultWait,
 		batchRecords: QueueMaxRecords, requestBytes: QueueMaxRequestBytes,
 		backoffMin: 200 * time.Millisecond, backoffMax: 5 * time.Second, exportTimeout: 30 * time.Second,
-		final: IsFinalRefusal, gapInterval: time.Minute,
+		unknownLimit: QueueDefaultUnknownLimit, gapInterval: time.Minute,
 	}
 	for _, f := range opts {
 		f(&o)
+	}
+	if o.unknownLimit <= 0 {
+		o.unknownLimit = QueueDefaultUnknownLimit
 	}
 	q := &Queue{exp: exp, o: o, done: make(chan struct{})}
 	q.cond = sync.NewCond(&q.mu)
@@ -254,8 +267,9 @@ func (q *Queue) notSentLocked(n int, t time.Time, reason string) {
 	q.cond.Broadcast()
 }
 
-// OnEmit puts the record into the queue. When the queue is full it waits up to the wait of the queue
-// for room; a record that still does not fit is counted as not sent and reported later as a Gap.
+// OnEmit puts the record into the queue. When the queue is full it waits, in the goroutine of the
+// caller, up to the wait of the queue or until ctx ends for room; a record that still does not fit is
+// counted as not sent and reported later as a Gap.
 func (q *Queue) OnEmit(ctx context.Context, r *sdklog.Record) error {
 	size := recordBytes(r)
 	bypass, _ := ctx.Value(gapKeyType{}).(bool)
@@ -268,9 +282,12 @@ func (q *Queue) OnEmit(ctx context.Context, r *sdklog.Record) error {
 	if !bypass && q.fullLocked(size) {
 		deadline := time.Now().Add(q.o.wait)
 		timer := time.AfterFunc(q.o.wait, func() { q.mu.Lock(); q.cond.Broadcast(); q.mu.Unlock() })
-		for q.fullLocked(size) && !q.closed && time.Now().Before(deadline) {
+		// the wait ends when the context of the caller ends: the record is then counted as not sent
+		stop := context.AfterFunc(ctx, func() { q.mu.Lock(); q.cond.Broadcast(); q.mu.Unlock() })
+		for q.fullLocked(size) && !q.closed && time.Now().Before(deadline) && ctx.Err() == nil {
 			q.cond.Wait()
 		}
+		stop()
 		timer.Stop()
 		if q.closed || q.fullLocked(size) {
 			reason := GapQueueFull
@@ -392,30 +409,66 @@ func (q *Queue) export(batch []queued) error {
 }
 
 // send resolves a request: it is sent, or repeated until it is, or (the receiver refused it) cut in
-// two so that one refused record does not take the others with it, or counted as not sent.
-func (q *Queue) send(batch []queued) {
+// two so that one refused record does not take the others with it, or counted as not sent. An answer
+// that says "partly accepted" is never repeated and never cut (see classifyAnswer).
+func (q *Queue) send(batch []queued) { q.sendFrom(batch, false) }
+
+// sendFrom is send; late says that a request this one was cut from already passed the limit for
+// answers that say nothing: its parts get one more try and are then cut again, so that the time spent
+// on a request that is never taken is bounded.
+func (q *Queue) sendFrom(batch []queued, late bool) {
 	backoff := q.o.backoffMin
+	var unknownSince time.Time
 	for {
 		err := q.export(batch)
 		if err == nil {
 			q.release(batch)
 			return
 		}
-		if q.o.final(err) {
+		a := classifyAnswer(err)
+		if (a.kind == answerRepeat || a.kind == answerUnknown) && q.o.final != nil && q.o.final(err) {
+			a = answer{kind: answerFinal, size: refusedForSize(err)}
+		}
+		switch a.kind {
+		case answerTaken:
+			// the receiver took the request, the answer was not readable: sent, never repeated
+			q.release(batch)
+			return
+		case answerPartial:
+			// the receiver took the request and refused the number of records it names: those are counted,
+			// the request is released, never repeated and never cut
+			q.mu.Lock()
+			for i := int64(0); i < a.rejected && i < int64(len(batch)); i++ {
+				q.notSentLocked(1, batch[i].rec.Timestamp(), GapRefused)
+			}
+			q.mu.Unlock()
+			q.release(batch)
+			return
+		case answerUnknown:
+			if unknownSince.IsZero() {
+				unknownSince = time.Now()
+			}
+			if late || time.Since(unknownSince) >= q.o.unknownLimit {
+				a = answer{kind: answerFinal, unknownLimit: true}
+			}
+		default:
+			unknownSince = time.Time{}
+		}
+		if a.kind == answerFinal {
 			if len(batch) > 1 {
 				mid := len(batch) / 2
-				q.send(batch[:mid])
-				q.send(batch[mid:])
+				q.sendFrom(batch[:mid], late || a.unknownLimit)
+				q.sendFrom(batch[mid:], late || a.unknownLimit)
 				return
 			}
 			reason := GapRefused
-			if refusedForSize(err) {
+			if a.size {
 				reason = GapTooLarge
 			}
 			q.dropBatch(batch, reason)
 			return
 		}
-		// repeatable: a refused connection, a reset, no endpoint, a timeout, 429, 502, 503, 504
+		// repeatable: a network fault, or an answer that says to try again, or one that says nothing
 		q.mu.Lock()
 		stop := q.abort
 		q.mu.Unlock()
@@ -480,42 +533,4 @@ func (q *Queue) Shutdown(ctx context.Context) error {
 		l.Warn("audit queue: records could not be sent before shutdown", "count", n, "reason", GapShutdown, "metric", MetricQueueNotSent)
 	}
 	return q.exp.Shutdown(ctx)
-}
-
-// refusedForSize reports whether a final refusal was for the size of the request.
-func refusedForSize(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "request body too large") || strings.Contains(msg, " 413 ")
-}
-
-var finalStatus = regexp.MustCompile(`failed to send logs to \S+: (\d{3}) `)
-
-// IsFinalRefusal reports whether err says that the receiver looked at the request and refused it:
-// an HTTP status of 400 to 499 other than 408 and 429, or a body above the size the exporter takes.
-// A refused connection, a reset, a missing endpoint, a timeout and the statuses 408, 429, 502, 503
-// and 504 are not final: the receiver did not see the request, or says to try again.
-func IsFinalRefusal(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	if strings.Contains(msg, "request body too large") {
-		return true
-	}
-	// every error of a joined error is looked at; one repeatable answer makes the request repeatable
-	var final bool
-	for _, line := range strings.Split(msg, "\n") {
-		m := finalStatus.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		code, _ := strconv.Atoi(m[1])
-		if code >= 400 && code < 500 && code != 408 && code != 429 {
-			final = true
-		}
-	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return false
-	}
-	return final
 }
