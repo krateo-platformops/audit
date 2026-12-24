@@ -1191,7 +1191,7 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		markers = insertMarker(markers, "affected_user_uid")
 	}
 	if e.writer == WriterController && ev.Action == ActionMembershipLeave && ev.ActedByName == "" && MarkerAllowed("acted_by_name", e.writer) {
-		// Who caused a membership to end is often unknown today (v0.34.0): the gap is
+		// Who caused a membership to end can be unknown (v0.34.0): the gap is
 		// named, never filled with the person who invited them.
 		markers = insertMarker(markers, "acted_by_name")
 	}

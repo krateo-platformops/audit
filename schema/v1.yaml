@@ -1611,7 +1611,7 @@ standalone_markers:
     only: [controller]
     description: >-
       the controller wrote a membership.leave and does not know who caused it
-      (v0.34.0): krateo.audit.acted_by.name is absent. Often unknown today.
+      (v0.34.0): krateo.audit.acted_by.name is absent. It can be unknown.
       Never the person who invited them. The key has no marker of its own, because
       the grant steps require it.
   - id: access_list_entry

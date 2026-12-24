@@ -333,13 +333,13 @@ func TestQueue_NoGapIsReportedAfterShutdownBegins(t *testing.T) {
 		return nil
 	}}
 	s := newQSetup(t, exp, WithQueueGapInterval(time.Hour), WithQueueBackoff(time.Millisecond, 5*time.Millisecond))
-	s.send(0, 1, 10) // refused: the first loss of a reason is reported at once
+	s.send(0, 1, 10) // refused: the first count of a reason is reported at once
 	deadline := time.Now().Add(10 * time.Second)
 	for s.reported() < 1 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if got := s.reported(); got != 1 {
-		t.Fatalf("%d records reported before the second loss, want 1", got)
+		t.Fatalf("%d records reported before the second count, want 1", got)
 	}
 	s.send(1, 2, 10) // refused: the next report of this reason is an hour away
 	answerFlush(t, s)
