@@ -50,7 +50,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPAMRefusedBeforeStream:      "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.RefusalsBeforeAStream()) + ")",
 	audit.CondPAMAnswered:                 pamAnsweredSQL,
 	audit.CondPAMRecordedStream:           pamRecordedStreamSQL,
-	audit.CondPAMGrantExpected:            "(" + pamAnsweredSQL + " AND " + attr(audit.KeyAction) + " NOT IN " + inList([]string{audit.ActionPAMReplay, audit.ActionPAMReplayList}) + ")",
+	audit.CondPAMAuthorisedByGrant:        "(" + pamAnsweredSQL + " AND " + attr(audit.KeyAction) + " NOT IN " + inList([]string{audit.ActionPAMReplay, audit.ActionPAMReplayList}) + ")",
 	audit.CondPAMReplayListing:            "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplayList) + ")",
 	audit.CondMembershipChange:            "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + ")",
 	audit.CondGroupAction:                 "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + ")",

@@ -139,7 +139,7 @@ timestamp: 2026-12-22T00:00:00Z
     listing; on a served replay it is present exactly when the object key is
     the prefix form, on a failed one it may be there and never must)
     join the pam conditions, so the schema now evaluates
-    the forty-one conditions of pam;
+    the forty-three conditions of pam;
     `krateo.audit.affected_user.name` valid for the pam writer on a pam.replay
     that succeeded (required) or failed (optional); the session id also on a
     failed replay and on `replay_own_session`; the status code is no longer
@@ -150,7 +150,7 @@ timestamp: 2026-12-22T00:00:00Z
   - `krateo.audit.pam.grant_id` is no longer required on a `pam.replay` or a
     `pam.replay.list`, and an answered one is not marked incomplete for it:
     whoever replays comes with a token of its own audience and a group, never
-    with a grant (new condition `pam_grant_expected`; pam.request and pam.stream
+    with a grant (new condition `pam_authorised_by_grant`; pam.request and pam.stream
     still need it). A `pam.replay` may still carry a grant, as every version
     allowed; a `pam.replay.list` (new in this version) never does, and Check
     reports it unexpected (new condition `pam_replay_listing`).
