@@ -709,11 +709,14 @@ const (
 	// a reader tells an entry that holds a network by the `/`.
 	// krateo.request.client_address stays ONE exact address: a network is refused
 	// there (canonical_ip_address). The gateway (v0.34.0), when the chain of
-	// forwarded addresses was longer than it records and was left out whole (a cut
-	// chain would end in a wrong address), omits the key and marks source_ips in
-	// krateo.audit.incomplete; it never writes the last hop alone, which would
-	// read as "no chain, this is the sender". A gateway record with neither the
-	// key nor the mark is still missing the key.
+	// forwarded addresses was longer than it records and was left out of the
+	// record (a cut chain would end in a wrong address), marks source_ips in
+	// krateo.audit.incomplete and may write the key with the last hop alone: with
+	// the mark that entry is the peer the gateway saw, and the rest of the chain
+	// is missing, not empty. Check answers that pair with incomplete, as for the
+	// mark without the key. Without the mark a last hop alone reads as "no chain,
+	// this is the sender". A gateway record with neither the key nor the mark is
+	// still missing the key.
 	KeySourceIPs = "krateo.request.source_ips"
 	// KeyClientAddress is "krateo.request.client_address". The address of the
 	// client that made the request, as established by a trusted edge in front of
@@ -5751,7 +5754,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "Kubernetes sourceIPs: forwarded entries, then the TCP peer. Only the last entry is established by the writer, and it is the peer the writer saw, which may be a proxy or a load balancer, not the client. The earlier entries are claims made by whoever forwarded the request. For the address of the client, see krateo.request.client_address. From the collector otel-collector-daemonset 0.1.59 (v0.27.0) a visitor's address is shortened, except for sign-ins, refusals and administrators' actions: an entry may then be a NETWORK, such as 203.0.113.0/24 or 2001:db8:1::/48, and not an exact address. A network says that the request came from somewhere in it, never from which address: it is not the client's address and must not be read as one. An entry is an address or a network in canonical form (format ip_address_or_network, no host bits set); the schema attaches no format to the key for the request, gateway and action writers, so any text they already wrote stays valid, and a reader tells an entry that holds a network by the `/`. krateo.request.client_address stays ONE exact address: a network is refused there (canonical_ip_address). The gateway (v0.34.0), when the chain of forwarded addresses was longer than it records and was left out whole (a cut chain would end in a wrong address), omits the key and marks source_ips in krateo.audit.incomplete; it never writes the last hop alone, which would read as \"no chain, this is the sender\". A gateway record with neither the key nor the mark is still missing the key.",
+		Description:    "Kubernetes sourceIPs: forwarded entries, then the TCP peer. Only the last entry is established by the writer, and it is the peer the writer saw, which may be a proxy or a load balancer, not the client. The earlier entries are claims made by whoever forwarded the request. For the address of the client, see krateo.request.client_address. From the collector otel-collector-daemonset 0.1.59 (v0.27.0) a visitor's address is shortened, except for sign-ins, refusals and administrators' actions: an entry may then be a NETWORK, such as 203.0.113.0/24 or 2001:db8:1::/48, and not an exact address. A network says that the request came from somewhere in it, never from which address: it is not the client's address and must not be read as one. An entry is an address or a network in canonical form (format ip_address_or_network, no host bits set); the schema attaches no format to the key for the request, gateway and action writers, so any text they already wrote stays valid, and a reader tells an entry that holds a network by the `/`. krateo.request.client_address stays ONE exact address: a network is refused there (canonical_ip_address). The gateway (v0.34.0), when the chain of forwarded addresses was longer than it records and was left out of the record (a cut chain would end in a wrong address), marks source_ips in krateo.audit.incomplete and may write the key with the last hop alone: with the mark that entry is the peer the gateway saw, and the rest of the chain is missing, not empty. Check answers that pair with incomplete, as for the mark without the key. Without the mark a last hop alone reads as \"no chain, this is the sender\". A gateway record with neither the key nor the mark is still missing the key.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, NotWhen: CondRepeated},
 			WriterGateway:          {Level: LevelRequired, Markable: true, NotWhen: CondAuditGap},
