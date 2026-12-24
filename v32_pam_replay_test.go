@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,7 +19,6 @@ func replayList() []attribute.KeyValue {
 	return append(pamBase(ActionPAMReplayList, RecordPhaseRequest, "list", "GET"),
 		attribute.String(KeyURLPath, "/sessions/replay"),
 		attribute.Int64(KeyDurationMS, 5),
-		attribute.String(KeyPAMGrantID, "grant-0001"),
 	)
 }
 
@@ -322,6 +322,42 @@ func TestReplay_PiecesAndTheKeyForm(t *testing.T) {
 	for _, w := range []Writer{WriterRequest, WriterGateway, WriterAction, WriterController} {
 		if got := Check(w, with(baseRecord(w), pcs)); len(got) == 0 {
 			t.Errorf("%s accepted content.pieces", w)
+		}
+	}
+}
+
+// v0.32.0: whoever replays comes with a token of its own audience and a group,
+// never with a grant, so an answered replay or listing is not marked incomplete
+// for the grant. A replay may still carry one (every version allowed it); a
+// listing never does. A stream and a request still need it.
+func TestReplay_NoGrantIsNotAGap(t *testing.T) {
+	missing := Violation{Key: KeyPAMGrantID, Reason: ReasonMissing}
+	unexpected := Violation{Key: KeyPAMGrantID, Reason: ReasonUnexpected}
+	grant := attribute.String(KeyPAMGrantID, "grant-0001")
+	for name, rec := range map[string][]attribute.KeyValue{
+		"a replay":             pamReplayRecord(),
+		"a replay that failed": replayFailed(ContentCheckBroken, 502),
+		"a listing":            replayList(),
+	} {
+		got := Check(WriterPAM, rec)
+		if len(got) != 0 || slices.Contains(got, missing) {
+			t.Errorf("%s without a grant: %v", name, got)
+		}
+		if slices.Contains(RequiredKeys(WriterPAM, rec), KeyPAMGrantID) {
+			t.Errorf("%s: the grant is required", name)
+		}
+	}
+	// a replay may carry one; a listing may not
+	if got := Check(WriterPAM, with(pamReplayRecord(), grant)); len(got) != 0 {
+		t.Errorf("a replay with a grant: %v", got)
+	}
+	if got := Check(WriterPAM, with(replayList(), grant)); !slices.Contains(got, unexpected) {
+		t.Errorf("a listing with a grant: %v", got)
+	}
+	// the other pam records still need it
+	for name, rec := range map[string][]attribute.KeyValue{"a request": pamRequestRecord(), "a stream": pamStreamClose()} {
+		if got := Check(WriterPAM, without(rec, KeyPAMGrantID)); !slices.Contains(got, missing) {
+			t.Errorf("%s without a grant: %v", name, got)
 		}
 	}
 }

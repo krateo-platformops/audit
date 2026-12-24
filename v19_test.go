@@ -95,7 +95,6 @@ func pamReplayRecord() []attribute.KeyValue {
 		attribute.String(KeyContentGivenHeadSHA256, replayGivenHead),
 		attribute.String(KeyAffectedUser, "bob"),
 		attribute.Int64(KeyDurationMS, 8),
-		attribute.String(KeyPAMGrantID, "grant-0001"),
 	)
 }
 

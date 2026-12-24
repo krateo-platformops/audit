@@ -147,6 +147,13 @@ timestamp: 2026-12-22T00:00:00Z
     `pam_replay_person`, `pam_replay_own_session`,
     `pam_check_contradicts_outcome`, `pam_status_expected`. `Event.Content`
     gains `Check`.
+  - `krateo.audit.pam.grant_id` is no longer required on a `pam.replay` or a
+    `pam.replay.list`, and an answered one is not marked incomplete for it:
+    whoever replays comes with a token of its own audience and a group, never
+    with a grant (new condition `pam_grant_expected`; pam.request and pam.stream
+    still need it). A `pam.replay` may still carry a grant, as every version
+    allowed; a `pam.replay.list` (new in this version) never does, and Check
+    reports it unexpected (new condition `pam_replay_listing`).
   - The command line stays out of every record; a test emits an exec whose
     command appears in the request URI and the path and finds it nowhere.
 - **2026-12-23**: v0.31.0 (in preparation, not tagged). Everything is additive:

@@ -531,6 +531,10 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return refusedBeforeStream(present), true
 	case CondPAMAnswered:
 		return answered(present), true
+	case CondPAMGrantExpected:
+		return answered(present) && !actionIs(present, ActionPAMReplay, ActionPAMReplayList), true
+	case CondPAMReplayListing:
+		return actionIs(present, ActionPAMReplayList), true
 	case CondPAMRecordedStream:
 		return recordedStream(present), true
 	case CondPAMServedReplay:

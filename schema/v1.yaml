@@ -725,6 +725,12 @@ conditions:
   - id: pam_answered
     go: CondPAMAnswered
     description: "krateo.audit.outcome is success or failure: the proxy forwarded the request or failed in it, and answered a status (a denied record is the proxy's own refusal and carries none)."
+  - id: pam_grant_expected
+    go: CondPAMGrantExpected
+    description: "pam_answered, and krateo.action is neither pam.replay nor pam.replay.list: the identity came with a grant that authorised the call. Whoever replays comes with a token of its own audience and a group, never with a grant, so an answered replay or listing is not marked incomplete for the grant (v0.32.0)."
+  - id: pam_replay_listing
+    go: CondPAMReplayListing
+    description: "krateo.action is pam.replay.list: a listing of the recordings never names a grant (v0.32.0)."
   - id: pam_recorded_stream
     go: CondPAMRecordedStream
     description: "krateo.audit.record_phase is close, krateo.audit.object_ref.subresource is exec, attach or portforward, and the record is answered (pam_answered): the close record of a stream the proxy recorded (a watch is no such stream, and a denied record closes nothing)."
@@ -4316,8 +4322,12 @@ keys:
       spans and ordinary log lines. Presenting it grants nothing, because
       access needs authn's step-up token and the client certificate is held
       in a Secret only the proxy reads. Absent when the identity did not come
-      from a grant. pam's only (v0.19.0; on a denied record, v0.23.0).
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the apiserver answered (the grant authorised it); on a denied record the key is optional and names the grant the token named, check: pam_answered, markable: true}, identity_provider: not_applicable}
+      from a grant. Not required on a pam.replay or a pam.replay.list (v0.32.0:
+      whoever replays comes with a token of its own audience and a group, never
+      with a grant); a pam.replay may still carry one, as every version
+      allowed, and a pam.replay.list never does. pam's only (v0.19.0; on a
+      denied record, v0.23.0).
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: "the apiserver answered (the grant authorised it), and the record is not a pam.replay or a pam.replay.list (v0.32.0: whoever replays has no grant); on a denied record the key is optional and names the grant the token named", check: pam_grant_expected, markable: true, not_when: pam_replay_listing}, identity_provider: not_applicable}
 
   - name: krateo.audit.content.object_key
     go: ContentObjectKey
