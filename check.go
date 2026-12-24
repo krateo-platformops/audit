@@ -19,8 +19,9 @@ const (
 	// marked in krateo.audit.incomplete.
 	ReasonMissing Reason = "missing"
 	// ReasonIncomplete: a key the writer must write here is absent and the
-	// record marks it in krateo.audit.incomplete. The record is honest about
-	// the gap, and still incomplete.
+	// record marks it in krateo.audit.incomplete, or (the gateway writer's
+	// source_ips only) the key holds what the writer kept and the mark says the
+	// rest is missing. The record is honest about the gap, and still incomplete.
 	ReasonIncomplete Reason = "incomplete"
 	// ReasonNotInSchema: the key is not in the schema (the closed set).
 	ReasonNotInSchema Reason = "not-in-schema"
@@ -209,8 +210,14 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 			continue
 		}
 		if k, ok := markerKey[m]; ok {
-			if _, here := present[k]; here && !markWithKeyAllowed[explicitKey{w, m}] {
-				out = append(out, Violation{Key: k, Reason: ReasonMarkedButPresent})
+			if _, here := present[k]; here {
+				if markWithKeyAllowed[explicitKey{w, m}] {
+					// the key holds what the writer kept, the mark says the rest is missing: the same
+					// answer as for the mark without the key
+					out = append(out, Violation{Key: k, Reason: ReasonIncomplete})
+				} else {
+					out = append(out, Violation{Key: k, Reason: ReasonMarkedButPresent})
+				}
 			}
 		} else if m == schemaTarget.Marker && targets(w, present) > 0 {
 			out = append(out, Violation{Key: RuleTarget, Reason: ReasonMarkedButPresent})

@@ -3929,6 +3929,7 @@ keys:
       a wrong address), marks source_ips in krateo.audit.incomplete and may
       write the key with the last hop alone: with the mark that entry is the
       peer the gateway saw, and the rest of the chain is missing, not empty.
+      Check answers that pair with incomplete, as for the mark without the key.
       Without the mark a last hop alone reads as "no chain, this is the
       sender". A gateway record with neither the key nor the mark is still
       missing the key.

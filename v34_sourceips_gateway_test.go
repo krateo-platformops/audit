@@ -25,7 +25,7 @@ func TestSourceIPs_TheGatewayMarksAChainItLeftOut(t *testing.T) {
 	ips := []string{"203.0.113.7", "198.51.100.2"}
 
 	// the flag with the last hop alone (what the gateway keeps): written as given, with the mark, and
-	// Check finds nothing on the key or the mark
+	// Check answers exactly "incomplete" for the key, as for the mark without the key
 	h := emitAccess(t, WriterGateway, ev(ips[1:], true))
 	if got := listIn(t, h, KeySourceIPs); !slices.Equal(got, ips[1:]) {
 		t.Errorf("flag with the last hop: source_ips = %v, want %v", got, ips[1:])
@@ -33,8 +33,9 @@ func TestSourceIPs_TheGatewayMarksAChainItLeftOut(t *testing.T) {
 	if !slices.Contains(incompleteMarkers(h), "source_ips") {
 		t.Errorf("flag with the last hop: no mark (%v)", incompleteMarkers(h))
 	}
-	if v := violations(h); len(v) != 0 {
-		t.Errorf("flag with the last hop: Check says %v, want nothing", v)
+	want := []Violation{{Key: KeySourceIPs, Reason: ReasonIncomplete}}
+	if v := violations(h); !slices.Equal(v, want) {
+		t.Errorf("flag with the last hop: Check says %v, want exactly %v", v, want)
 	}
 	// the shape of the collector's row: the last hop and the mark
 	row := []attribute.KeyValue{}
@@ -48,8 +49,8 @@ func TestSourceIPs_TheGatewayMarksAChainItLeftOut(t *testing.T) {
 		row = append(row, kv)
 	}
 	row = append(row, attribute.String(KeyIncomplete, "source_ips"))
-	if v := violations(row); len(v) != 0 {
-		t.Errorf("the collector's row (last hop and mark): Check says %v, want nothing", v)
+	if v := violations(row); !slices.Equal(v, want) {
+		t.Errorf("the collector's row (last hop and mark): Check says %v, want exactly %v", v, want)
 	}
 	// the flag without addresses: no key, the mark, and Check says incomplete
 	n := emitAccess(t, WriterGateway, ev(nil, true))
