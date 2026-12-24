@@ -98,7 +98,7 @@ var v33SignalKeys = []string{
 	KeyAccessRulesAdded, KeyAccessRulesRemoved, KeyAccessRulesAddedCount, KeyAccessRulesRemovedCount, KeyAccessRuleNamesChanged,
 	KeyApprovalState, KeyAuthenticationTime, KeyAuthenticationStepUp,
 }
-var v33SignalMarkers = []string{"access_role", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", MarkerAccessListEntry, "authentication_methods"}
+var v33SignalMarkers = []string{"access_role", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", MarkerAccessListEntry, "authentication_methods", MarkerValueLength, MarkerSourceIPsCut, MarkerNameCut}
 
 // v33Signal is the condition v33_signal: the record shows that its writer knows v0.33.0 (or Check is strict).
 func v33Signal(p *record.Record) bool {
@@ -275,7 +275,9 @@ func buildAccessList(items []string, valid func(string) bool, max int, wildcardF
 		}
 		seen[it] = true
 		r.count++
-		if !valid(it) {
+		if len(it) > MaxAccessEntryBytes || !valid(it) {
+			// An entry too long is left out like one that does not fit the format: never cut,
+			// counted, and the marker access_list_entry says so.
 			r.lost = true
 			continue
 		}
@@ -290,6 +292,7 @@ func buildAccessList(items []string, valid func(string) bool, max int, wildcardF
 	if len(r.kept) > max {
 		r.kept = r.kept[:max]
 	}
+	r.kept = fitBytes(r.kept, MaxAccessListBytes)
 	return r
 }
 

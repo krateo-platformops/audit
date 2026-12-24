@@ -37,9 +37,39 @@ timestamp: 2026-12-22T00:00:00Z
     at most 8 MiB (`audit.ExportMaxRequestBytes`) per request; the Go SDK limits a request by
     the number of records only (default 512). A record with every list full is
     about 121 kB as JSON, so 512 of them are about 52 MB and 64 about 7.7 MB.
-    The lists are not cut in bytes. `internal/otlpwire`'s
-    `TestExportMaxBatch_FullRecordsFitTheLimit` computes the size from the real
-    encoding (protobuf and OTLP/JSON), so a longer list later turns it red.
+    `internal/otlpwire`'s `TestExportMaxBatch_FullRecordsFitTheLimit` computes the size
+    from the real encoding (protobuf and OTLP/JSON) of the longest records the size
+    limits allow, so a limit that is raised later turns it red.
+  - **Every value has a size limit.** A string value is at most
+    `audit.MaxValueBytes` (4,096) bytes; a longer one is cut at a character boundary
+    and the record names the new marker `value_length`. The rule is one rule at the
+    end of `Emit`, over every key, and it also covers the body. An entry of the four
+    access lists is at most `audit.MaxAccessEntryBytes` (512) bytes and a list at
+    most `audit.MaxAccessListBytes` (32,768) bytes in all: an entry that is too
+    long is left out, counted and named `access_list_entry` (never cut), and a list
+    stops at the first entry that no longer fits, with the count saying how many there
+    are. Any other list of strings has the same two limits per entry and per list, and
+    is marked `value_length`. The writers cut at the same place by using the
+    constants. `krateo.request.source_ips` has its own limit
+    (`audit.MaxSourceIPs`, 32 entries, and `MaxSourceIPsBytes`, 2,048 bytes): a long
+    list keeps its last entries, in order, the last one always, and the record names
+    the new marker `source_ips_cut` (the marker `source_ips` keeps its meaning, the
+    addresses are not known). Every other list of strings has a general limit
+    (`MaxListEntries`, 50, and `MaxListBytes`, 8,192): the first entries are kept and
+    the record names `value_length`; a test goes over every list key of the schema.
+    In a list every entry counts as its text plus 6 bytes (`audit.MaxAccessListBytes`,
+    `MaxSourceIPsBytes`, `MaxListBytes` are counted so). The 4,096-byte rule covers every
+    text the caller can set, names and the record's body included. A name that was
+    cut (a person, an object, a host, a group) is a name that is not complete, so the
+    record names the new marker `name_cut`, not `value_length`.
+    A record is at most `audit.MaxRecordBytes` (120,000), checked at the end of `Emit`.
+    If the values are still too large together, it cuts in this order: free text
+    (a string of a key that is not protected, the largest first, to 1,024 bytes), then
+    the lists that are not access lists, then the four access lists (the last entries
+    go, one stays and the count says how many there are). The actor, the action, the
+    verb, the object, the outcome and the person are never cut by it. `Check` reports
+    a value above the limits (`too-long`) only on a record that shows v0.33.0; a
+    record stored before stays valid.
   - **Where the object lives.** `krateo.audit.object_ref.scope` (`cluster` or
     `namespaced`; request, controller and action writers). Absent means not
     known, with no marker. `Emit` writes `namespaced` itself when the event has

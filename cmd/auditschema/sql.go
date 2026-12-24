@@ -470,6 +470,7 @@ func rulesSQL(w audit.Writer) string {
 		}
 	}
 	add("not_in_schema", "arrayExists(k -> NOT has("+lits(allKeys)+", k), mapKeys(LogAttributes))")
+	add("value_too_long", valueTooLongSQL())
 	if len(notForWriter) > 0 {
 		add("not_for_writer", "arrayExists(k -> has("+lits(notForWriter)+", k), mapKeys(LogAttributes))")
 	}
@@ -498,6 +499,28 @@ func rulesSQL(w audit.Writer) string {
 	fmt.Fprintf(&b, "  AND ScopeName IN %s\n", inList(scopesOf(w, false)))
 	b.WriteString("GROUP BY ScopeName, ServiceName\nORDER BY ScopeName, ServiceName;\n\n")
 	return b.String()
+}
+
+// valueTooLongSQL is the size rule (v0.33.0), for a record that shows v0.33.0 (v33_signal): a
+// string longer than audit.MaxValueBytes bytes, or a list (stored as JSON text) with an entry above
+// audit.MaxAccessEntryBytes, more entries than audit.ListLimit says or more bytes in all. length() counts bytes.
+func valueTooLongSQL() string {
+	var lists []string
+	for _, k := range audit.Keys() {
+		if k.Type == audit.TypeStringSlice {
+			lists = append(lists, k.Name)
+		}
+	}
+	arr := func(k string) string { return "JSONExtract(" + attr(k) + ", 'Array(String)')" }
+	var parts []string
+	parts = append(parts, fmt.Sprintf("arrayExists((k, v) -> NOT has(%s, k) AND length(v) > %d, mapKeys(LogAttributes), mapValues(LogAttributes))", lits(lists), audit.MaxValueBytes))
+	for _, k := range lists {
+		n, b := audit.ListLimit(k)
+		parts = append(parts, fmt.Sprintf("arrayExists(e -> length(e) > %d, %s)", audit.MaxAccessEntryBytes, arr(k)),
+			fmt.Sprintf("length(%s) > %d", arr(k), n),
+			fmt.Sprintf("arraySum(arrayMap(e -> length(e) + 6, %s)) > %d", arr(k), b))
+	}
+	return v33SignalSQL + " AND (" + strings.Join(parts, " OR ") + ")"
 }
 
 // leakSQL is the detector for an identity key outside the audit table, with
@@ -640,7 +663,7 @@ var (
 		attr(audit.KeyAccessRecipientsBeforeCount) + " != '' OR " + attr(audit.KeyAccessBasis) + " != '' OR " + attr(audit.KeyAccessRulesAdded) + " != '' OR " + attr(audit.KeyAccessRulesRemoved) + " != '' OR " +
 		attr(audit.KeyAccessRulesAddedCount) + " != '' OR " + attr(audit.KeyAccessRulesRemovedCount) + " != '' OR " + attr(audit.KeyAccessRuleNamesChanged) + " != '' OR " + attr(audit.KeyApprovalState) + " != '' OR " +
 		attr(audit.KeyAuthenticationTime) + " != '' OR " + attr(audit.KeyAuthenticationStepUp) + " != '' OR " + marked("access_role") + " OR " + marked("access_recipients") + " OR " + marked("access_recipients_before") +
-		" OR " + marked("access_rules_added") + " OR " + marked("access_rules_removed") + " OR " + marked("access_list_entry") + " OR " + marked("authentication_methods") + ")"
+		" OR " + marked("access_rules_added") + " OR " + marked("access_rules_removed") + " OR " + marked("access_list_entry") + " OR " + marked("authentication_methods") + " OR " + marked(audit.MarkerValueLength) + " OR " + marked(audit.MarkerSourceIPsCut) + " OR " + marked(audit.MarkerNameCut) + ")"
 	accessCreatedByUpdateSQL = "(" + accessBindingWriteSQL + " AND " + attr(audit.KeyVerb) + " IN ('update', 'patch') AND " + attr(audit.KeyHTTPStatusCode) + " = '201')"
 	accessAnyKeySQL          = attr(audit.KeyAccessRoleKind) + " != '' OR " + attr(audit.KeyAccessRoleName) + " != '' OR " + attr(audit.KeyAccessRecipients) + " != '' OR " +
 		attr(audit.KeyAccessRecipientsBefore) + " != '' OR " + attr(audit.KeyAccessRulesAdded) + " != '' OR " + attr(audit.KeyAccessRulesRemoved) + " != ''"

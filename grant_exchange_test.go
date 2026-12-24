@@ -531,7 +531,7 @@ func TestDifferential_V0190(t *testing.T) {
 		}
 		n, compared := 0, 0
 		for i := 0; i+8 <= len(w); i += 8 {
-			if g[i:i+8] == "--------" {
+			if g[i:i+8] == "--------" || g[i:i+8] == diffLongEntryMark {
 				continue // a record that uses a new value or action: outside the differential
 			}
 			compared++

@@ -250,6 +250,8 @@ established by, or not applicable to, this writer), `bad-type`, `bad-enum`,
 the content hash, on a credential target), `not-for-action` (a key whose
 values depend on the record's `krateo.action`, `krateo.audit.check_result`,
 on an action that declares no set for it, or on a record with no action),
+`too-long` (v0.33.0: a value above the size limits, on a record that shows
+v0.33.0; `audit.MaxValueBytes`, `MaxAccessEntryBytes`, `MaxAccessListBytes`),
 `out-of-range` (an int below its
 minimum, or not below its `less_than` key: `confirmed_set.op` not below
 `confirmed_set.count`), `two-targets`, `legacy-without-replacement`,

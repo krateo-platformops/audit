@@ -75,30 +75,66 @@ func (c *sizeCollector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(out)
 }
 
-// fullBinding and fullRole are the two writes with every list full, each entry
-// at its longest (the same worst case as the audit package's own full-record test).
+// The worst records a person can make (v0.33.0): characters of four bytes, a megabyte in every
+// name that Kubernetes does not bound (object name, namespace, kind, subresource, URI, path), and
+// every list as long as the limits allow. The limits (audit.MaxValueBytes, MaxAccessEntryBytes,
+// MaxAccessListBytes) must bring each below maxRecordBytes.
+const maxRecordBytes = 120_000
+
+var fourByte = "\U0001F600"
+
+// megabyte is a megabyte of four-byte characters.
+func megabyte() string { return strings.Repeat(fourByte, 1<<18) }
+
+func hugeNames(e *audit.Event) {
+	m := megabyte()
+	e.ObjectName, e.Namespace, e.Kind, e.Subresource = m, m, m, m
+	e.RequestURI, e.URLPath, e.AffectedUser, e.UserAgent = m, m, m, m
+	e.Cause = audit.CauseRef{Group: m, Version: m, Resource: m, Namespace: m, Name: m, UID: m}
+	e.Message = m
+}
+
+// fullBinding: 60 recipients before and after, each entry at its longest allowed (about 512
+// bytes of four-byte characters), and the huge names.
 func fullBinding(i int) audit.Event {
-	long := strings.Repeat("a", 990)
+	long := strings.Repeat(fourByte, 125) // 500 bytes
 	var rec, before []string
 	for j := 0; j < 60; j++ {
 		rec = append(rec, fmt.Sprintf("User/%s%04d", long, j))
 		before = append(before, fmt.Sprintf("Group/%s%04d", long, j))
 	}
-	return audit.Event{Action: "call", Verb: "update", Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "rolebindings", Kind: "RoleBinding",
-		Namespace: "example-ns", ObjectName: fmt.Sprintf("example-binding-%d", i), Outcome: audit.OutcomeSuccess, StatusCode: 200,
-		AccessRoleKind: "ClusterRole", AccessRoleName: "example-role", AccessBasis: "result", AccessRecipients: rec, AccessRecipientsBefore: before,
-		ServerAddress: "api.example.com"}
+	e := audit.Event{Action: "call", Verb: "update", Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "rolebindings",
+		Outcome: audit.OutcomeSuccess, StatusCode: 200, AccessRoleKind: "ClusterRole", AccessRoleName: "example-role", AccessBasis: "result",
+		AccessRecipients: rec, AccessRecipientsBefore: before, ServerAddress: "api.example.com"}
+	hugeNames(&e)
+	return e
 }
 
+// fullRole: 230 permissions added and removed, each with the longest words that fit 512 bytes.
 func fullRole(i int) audit.Event {
+	a, b := strings.Repeat("a", 240), strings.Repeat("b", 240)
 	var added, removed []string
 	for j := 0; j < 230; j++ {
-		added = append(added, fmt.Sprintf("get example%d.example.org/resource%d", j, j))
-		removed = append(removed, fmt.Sprintf("list example%d.example.org/resource%d (3 named)", j, j))
+		added = append(added, fmt.Sprintf("get %s/%s%03d", a, b, j))
+		removed = append(removed, fmt.Sprintf("list %s/%s%03d", a, b, j))
 	}
-	return audit.Event{Action: "call", Verb: "update", Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles", Kind: "ClusterRole",
-		ObjectName: fmt.Sprintf("example-role-%d", i), Outcome: audit.OutcomeSuccess, StatusCode: 200, AccessBasis: "result",
+	e := audit.Event{Action: "call", Verb: "update", Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles",
+		Outcome: audit.OutcomeSuccess, StatusCode: 200, AccessBasis: "result",
 		AccessRulesAdded: added, AccessRulesRemoved: removed, AccessRuleNamesChanged: true, ServerAddress: "api.example.com"}
+	hugeNames(&e)
+	return e
+}
+
+// longVerb: a verb of 12,000 letters with 200 permissions that carry it.
+func longVerb(i int) audit.Event {
+	var rules []string
+	for j := 0; j < 200; j++ {
+		rules = append(rules, fmt.Sprintf("%s example.org/resource%d", strings.Repeat("g", 12000), j))
+	}
+	e := audit.Event{Action: "call", Verb: strings.Repeat("g", 12000), Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles",
+		Outcome: audit.OutcomeSuccess, StatusCode: 200, AccessBasis: "result", AccessRulesAdded: rules, ServerAddress: "api.example.com"}
+	hugeNames(&e)
+	return e
 }
 
 func TestExportMaxBatch_FullRecordsFitTheLimit(t *testing.T) {
@@ -114,20 +150,24 @@ func TestExportMaxBatch_FullRecordsFitTheLimit(t *testing.T) {
 	for i := 0; i < audit.ExportMaxBatch; i++ {
 		e.Emit(context.Background(), fullBinding(i))
 		e.Emit(context.Background(), fullRole(i))
+		e.Emit(context.Background(), longVerb(i))
 	}
 	if err := lp.Shutdown(context.Background()); err != nil {
 		t.Fatalf("shutdown (flush): %v", err)
 	}
 	col.mu.Lock()
 	defer col.mu.Unlock()
-	if col.records != 2*audit.ExportMaxBatch {
-		t.Fatalf("the collector received %d of %d records", col.records, 2*audit.ExportMaxBatch)
+	if col.records != 3*audit.ExportMaxBatch {
+		t.Fatalf("the collector received %d of %d records", col.records, 3*audit.ExportMaxBatch)
 	}
 	if col.maxCount > audit.ExportMaxBatch {
 		t.Errorf("a request held %d records, more than ExportMaxBatch = %d", col.maxCount, audit.ExportMaxBatch)
 	}
 	t.Logf("largest record: %d bytes as protobuf, %d as OTLP/JSON; largest request actually sent: %d bytes protobuf, %d JSON, %d records",
 		col.maxRecord, col.maxRecJSN, col.maxRequest, col.maxJSON, col.maxCount)
+	if col.maxRecord > maxRecordBytes {
+		t.Errorf("the largest record is %d bytes as protobuf, above %d: a person can make a record the limits do not bound", col.maxRecord, maxRecordBytes)
+	}
 	if col.maxRecord < 50_000 {
 		t.Errorf("the largest record is only %d bytes: the test no longer sends full lists", col.maxRecord)
 	}

@@ -293,6 +293,12 @@ func diffCorpus(t *testing.T, records, events int, mutate func([]attribute.KeyVa
 		var b strings.Builder
 		for i := 0; i < events; i++ {
 			ev := diffEvent(er)
+			if diffEventLongEntry(ev) {
+				// v0.33.0: the one named exception of the size limits. Not "--------": a file of an
+				// older tag has the record, and the comparison treats this mark as equal to it.
+				b.WriteString(diffLongEntryMark)
+				continue
+			}
 			if diffUsesNewAction(ev.Action) || diffEventUsesV25(w, ev) {
 				b.WriteString("--------")
 				continue
@@ -403,6 +409,27 @@ func diffEventUsesV25(w Writer, ev Event) bool {
 		return false
 	}
 	return ev.RequestID != "" || ev.RecordPhase != ""
+}
+
+// diffLongEntryMark stands, in a corpus, for a record with an over-long list entry (diffEventLongEntry).
+const diffLongEntryMark = "~~~~~~~~"
+
+// diffEventLongEntry names the one exception of the size limits (v0.33.0): an entry of a list of
+// strings above 512 bytes is left out now (the fields UserRoles, and Delegation as class:subject).
+// The pool's 1,001-character text is such an entry. No other field is excepted: every other text of the pool
+// is under every limit, and a record that differs for another reason still fails the comparison.
+func diffEventLongEntry(ev Event) bool {
+	for _, r := range ev.UserRoles {
+		if len(r) > 512 {
+			return true
+		}
+	}
+	for _, l := range ev.Delegation {
+		if len(string(l.Class))+1+len(l.Subject) > 512 {
+			return true
+		}
+	}
+	return false
 }
 
 // diffWithoutOwnScope takes out of an Emit record exactly the one line v0.33.0

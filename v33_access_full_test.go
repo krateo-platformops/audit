@@ -1,7 +1,7 @@
 package audit
 
 // v0.33.0: ONE record with every list full (50 recipients before and after,
-// 200 permissions added and removed, every entry at its longest). It must be
+// 200 permissions added and removed, every entry at its longest allowed (512 bytes)). It must be
 // written whole, pass Check on the keys of this work, and (with
 // AUDIT_WRITE_FULL=<file>) be dumped as JSON for the ClickHouse test, which
 // stores it in krateo_audit and reads it back.
@@ -17,7 +17,7 @@ import (
 )
 
 func fullAccessEvents() (binding, role Event) {
-	long := strings.Repeat("a", 990)
+	long := strings.Repeat("a", 500) // "User/" + 500 + 4 digits: 509 bytes, under MaxAccessEntryBytes
 	var rec, before, added, removed []string
 	for i := 0; i < 60; i++ { // more than the cut: 60 distinct, 50 written
 		rec = append(rec, fmt.Sprintf("User/%s%04d", long, i))

@@ -1001,11 +1001,36 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		attrs = append(attrs, attribute.Bool(KeyDryRun, dry))
 	}
 	attrs = withLegacyKeysFor(e.writer, attrs)
+	// Every value has a size limit (v0.33.0): ONE rule over every key, so that a key added later
+	// is limited too. A value that was cut, or an entry that was left out, is marked.
+	cutMarkers := limitValues(attrs)
 	var refused []string
 	if StrictEmit(e.writer) {
 		attrs, refused = strictAttributes(e.writer, attrs)
 	}
+	body := ev.Message
+	if StrictEmit(e.writer) {
+		body = strictBody(e.writer, attrs)
+	}
+	if !utf8.ValidString(body) {
+		body = validUTF8(body)
+	}
+	if len(body) > MaxValueBytes {
+		body = cutBytes(body, MaxValueBytes)
+		if !slices.Contains(cutMarkers, MarkerValueLength) {
+			cutMarkers = append(cutMarkers, MarkerValueLength)
+		}
+	}
+	// The net under the limits of each value: the whole record fits MaxRecordBytes.
+	if fitRecord(attrs, len(body)) && !slices.Contains(cutMarkers, MarkerValueLength) {
+		cutMarkers = append(cutMarkers, MarkerValueLength)
+	}
 	markers := missingMarkers(e.markingWriters(attrs), attrs)
+	for _, m := range cutMarkers {
+		if e.writer == "" || MarkerAllowed(m, e.writer) {
+			markers = insertMarker(markers, m)
+		}
+	}
 	if accessLost && (e.writer == "" || MarkerAllowed(MarkerAccessListEntry, e.writer)) {
 		markers = insertMarker(markers, MarkerAccessListEntry)
 	}
@@ -1088,11 +1113,7 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	}
 	rec.SetObservedTimestamp(now)
 	rec.SetEventName(EventName)
-	if StrictEmit(e.writer) {
-		rec.SetBody(SanitizeValue(attribute.StringValue(strictBody(e.writer, attrs))))
-	} else {
-		rec.SetBody(SanitizeValue(attribute.StringValue(ev.Message)))
-	}
+	rec.SetBody(SanitizeValue(attribute.StringValue(body)))
 	if ev.Outcome == OutcomeSuccess || ev.Outcome == "" {
 		rec.SetSeverity(log.SeverityInfo)
 		rec.SetSeverityText("INFO")

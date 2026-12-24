@@ -1411,6 +1411,32 @@ standalone_markers:
       own is marked). Such a record also carries keys another writer may not
       write, so Check never accepts the marker for any other writer: it is the
       reader's cue, on a pam record, that the writer was not declared.
+  - id: value_length
+    description: >-
+      a value of this record was cut, or an entry of a list left out, because of
+      its size (v0.33.0): every value has a limit (a string 4,096 bytes, an
+      entry of a list 512 bytes, a list 32,768 bytes in all). A string is cut at
+      a character boundary; an entry that is too long is never cut, it is left
+      out. The four access lists (recipients, recipients_before, rules_added,
+      rules_removed) name an entry left out as access_list_entry, with the count
+      of what there really is. Any list of strings has a limit in entries and
+      bytes (the general one is 50 entries and 8,192 bytes, the first entries
+      kept). A record is at most 120,000 bytes: when the values together are
+      still too large, free text is cut first (a string to 1,024 bytes, the
+      largest first), then the lists, then the four access lists; the actor, the
+      action, the verb, the object, the outcome and the person are never cut.
+      Any writer may raise it.
+  - id: name_cut
+    description: >-
+      a name in this record (of a person, an object, a host or a group) was longer
+      than 4,096 bytes and was cut (v0.33.0): the name is not complete and is
+      never the name of anybody. The key is present with the beginning of the name.
+  - id: source_ips_cut
+    description: >-
+      krateo.request.source_ips was cut to its last entries (v0.33.0): at most 32
+      entries and 2,048 bytes together, the last entry always kept, in order. A
+      long list keeps its last entries and is marked. The marker source_ips
+      keeps its meaning: the addresses are not known.
   - id: access_list_entry
     only: [request, controller]
     description: >-

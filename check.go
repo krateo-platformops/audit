@@ -55,6 +55,12 @@ const (
 	// krateo.action (Requirement.ActionValues) is written on a record whose
 	// action declares no set for it, or that carries no krateo.action.
 	ReasonNotForAction Reason = "not-for-action"
+	// ReasonTooLong (v0.33.0): a value is longer than the limits allow (MaxValueBytes for a
+	// string, MaxAccessEntryBytes per entry and MaxAccessListBytes in all for a list). Reported
+	// only for a record that shows v0.33.0 (condition v33_signal); an older stored record is
+	// never judged by it. Emit cuts and marks (MarkerValueLength), so a record it wrote is never
+	// reported.
+	ReasonTooLong Reason = "too-long"
 	// ReasonNotForTarget: a credential-free key (KeySpec.CredentialFree) is
 	// written on a record whose Kubernetes target carries a credential
 	// (CredentialTargets), e.g. a content hash of a Secret.
@@ -171,6 +177,13 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 	if acts := schemaWriterActions[w]; len(acts) > 0 {
 		if a, ok := present[KeyAction]; ok && a.Type() == attribute.STRING && !slices.Contains(acts, a.AsString()) {
 			out = append(out, Violation{Key: KeyAction, Reason: ReasonBadEnum})
+		}
+	}
+	if v33Signal(view) {
+		for _, kv := range attrs {
+			if k := string(kv.Key); valueTooLong(k, kv.Value) {
+				out = append(out, Violation{Key: k, Reason: ReasonTooLong})
+			}
 		}
 	}
 	for _, k := range perAction {
