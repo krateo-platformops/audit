@@ -1178,7 +1178,10 @@ const (
 	// 647036fec4233804e508628db8108f47e818508b2de6b459f56114dccc262c9a. A page
 	// that hides the provider's record for a sign-in authn also recorded matches
 	// on this hash AND the same client_id within a window, never on the hash
-	// alone: one provider session serves many applications and many sign-ins.
+	// alone: one provider session serves many applications and many sign-ins. One
+	// value can match several sign-in events of the identity provider: the sign-in
+	// and each step-up of that session. A failed attempt carries no session value;
+	// it can only be matched by person, client and time.
 	KeyIdentityProviderSessionSHA256 = "krateo.audit.identity_provider.session_sha256"
 	// KeyIdentityProviderBroker is "krateo.audit.identity_provider.broker". The
 	// alias of the outside identity provider concerned: on a sign-in, the provider
@@ -6940,7 +6943,7 @@ var schemaKeys = []KeySpec{
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
-		Description:    "v0.32.0: the link between the identity provider's record of a sign-in and authn's record of the same one. The lowercase hex SHA-256 over the UTF-8 bytes of the provider's session id, exactly as the provider gives it (no trimming, no prefix); never the id itself. The library forms it: audit.IdentityProviderSessionHash(sessionID), which returns \"\" for no session id, and a record then has no key. The hash of no input is refused. Optional, no marker: absent is never an error (old records, a token without a session id). Allowed on the identity_provider writer's idp.signin, idp.signout and idp.account.* when the event names a session, and on the request writer's authn.login.oidc and authn.stepup.oidc (only from a verified ID token, also on a refusal after that; authn.login.oauth has no ID token and authn.logout has no value); refused on every other action. Test vector: IdentityProviderSessionHash(\"example-session-id\") is 647036fec4233804e508628db8108f47e818508b2de6b459f56114dccc262c9a. A page that hides the provider's record for a sign-in authn also recorded matches on this hash AND the same client_id within a window, never on the hash alone: one provider session serves many applications and many sign-ins.",
+		Description:    "v0.32.0: the link between the identity provider's record of a sign-in and authn's record of the same one. The lowercase hex SHA-256 over the UTF-8 bytes of the provider's session id, exactly as the provider gives it (no trimming, no prefix); never the id itself. The library forms it: audit.IdentityProviderSessionHash(sessionID), which returns \"\" for no session id, and a record then has no key. The hash of no input is refused. Optional, no marker: absent is never an error (old records, a token without a session id). Allowed on the identity_provider writer's idp.signin, idp.signout and idp.account.* when the event names a session, and on the request writer's authn.login.oidc and authn.stepup.oidc (only from a verified ID token, also on a refusal after that; authn.login.oauth has no ID token and authn.logout has no value); refused on every other action. Test vector: IdentityProviderSessionHash(\"example-session-id\") is 647036fec4233804e508628db8108f47e818508b2de6b459f56114dccc262c9a. A page that hides the provider's record for a sign-in authn also recorded matches on this hash AND the same client_id within a window, never on the hash alone: one provider session serves many applications and many sign-ins. One value can match several sign-in events of the identity provider: the sign-in and each step-up of that session. A failed attempt carries no session value; it can only be matched by person, client and time.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional, OnlyWhen: CondIDPSessionLinkActions, NotWhen: CondIDPSessionHashNull, Format: "sha256_hex"},
 			WriterGateway:          {Level: LevelNotApplicable},
