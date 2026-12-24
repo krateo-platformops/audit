@@ -462,10 +462,14 @@ func TestSignIn_Methods(t *testing.T) {
 		t.Errorf("a summary with methods: %v", got)
 	}
 	// and on any other action, and on a service account's login the field is allowed but left out by the writer
-	for _, a := range []string{"call", "token.exchange", "grant.exchange", "authn.delegate"} {
+	for _, a := range []string{"token.exchange", "grant.exchange", "authn.delegate"} {
 		if got := Check(WriterRequest, with(signInRec(a, DenialReasonAccountDisabled), m("password"))); !has(got, vio(KeyAuthenticationMethods, ReasonUnexpected)) {
 			t.Errorf("%s with methods: %v", a, got)
 		}
+	}
+	// v0.33.0 writes the methods on call, too (the second factor of an action): not unexpected there.
+	if got := Check(WriterRequest, with(signInRec("call", DenialReasonAccountDisabled), m("password"))); has(got, vio(KeyAuthenticationMethods, ReasonUnexpected)) {
+		t.Errorf("call with methods is unexpected: %v", got)
 	}
 	if got := Check(WriterGateway, with(baseRecord(WriterGateway), m("password"))); !has(got, vio(KeyAuthenticationMethods, ReasonNotForWriter)) {
 		t.Errorf("the gateway writer's methods: %v", got)

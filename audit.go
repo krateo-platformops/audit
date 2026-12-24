@@ -185,6 +185,64 @@ type Event struct {
 	// caller is unknown, on a summary and on an action that is not a login or a
 	// step-up (MethodsActions): Check reports it there.
 	AuthenticationMethods []string
+	// AuthenticationMethodsUnreadable says the token carried a claim of
+	// methods that could not be read (a wrong type, an empty list, an empty or
+	// non-text element): the key is left out and the record names the marker
+	// authentication_methods (v0.33.0). A missing claim is no gap: leave this
+	// false. Emit sets the same marker itself when it drops a list for a value
+	// that is of no format or repeats. Never on a delegated token.
+	AuthenticationMethodsUnreadable bool
+	// AuthenticationTime is the identity provider's time of the person's last
+	// authentication -> krateo.audit.authentication.time (v0.33.0, RFC 3339):
+	// not the moment a factor was entered. The zero time is left out, with no
+	// marker. Never written on a delegated token. Absent never means no second
+	// factor.
+	AuthenticationTime time.Time
+	// AuthenticationStepUp says the token comes from a step-up ->
+	// krateo.audit.authentication.step_up (v0.33.0). False is left out with no
+	// marker. It alone is never proof of a second factor.
+	AuthenticationStepUp bool
+
+	// The right a write to a role binding, a cluster role binding, a role or a
+	// cluster role gave (v0.33.0; the request writer and the controller
+	// writer). Emit writes every list the same way for every writer: repeats
+	// removed, sorted, cut (50 recipients, 200 permissions) and counted, an entry
+	// that does not fit the list's format left out and counted, and the marker
+	// access_list_entry named. The writer hands over the full list, in any
+	// order. A list that is nil is not known (the key is left out and marked);
+	// one that is empty but not nil is none (count 0).
+	//
+	// AccessRoleKind and AccessRoleName (above, campaign.decide) are also the
+	// role a binding grants; empty is not known (the key is left out and marked
+	// access_role). AccessRecipients are `User/<name>`, `Group/<name>` or
+	// `ServiceAccount/<namespace>/<name>` (format access_recipient), after the
+	// change or as asked for, by AccessBasis; AccessRecipientsBefore are those
+	// of the old object, only from the writer's copy or its own read, and are
+	// left out by Emit when the write created the binding (an update or a
+	// patch answered 201). AccessBasis says where the values come from: result
+	// (the API server's answer), requested (what the call asked for: a refusal,
+	// a failure, a dry run that was not sent) or cached (the writer's copy
+	// from before the call). Neither role nor recipients known: leave it empty.
+	// A delete answered 404 has no role and no recipients: Emit leaves them
+	// out.
+	// An entry of AccessRecipients, AccessRecipientsBefore, AccessRulesAdded or
+	// AccessRulesRemoved that starts with "/" or with a space is never recordable (a subject of
+	// a kind the writer does not know, an ambiguous permission): it is left out, counted, the
+	// record names access_list_entry, and its text appears nowhere.
+	AccessRecipients       []string
+	AccessRecipientsBefore []string
+	AccessBasis            string
+	// AccessRulesAdded and AccessRulesRemoved are what a write to a role or a
+	// cluster role gave and took, as permissions (format access_permission):
+	// a DIFFERENCE, never the rules before and after. AccessRuleNamesChanged:
+	// the set of object names some permission is limited to changed.
+	AccessRulesAdded, AccessRulesRemoved []string
+	AccessRuleNamesChanged               bool
+	// ApprovalState is whether the platform has an approval step for this kind
+	// of action, and what it said -> krateo.audit.approval.state: no_approval_step
+	// (the writes of role bindings today), approved or not_approved. Never
+	// "not needed".
+	ApprovalState string
 	// Repeated, when set, makes the record a summary of repeated attempts
 	// (v0.26.0): krateo.audit.repeated.count, .first_time_unix_nano and
 	// .last_time_unix_nano. A summary is a denied record of the request writer
@@ -340,6 +398,17 @@ type Event struct {
 	// User, AffectedUser is the same name. An unknown kind is left out, so
 	// Check reports it missing.
 	ReviewSubjectKind, ReviewSubjectName, ReviewSubjectNamespace string
+	// AccessRoleKind (ClusterRole or Role), AccessRoleName and ReviewCampaign
+	// say which right the binding of a decision granted and which campaign
+	// decided about it (krateo.audit.access.role_kind, .role_name and
+	// .campaign, v0.32.0); all three are required on ActionCampaignDecide.
+	// ReviewDecidedAt is the time a person decided (krateo.audit.review.decided_at,
+	// RFC 3339): required with decided_by person, optional with
+	// person_unattested, never written with deadline; the zero time is not
+	// stated. A role kind of another value or a name that is not of its
+	// format is left out, so Check reports it missing.
+	AccessRoleKind, AccessRoleName, ReviewCampaign string
+	ReviewDecidedAt                                time.Time
 	// AssertedCause is what the caller of ActionAuthnSessionEnd or
 	// ActionAuthnSessionUnblock said caused the call
 	// (krateo.audit.asserted.cause_ref.*, v0.29.0), exactly as the caller
@@ -375,6 +444,10 @@ type Event struct {
 	Subresource string // krateo.audit.object_ref.subresource
 	Kind        string // krateo.audit.object_ref.kind (optional; never instead of Resource)
 	ObjectName  string // krateo.audit.object_ref.name
+	// ObjectScope says where the object lives: cluster or namespaced
+	// (krateo.audit.object_ref.scope). Empty = not known. Emit sets namespaced
+	// itself when there is a namespace; only the writer knows cluster.
+	ObjectScope string
 
 	// Identity of the object written or acted on — the Option-B join key.
 	ObjectUID             string // krateo.audit.object_ref.uid
@@ -493,6 +566,31 @@ type Event struct {
 	// Time is ignored (the record has the time of the call) and EmitChecked
 	// returns ErrTimeNotForWriter.
 	Time time.Time
+	// TimeSource says where the controller writer's time of a step comes
+	// from -> krateo.audit.time_source (v0.32.0): TimeSourceStored,
+	// TimeSourceObserved (then Event.Time is the record's Timestamp) or
+	// TimeSourceUnknown (then Event.Time is zero and the record has no
+	// Timestamp, only the observed time). Required on the grant steps.
+	TimeSource string
+	// GrantScopeName is the name of the released right of a grant step ->
+	// krateo.audit.grant.scope_name (v0.32.0), a dns_label. A value of another
+	// form is left out and marked grant_scope_name. Required on the grant
+	// steps (GrantStepActions), the controller writer's only.
+	GrantScopeName string
+	// The other keys of a grant step (v0.32.0), the controller writer's.
+	// ActedByName is the person who did the step -> krateo.audit.acted_by.name
+	// (never on grant.expire) and ActedBySource says whether anybody verified it
+	// (ActedBySource*), written with the name only. GrantScope (GrantScope*),
+	// GrantTargetNamespace (only with a scope) and GrantJustificationGiven (never
+	// the text) are optional. GrantNotBefore and GrantExpiresAt are written in
+	// UTC, both or neither, on grant.approve, grant.revoke and grant.expire only.
+	// On a grant step Emit sets krateo.audit.request_id from ObjectUID
+	// (GrantRequestID), the phase result, and the object's api group and resource
+	// when the Event leaves them empty.
+	ActedByName, ActedBySource       string
+	GrantScope, GrantTargetNamespace string
+	GrantNotBefore, GrantExpiresAt   time.Time
+	GrantJustificationGiven          *bool
 	// UserID is the provider's own unchanging id of the actor, when known ->
 	// user.id. Identity data. Not on idp.account.reset_requested, which has no
 	// actor. Never a name: user.name is the reader's lookup of this id.
@@ -546,6 +644,13 @@ type IdentityProvider struct {
 	// Broker is the alias of the outside provider that vouched for the person
 	// -> krateo.audit.identity_provider.broker.
 	Broker string
+	// SessionSHA256 is the hash of the provider's session id ->
+	// krateo.audit.identity_provider.session_sha256 (v0.32.0), formed with
+	// IdentityProviderSessionHash by both writers, so that the provider's record
+	// of a sign-in and authn's record of it carry the same value. The hash of no
+	// input is left out. Allowed on idp.signin, idp.signout, idp.account.*, and
+	// on authn.login.oidc, authn.login.oauth, authn.stepup.oidc and authn.logout.
+	SessionSHA256 string
 	// ErrorCode is the provider's code for why the event was refused or failed
 	// -> krateo.audit.identity_provider.error_code. Required when the outcome is
 	// not success, and forbidden on a success.
@@ -586,6 +691,27 @@ type Content struct {
 	// ContentCaptureComplete, ContentCaptureTerminatedAtCap or
 	// ContentCaptureFailed.
 	Capture string
+	// CaptureReason is why a capture did not end whole ->
+	// krateo.audit.content.capture_reason (v0.32.0): ContentCaptureReason*.
+	// Set with ContentCapturePartial (required there) or ContentCaptureFailed.
+	CaptureReason string
+	// Check is what a replay found when it checked the recording ->
+	// krateo.audit.content.check (v0.32.0): ContentCheck*.
+	Check string
+	// GivenHeadSHA256 is the last hash the CALLER gave to a replay that checks
+	// the recording -> krateo.audit.content.given_head_sha256 (v0.32.0). Written
+	// with ContentCheckOk and ContentCheckMismatch only; it is the value given,
+	// not one read from the audit store.
+	GivenHeadSHA256 string
+	// Pieces is the number of stored pieces of a recording kept in pieces, the
+	// end piece included -> krateo.audit.content.pieces (v0.32.0). Zero omits
+	// the key; a value is written only when it is at least 1.
+	Pieces int64
+	// HeadSHA256 is the lowercase hex SHA-256 of the LAST stored piece of a
+	// recording kept in pieces -> krateo.audit.content.head_sha256 (v0.32.0).
+	// Written only when it is of format sha256_hex (ValidSHA256Hex). Never set
+	// together with SHA256.
+	HeadSHA256 string
 	// Bytes are the byte counts of the recording; nil omits a count, a
 	// pointer to 0 writes 0.
 	Bytes ContentBytes
@@ -624,6 +750,7 @@ type Emitter struct {
 
 	incomplete metric.Int64Counter
 	unattached metric.Int64Counter
+	notAllowed metric.Int64Counter // nil when WithoutNotAllowedReport
 }
 
 type principal struct {
@@ -639,6 +766,8 @@ type options struct {
 	actor  *principal
 	writer Writer
 	meters metric.MeterProvider
+
+	noNotAllowed bool
 }
 
 // WithActor makes username, of class class, the actor of every record whose
@@ -648,6 +777,22 @@ type options struct {
 func WithActor(username string, class Class) Option {
 	return func(o *options) { o.actor = &principal{name: username, class: class} }
 }
+
+// ExportMaxBatch is the most records a writer sends in one request: set it
+// with sdklog.WithExportMaxBatchSize(audit.ExportMaxBatch) on the batch
+// processor. The collectors take at most ExportMaxRequestBytes (8 MiB) per
+// request, and a request above it is refused, and the Go
+// SDK limits a request by the number of records only (default 512). A record
+// with every list full (v0.33.0: 50 recipients before and after at up to 1000
+// characters each, 200 permissions added and removed) is about 121 kB as
+// JSON; 64 of them stay under the limit, 512 do not (about 52 MB). The lists
+// are not cut in bytes: the audit record is worth more than a smaller request.
+// The test internal/otlpwire TestExportMaxBatch_FullRecordsFitTheLimit
+// computes it from the real encoding, so a longer list later turns it red.
+const (
+	ExportMaxBatch        = 64
+	ExportMaxRequestBytes = 8 << 20
+)
 
 // WithWriter declares the writer class the Emitter records for, so Emit marks
 // every gap that class must mark. Without it, Emit marks a gap only when every
@@ -690,7 +835,12 @@ func New(logger log.Logger, opts ...Option) *Emitter {
 		metric.WithDescription("Audit records emitted marked krateo.audit.incomplete, by marker. actor: the record named no actor."))
 	unattached, _ := m.Int64Counter(MetricRecordedMarkerUnattached, metric.WithUnit("{record}"),
 		metric.WithDescription("Audit records emitted whose krateo.audit.recorded marker reached no trace: no WithRecordedMarker holder, and no recording span on ctx. by reason: no_span, not_recording."))
-	return &Emitter{logger: logger, actor: o.actor, writer: o.writer, incomplete: incomplete, unattached: unattached}
+	em := &Emitter{logger: logger, actor: o.actor, writer: o.writer, incomplete: incomplete, unattached: unattached}
+	if !o.noNotAllowed {
+		em.notAllowed, _ = m.Int64Counter(MetricNotAllowed, metric.WithUnit("{record}"),
+			metric.WithDescription("Audit records a writer that is not strict wrote with a combination its rules do not allow (a denial reason on an action that may not carry it, a key outside its condition), by kind, action, reason. The record is unchanged."))
+	}
+	return em
 }
 
 // Emit writes one canonical AuditEvent. ctx should carry the active span (so the
@@ -776,16 +926,50 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	if e == nil || e.logger == nil {
 		return nil
 	}
+	if e.writer == WriterController && slices.Contains(GrantStepActions, ev.Action) {
+		// A grant step (v0.32.0): the request id is the Grant's, so that every step
+		// of one grant shares it; the phase is result.
+		if ev.ObjectUID != "" {
+			ev.RequestID = GrantRequestID(ev.ObjectUID)
+		}
+		if ev.RecordPhase == "" {
+			ev.RecordPhase = RecordPhaseResult
+		}
+		if ev.Group == "" {
+			ev.Group = GrantAPIGroup
+		}
+		if ev.Resource == "" {
+			ev.Resource = GrantResource
+		}
+	}
 	if ev.RecordPhase != "" && ev.RequestID == "" && (e.writer == WriterAction || e.writer == WriterController) {
 		// The id of a change is the library's (v0.25.0), never the client's.
 		ev.RequestID = NewRequestID()
 	}
 	now := clock()
-	timeErr, write := timeError(e.writer, ev.Time, now)
+	timeErr, write := timeError(e.writer, ev.TimeSource, ev.Time, now)
 	if !write {
 		return timeErr
 	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
+	accessLost := false
+	if e.writer == "" || e.writer == WriterRequest || e.writer == WriterController {
+		// The right a write to a role binding or a role gave (v0.33.0): the
+		// lists are made here, so that every writer writes them the same way.
+		var extra []attribute.KeyValue
+		extra, accessLost = accessAttributes(ev)
+		attrs = append(attrs, extra...)
+	}
+	if e.writer == "" || e.writer == WriterRequest {
+		attrs = append(attrs, authenticationAttributes(ev)...)
+	}
+	if e.writer != "" && e.writer != WriterRequest && e.writer != WriterController {
+		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return accessKeys[string(kv.Key)] })
+	}
+	if e.writer == WriterGateway || e.writer == WriterPAM || e.writer == WriterIdentityProvider {
+		// The scope of the object (v0.33.0) is the request, controller and action writers'.
+		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return kv.Key == KeyObjectScope })
+	}
 	if !errorTypeAllowed(e.writer, ev) {
 		// error.type (v0.28.0): the controller's, the action's and pam's, each with its own list and outcome.
 		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return kv.Key == KeyErrorType })
@@ -798,6 +982,10 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// The comparison (v0.30.0) is the action writer's: any other declared writer has none of these keys.
 		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return compareKeys[string(kv.Key)] })
 	}
+	// The link of one sign-in's two records (v0.32.0) is for its own actions only.
+	attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool {
+		return !signInLinkKeyAllowed(e.writer, ev.Action, string(kv.Key))
+	})
 	if e.writer != WriterController && e.writer != "" {
 		// The decision of an access review (v0.30.0) is the controller's: any other declared writer has none of these keys.
 		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return reviewKeys[string(kv.Key)] })
@@ -818,6 +1006,12 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		attrs, refused = strictAttributes(e.writer, attrs)
 	}
 	markers := missingMarkers(e.markingWriters(attrs), attrs)
+	if accessLost && (e.writer == "" || MarkerAllowed(MarkerAccessListEntry, e.writer)) {
+		markers = insertMarker(markers, MarkerAccessListEntry)
+	}
+	if methodsUnreadable(ev) && (e.writer == "" || e.writer == WriterRequest) {
+		markers = insertMarker(markers, "authentication_methods")
+	}
 	if ev.MembershipGroup != "" && !ValidGroupPath(ev.MembershipGroup) &&
 		(ev.Action == ActionMembershipJoin || ev.Action == ActionMembershipLeave) &&
 		(e.writer == "" || MarkerAllowed("membership_group", e.writer)) {
@@ -880,13 +1074,18 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	for i, kv := range attrs {
 		attrs[i] = Sanitize(kv)
 	}
+	e.reportNotAllowed(ctx, attrs)
 
 	var rec log.Record
 	at := now
-	if e.writer == WriterIdentityProvider {
+	if e.writer == WriterIdentityProvider || stepTime(e.writer, ev.TimeSource) {
 		at = ev.Time
 	}
-	rec.SetTimestamp(at)
+	// An unknown source leaves the Timestamp out: the time of the call is not
+	// the time of the step, and the record has the observed time only.
+	if !(e.writer == WriterController && ev.TimeSource == TimeSourceUnknown) {
+		rec.SetTimestamp(at)
+	}
 	rec.SetObservedTimestamp(now)
 	rec.SetEventName(EventName)
 	if StrictEmit(e.writer) {
@@ -1032,6 +1231,9 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyIdentityProviderActorRealm, ev.IdentityProvider.ActorRealm)
 	add(KeyIdentityProviderClientID, ev.IdentityProvider.ClientID)
 	add(KeyIdentityProviderBroker, ev.IdentityProvider.Broker)
+	if validSessionHash(ev.IdentityProvider.SessionSHA256) {
+		add(KeyIdentityProviderSessionSHA256, ev.IdentityProvider.SessionSHA256)
+	}
 	add(KeyIdentityProviderErrorCode, ev.IdentityProvider.ErrorCode)
 	add(KeyIdentityProviderResourceType, ev.IdentityProvider.ResourceType)
 	add(KeyIdentityProviderResourcePath, ev.IdentityProvider.ResourcePath)
@@ -1042,7 +1244,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 		add(KeyPolicyCode, ev.PolicyCode)
 	}
 	add(KeyErrorType, ev.ErrorType) // emit keeps it only where errorTypeAllowed
-	if methods := ev.AuthenticationMethods; len(methods) > 0 && validMethods(methods) {
+	if methods := ev.AuthenticationMethods; len(methods) > 0 && validMethods(methods) && len(ev.Delegation) == 0 && ev.OnBehalfOf == "" {
 		attrs = append(attrs, attribute.StringSlice(KeyAuthenticationMethods, slices.Clone(methods)))
 	}
 	if r := ev.Repeated; r != nil {
@@ -1184,6 +1386,39 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 				add(KeyReviewSubjectNamespace, ev.ReviewSubjectNamespace)
 			}
 		}
+		if slices.Contains(reviewRoleKinds, ev.AccessRoleKind) {
+			add(KeyAccessRoleKind, ev.AccessRoleKind)
+		}
+		if ValidFormat(FormatK8sNameSegment, ev.AccessRoleName) {
+			add(KeyAccessRoleName, ev.AccessRoleName)
+		}
+		if ValidFormat(FormatK8sObjectName, ev.ReviewCampaign) {
+			add(KeyReviewCampaign, ev.ReviewCampaign)
+		}
+		if !ev.ReviewDecidedAt.IsZero() && ev.ReviewDecidedBy == "person" {
+			add(KeyReviewDecidedAt, ev.ReviewDecidedAt.UTC().Format(time.RFC3339Nano))
+		}
+	}
+	if ev.ActedByName != "" && ev.Action != ActionGrantExpire && ValidPrintableText(ev.ActedByName) {
+		add(KeyActedByName, ev.ActedByName)
+		if slices.Contains(actedBySources, ev.ActedBySource) {
+			add(KeyActedBySource, ev.ActedBySource)
+		}
+	}
+	if slices.Contains(GrantStepActions, ev.Action) {
+		if slices.Contains(grantScopes, ev.GrantScope) {
+			add(KeyGrantScope, ev.GrantScope)
+			if ValidFormat(FormatK8sNamespace, ev.GrantTargetNamespace) {
+				add(KeyGrantTargetNamespace, ev.GrantTargetNamespace)
+			}
+		}
+		if slices.Contains(grantTimesActions, ev.Action) && !ev.GrantNotBefore.IsZero() && !ev.GrantExpiresAt.IsZero() {
+			add(KeyGrantNotBefore, FormatGrantTime(ev.GrantNotBefore))
+			add(KeyGrantExpiresAt, FormatGrantTime(ev.GrantExpiresAt))
+		}
+		if ev.GrantJustificationGiven != nil {
+			attrs = append(attrs, attribute.Bool(KeyGrantJustificationGiven, *ev.GrantJustificationGiven))
+		}
 	}
 	if ev.Preview != PreviewUnknown {
 		attrs = append(attrs, attribute.Bool(KeyPreview, ev.Preview == PreviewTrue))
@@ -1196,6 +1431,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyObjectSubresource, ev.Subresource)
 	add(KeyObjectKind, ev.Kind)
 	add(KeyObjectName, ev.ObjectName)
+	add(KeyObjectScope, objectScopeOf(ev))
 	if !noChange {
 		add(KeyObjectUID, ev.ObjectUID)
 	}
@@ -1238,6 +1474,10 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyURLPath, ev.URLPath)
 	add(KeyRequestID, ev.RequestID)
 	add(KeyRecordPhase, ev.RecordPhase)
+	add(KeyTimeSource, ev.TimeSource)
+	if ValidDNSLabel(ev.GrantScopeName) {
+		add(KeyGrantScopeName, ev.GrantScopeName)
+	}
 	if ev.Duration != nil {
 		attrs = append(attrs, attribute.Int64(KeyDurationMS, ev.Duration.Milliseconds()))
 	}
@@ -1255,6 +1495,17 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 		add(KeyContentSHA256, ev.Content.SHA256)
 	}
 	add(KeyContentCapture, ev.Content.Capture)
+	add(KeyContentCaptureReason, ev.Content.CaptureReason)
+	add(KeyContentCheck, ev.Content.Check)
+	if ev.Content.Pieces >= 1 {
+		attrs = append(attrs, attribute.Int64(KeyContentPieces, ev.Content.Pieces))
+	}
+	if ValidSHA256Hex(ev.Content.HeadSHA256) {
+		add(KeyContentHeadSHA256, ev.Content.HeadSHA256)
+	}
+	if ValidSHA256Hex(ev.Content.GivenHeadSHA256) {
+		add(KeyContentGivenHeadSHA256, ev.Content.GivenHeadSHA256)
+	}
 	for _, c := range []struct {
 		k string
 		v *int64

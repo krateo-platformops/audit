@@ -130,16 +130,20 @@ func CallerOptionalActions() []string { return slices.Clone(callerOptionalAction
 // for policy_refused also authn.delegate.credential. For the reasons of v0.29.0:
 // session_end_not_allowed on SessionActions; session_ended on SignInActions (the
 // five logins, the OIDC step-up and both token exchanges) and on authn.delegate
-// and authn.delegate.credential (and, from v0.31.0, authn.logout and snowplow's call, call.dryRun, export, debug.shadowParity and restaction, not restaction.dryRun); account_blocked on the logins, the OIDC step-up
-// (MethodsActions) and authn.delegate and authn.delegate.credential.
+// and authn.delegate.credential (and, from v0.31.0, authn.logout and snowplow's call, call.dryRun, export, debug.shadowParity and restaction, and from v0.33.0 restaction.dryRun); account_blocked on the logins, the OIDC step-up
+// (MethodsActions) and authn.delegate and authn.delegate.credential. From v0.32.0
+// username_lookup_not_allowed on authn.username.lookup only; username_check_not_allowed,
+// bound to no action, is refused on authn.username.lookup (Check reports it unexpected).
 func ReasonActions(reason string) []string {
 	switch {
 	case reason == DenialReasonSessionEndNotAllowed:
 		return slices.Clone(sessionActions)
 	case reason == DenialReasonSessionEnded:
-		return append(slices.Clone(signInActions), ActionAuthnDelegate, ActionAuthnDelegateCredential, ActionAuthnLogout, "call", "call.dryRun", "export", "debug.shadowParity", "restaction")
+		return append(slices.Clone(signInActions), ActionAuthnDelegate, ActionAuthnDelegateCredential, ActionAuthnLogout, "call", "call.dryRun", "export", "debug.shadowParity", "restaction", "restaction.dryRun")
 	case reason == DenialReasonAccountBlocked:
 		return append(slices.Clone(methodsActions), ActionAuthnDelegate, ActionAuthnDelegateCredential)
+	case reason == DenialReasonUsernameLookupNotAllowed:
+		return []string{ActionAuthnUsernameLookup}
 	case !slices.Contains(signInReasons, reason):
 		return nil
 	case reason == DenialReasonPolicyRefused:

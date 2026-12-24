@@ -40,6 +40,20 @@ const (
 	// with it shows in the credential and address events. No rule: success stays
 	// allowed.
 	ActionIDPSetupLinkUsed = "idp.account.setup_link_used"
+	// ActionIDPProviderLinked: an outside identity provider was linked to an
+	// account, so the person can sign in through it from now on (v0.32.0). The
+	// alias of the outside provider is krateo.audit.identity_provider.broker;
+	// the person's name or id at that provider is never in the record.
+	ActionIDPProviderLinked = "idp.account.provider_linked"
+	// ActionIDPProviderUnlinked: an outside identity provider was unlinked from
+	// an account (v0.32.0). Same record as ActionIDPProviderLinked.
+	ActionIDPProviderUnlinked = "idp.account.provider_unlinked"
+	// ActionIDPAccountCreated: an account came into being through a sign-in or
+	// by self-registration (v0.32.0). When it came through an outside provider,
+	// krateo.audit.identity_provider.broker names it; the person's name or id
+	// at that provider is never written. An administrator's creation of an
+	// account is not this action: it is idp.admin.create.
+	ActionIDPAccountCreated = "idp.account.created"
 	// ActionIDPAdminCreate: an administrator created a resource of the
 	// provider.
 	ActionIDPAdminCreate = "idp.admin.create"
@@ -54,7 +68,8 @@ const (
 
 var (
 	idpAccountActions = []string{ActionIDPCredentialSet, ActionIDPCredentialRemoved, ActionIDPResetRequested,
-		ActionIDPEmailChanged, ActionIDPEmailVerified, ActionIDPProfileChanged, ActionIDPSetupLinkUsed}
+		ActionIDPEmailChanged, ActionIDPEmailVerified, ActionIDPProfileChanged, ActionIDPSetupLinkUsed,
+		ActionIDPProviderLinked, ActionIDPProviderUnlinked, ActionIDPAccountCreated}
 	idpAdminActions = []string{ActionIDPAdminCreate, ActionIDPAdminUpdate, ActionIDPAdminDelete, ActionIDPAdminAction}
 	idpActions      = slices.Concat([]string{ActionIDPSignin, ActionIDPSignout}, idpAccountActions, idpAdminActions)
 )
@@ -103,12 +118,31 @@ var (
 	// ErrTimeNotForWriter: Event.Time is set on a writer that does not take it
 	// (every writer but identity_provider). The record is written, with the
 	// time of the call as always, and the time the Event gave is ignored.
-	ErrTimeNotForWriter = errors.New("audit: Event.Time is only for the identity_provider writer")
+	ErrTimeNotForWriter = errors.New("audit: Event.Time is only for the identity_provider writer, and the controller writer with a TimeSource")
+	// ErrTimeSourceNeedsTime: the controller writer's TimeSource is stored or
+	// observed and Event.Time is zero. The record is not written: a made-up
+	// time would be a wrong fact (v0.32.0).
+	ErrTimeSourceNeedsTime = errors.New("audit: a TimeSource of stored or observed needs Event.Time")
+	// ErrTimeSourceUnknownHasTime: the TimeSource is unknown and Event.Time is
+	// set: the two contradict each other. The record is not written.
+	ErrTimeSourceUnknownHasTime = errors.New("audit: a TimeSource of unknown has no Event.Time")
 )
 
 // timeError is the error Event.Time gives on an Emitter of writer w at now, and
 // whether the record is still written.
-func timeError(w Writer, t, now time.Time) (err error, write bool) {
+func timeError(w Writer, source string, t, now time.Time) (err error, write bool) {
+	if w == WriterController {
+		switch {
+		case (source == TimeSourceStored || source == TimeSourceObserved) && t.IsZero():
+			return ErrTimeSourceNeedsTime, false
+		case (source == TimeSourceStored || source == TimeSourceObserved) && t.After(now.Add(MaxTimeSkew)):
+			return ErrTimeInFuture, false
+		case source == TimeSourceUnknown && !t.IsZero():
+			return ErrTimeSourceUnknownHasTime, false
+		case source == TimeSourceStored || source == TimeSourceObserved || source == TimeSourceUnknown:
+			return nil, true
+		}
+	}
 	switch {
 	case w == WriterIdentityProvider && t.IsZero():
 		return ErrTimeRequired, false
@@ -143,6 +177,8 @@ func evalIdentityProviderCondition(c Condition, present *record.Record) (holds, 
 		return actionIs(present, ActionIDPCredentialSet, ActionIDPCredentialRemoved) && outcomeIs(present, OutcomeSuccess), true
 	case CondIDPAccountSucceeded:
 		return idpActionIs(present, idpAccountActions) && outcomeIs(present, OutcomeSuccess), true
+	case CondIDPProviderLinkSucceeded:
+		return actionIs(present, ActionIDPProviderLinked, ActionIDPProviderUnlinked) && outcomeIs(present, OutcomeSuccess), true
 	case CondIDPProfileChanged:
 		return actionIs(present, ActionIDPProfileChanged), true
 	case CondIDPSetupLink:

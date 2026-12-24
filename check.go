@@ -110,12 +110,28 @@ func (v Violation) String() string { return v.Key + ": " + string(v.Reason) }
 // record conforms.
 //
 // Check sees attributes only. CheckRecord also checks the LogRecord EventName.
-func Check(w Writer, attrs []attribute.KeyValue) []Violation {
+func Check(w Writer, attrs []attribute.KeyValue) []Violation { return checkWith(w, attrs, false) }
+
+// CheckStrict is Check for a record written by the current library (v0.33.0): the keys that
+// v0.33.0 added to a conditional rule are required of every record, as Emit writes them (or
+// marks them), not only of a record that shows it knows v0.33.0 (see the condition v33_signal).
+// It is for the tests of the writers (audittest), which test today's library; stored records
+// are judged by Check.
+func CheckStrict(w Writer, attrs []attribute.KeyValue) []Violation { return checkWith(w, attrs, true) }
+
+// strictSentinel is a key no record carries: Check sets it in its own view to make the condition
+// v33_signal hold on every record.
+const strictSentinel = "\x00strict"
+
+func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 	if !slices.Contains(schemaWriters, w) {
 		return []Violation{{Reason: ReasonUnknownWriter}}
 	}
 	var out []Violation
 	present := map[string]attribute.Value{}
+	if strict {
+		present[strictSentinel] = attribute.BoolValue(true)
+	}
 	view := record.New(present) // what the conditions read; the map is Check's own
 	var perAction []string      // keys whose values depend on the action, with a value that passed checkValue
 	for _, kv := range attrs {
@@ -245,7 +261,10 @@ func Check(w Writer, attrs []attribute.KeyValue) []Violation {
 			selfChange = act.AsString() == ActionMembershipJoin || act.AsString() == ActionMembershipLeave ||
 				// An identity provider's account action is about an account, also
 				// the actor's own (v0.27.0).
-				w == WriterIdentityProvider && slices.Contains(idpAccountActions, act.AsString())
+				w == WriterIdentityProvider && slices.Contains(idpAccountActions, act.AsString()) ||
+				// A person who gives themselves a right is the case an inspector
+				// looks for first (v0.33.0): the writes of role bindings.
+				accessBindingWriteOf(act.AsString(), strVal(present[KeyObjectAPIGroup]), strVal(present[KeyObjectResource]), strVal(present[KeyVerb]))
 		}
 		if u, ok := present[KeyUserName]; ok && !selfChange && a.Type() == attribute.STRING && a.AsString() == u.AsString() {
 			out = append(out, Violation{Key: KeyAffectedUser, Reason: ReasonAffectedUserIsActor})
@@ -474,6 +493,10 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return actionIs(present, ActionCampaignDecide), true
 	case CondReviewActorMismatch:
 		return reviewActorMismatch(present), true
+	case CondReviewDecidedByPerson:
+		return reviewDecidedBy(present) == "person", true
+	case CondReviewDecidedByNoPerson:
+		return reviewDecidedBy(present) == "deadline" || reviewDecidedBy(present) == "person_unattested", true
 	case CondReviewSubjectServiceAccount:
 		return reviewSubjectKind(present) == "ServiceAccount", true
 	case CondPersonNamed:
@@ -517,7 +540,7 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondSignInReasonOffAction:
 		return signInOffAction(present), true
 	case CondMethodsAllowed:
-		return actionIs(present, methodsActions...) && !callerUnknown(present) && !present.HasPrefix(repeatedPrefix), true
+		return (actionIs(present, methodsActions...) || actionIs(present, "call", "call.dryRun", "restaction", "restaction.dryRun")) && !callerUnknown(present) && !present.HasPrefix(repeatedPrefix), true
 	case CondPublicActor:
 		c, ok := present.Get(KeyActorClass)
 		return ok && c.Type() == attribute.STRING && c.AsString() == string(ClassPublic), true
@@ -527,14 +550,53 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return refusedBeforeStream(present), true
 	case CondPAMAnswered:
 		return answered(present), true
+	case CondPAMAuthorisedByGrant:
+		return answered(present) && !actionIs(present, ActionPAMReplay, ActionPAMReplayList), true
+	case CondPAMReplayListing:
+		return actionIs(present, ActionPAMReplayList), true
 	case CondPAMRecordedStream:
 		return recordedStream(present), true
 	case CondPAMServedReplay:
 		return servedReplay(present), true
+	case CondGrantStep:
+		return grantStep(present), true
+	case CondGrantExpire:
+		return actionIs(present, ActionGrantExpire), true
+	case CondGrantPersonStep:
+		return actionIs(present, ActionGrantRequest, ActionGrantApprove, ActionGrantDeny), true
+	case CondActedByNamed:
+		_, ok := present.Get(KeyActedByName)
+		return ok, true
+	case CondGrantTimesAllowed:
+		return actionIs(present, grantTimesActions...), true
+	case CondGrantTimesRequired:
+		return actionIs(present, ActionGrantApprove) && strOf(present, KeyTimeSource) == TimeSourceStored, true
+	case CondGrantTimesUnpaired:
+		return grantTimesUnpaired(present), true
+	case CondGrantTargetWithoutScope:
+		_, t := present.Get(KeyGrantTargetNamespace)
+		_, s := present.Get(KeyGrantScope)
+		return t && !s, true
+	case CondGrantObjectMismatch:
+		return grantObjectMismatch(present), true
+	case CondGrantRequestIDMismatch:
+		return grantRequestIDMismatch(present), true
+	case CondGrantPhaseMismatch:
+		return grantPhaseMismatch(present), true
+	case CondPAMReplayAnswered:
+		return replayAnswered(present), true
+	case CondPAMReplayPerson:
+		return servedReplay(present), true
+	case CondPAMReplayOwnSession:
+		return actionIs(present, ActionPAMReplay) && strOf(present, KeyDenialReason) == DenialReasonReplayOwnSession, true
+	case CondPAMCheckContradictsOutcome:
+		return checkContradictsOutcome(present), true
+	case CondPAMStatusExpected:
+		return answered(present) && !actionIs(present, ActionPAMReplay), true
 	case CondPAMSession:
 		return actionIs(present, ActionPAMReplay) || actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...) && !refusedBeforeStream(present), true
 	case CondPAMSessionRequired:
-		return actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...) && !refusedBeforeStream(present) || servedReplay(present), true
+		return actionIs(present, ActionPAMStream) && subresourceIs(present, recordedSubresources...) && !refusedBeforeStream(present) || replayAnswered(present) || actionIs(present, ActionPAMReplay) && strOf(present, KeyDenialReason) == DenialReasonReplayOwnSession, true
 	case CondPAMPathNotRead:
 		return strOf(present, KeyDenialReason) == DenialReasonPathNotCanonical, true
 	case CondPAMReasonContradictsPath:
@@ -544,6 +606,26 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return streamTarget(present) && reason != DenialReasonPathNotCanonical || reason == DenialReasonSubresourceNotAllowed, true
 	case CondPAMCaptureStored:
 		return recordedStream(present) && captureStored(present), true
+	case CondPAMCapturePartial:
+		return recordedStream(present) && captureIs(present, ContentCapturePartial), true
+	case CondPAMCaptureReasoned:
+		return recordedStream(present) && captureIs(present, ContentCapturePartial, ContentCaptureFailed), true
+	case CondPAMNotStartedPartial:
+		return capturePartialNotStarted(present), true
+	case CondPAMNullHead:
+		return nullHead(present), true
+	case CondPAMCheckGiven:
+		return checkGiven(present), true
+	case CondPAMNullGivenHead:
+		return nullGivenHead(present), true
+	case CondPAMKeyContradictsPieces:
+		return keyContradictsPieces(present), true
+	case CondPAMInPieces:
+		return recordedStream(present) && captureStored(present) && keptInPieces(present), true
+	case CondPAMWholeStored:
+		return recordedStream(present) && captureStored(present) && !keptInPieces(present), true
+	case CondPAMPiecesAllowed:
+		return recordedStream(present) && captureStored(present) || replayAnswered(present), true
 	case CondPAMObjectStored:
 		return recordedStream(present) && captureStored(present) || servedReplay(present), true
 	case CondPAMStdioStream:
@@ -616,9 +698,43 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		n, ok := intOf(present, KeySessionCredentialsRemoved)
 		return actionIs(present, ActionAuthnSessionEnd) && strOf(present, KeyOutcome) == OutcomeSuccess && ok && n >= 1, true
 	case CondAffectedUserNamed:
-		return strOf(present, KeyDenialReason) == DenialReasonBadCredentials || actionIs(present, sessionActions...), true
+		return strOf(present, KeyDenialReason) == DenialReasonBadCredentials || actionIs(present, sessionActions...) || accessBindingWriteRec(present), true
 	case CondBoundReasonOffAction:
 		return boundReasonOffAction(present), true
+	case CondV33Signal:
+		return v33Signal(present), true
+	case CondAccessBindingExpected:
+		return accessBindingWriteRec(present) && v33Signal(present), true
+	case CondAccessRoleExpected:
+		return actionIs(present, ActionCampaignDecide) || (accessBindingWriteRec(present) && v33Signal(present)), true
+	case CondAccessRulesExpected:
+		return accessRoleWriteRec(present) && v33Signal(present), true
+	case CondAccessBindingWrite:
+		return accessBindingWriteRec(present), true
+	case CondAccessRoleWrite:
+		return accessRoleWriteRec(present), true
+	case CondAccessWrite:
+		return accessBindingWriteRec(present) || accessRoleWriteRec(present), true
+	case CondAccessRoleAllowed:
+		return actionIs(present, ActionCampaignDecide) || accessBindingWriteRec(present), true
+	case CondAccessBasisNeeded:
+		return accessBasisNeeded(present), true
+	case CondAccessBasisContradictsOutcome:
+		return accessBasisContradicts(present), true
+	case CondObjectScopeContradicts:
+		return objectScopeContradicts(present), true
+	case CondAccessCreatedByUpdate:
+		return accessCreatedByUpdate(present), true
+	case CondAccessBeforeExpected:
+		return accessBeforeExpected(present), true
+	case CondAccessPersonRecipient:
+		return accessPersonRecipient(present), true
+	case CondAccessRecipientsCountMismatch:
+		return accessRecipientsCountMismatch(present), true
+	case CondApprovalStepNoneAllowed:
+		return accessBindingWriteRec(present), true
+	case CondAffectedUserRequired:
+		return (actionIs(present, sessionActions...) && strOf(present, KeyOutcome) == OutcomeSuccess) || accessPersonRecipient(present), true
 	case CondNoChange:
 		return has(KeyNoChange), true
 	case CondGrantExchangeApproved:
@@ -641,6 +757,9 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		}
 		r, ok := present.Get(KeyDenialReason)
 		return ok && r.Type() == attribute.STRING && r.AsString() == DenialReasonAudienceNotAllowed, true
+	}
+	if holds, known := evalSignInLinkCondition(c, present); known {
+		return holds, true
 	}
 	return evalIdentityProviderCondition(c, present)
 }
@@ -717,7 +836,7 @@ func markersOf(present map[string]attribute.Value) map[string]bool {
 // them would have to write it here. The target marker is listed when the
 // record names no target.
 func missingMarkers(ws []Writer, attrs []attribute.KeyValue) []string {
-	present := map[string]attribute.Value{}
+	present := map[string]attribute.Value{strictSentinel: attribute.BoolValue(true)} // Emit always marks (v33_signal)
 	for _, kv := range attrs {
 		present[string(kv.Key)] = kv.Value
 	}
@@ -787,8 +906,10 @@ func checkValue(spec *KeySpec, r Requirement, v attribute.Value) (Reason, bool) 
 			return ReasonBadEnum, true
 		}
 	case TypeStringSlice:
-		if len(stringList(v)) == 0 {
+		if n := len(stringList(v)); n == 0 && !spec.EmptyList {
 			return ReasonEmpty, true
+		} else if spec.MaxItems > 0 && n > spec.MaxItems {
+			return ReasonOutOfRange, true
 		}
 	case TypeInt:
 		if spec.Min != nil && v.AsInt64() < *spec.Min {

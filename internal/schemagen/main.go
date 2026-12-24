@@ -230,8 +230,12 @@ type key struct {
 	CredentialFree bool `yaml:"credential_free"`
 	// Minimum and LessThan bound an int key: from below, and by another int
 	// key of the same record.
-	Minimum     *int64                 `yaml:"minimum"`
-	LessThan    string                 `yaml:"less_than"`
+	Minimum  *int64 `yaml:"minimum"`
+	LessThan string `yaml:"less_than"`
+	// MaxItems bounds a string list from above, and EmptyList lets it be
+	// empty (v0.33.0): an empty list then says "none", never "not known".
+	MaxItems    int                    `yaml:"max_items"`
+	EmptyList   bool                   `yaml:"empty_list"`
 	Description string                 `yaml:"description"`
 	Writers     map[string]requirement `yaml:"writers"`
 }
@@ -407,6 +411,12 @@ func (s *schema) validate() error {
 		}
 		if (k.Minimum != nil || k.LessThan != "") && k.Type != "int" {
 			return fmt.Errorf("key %q: minimum and less_than bound an int key, not %s", k.Name, k.Type)
+		}
+		if (k.MaxItems != 0 || k.EmptyList) && k.Type != "string[]" {
+			return fmt.Errorf("key %q: max_items and empty_list belong to a string list, not %s", k.Name, k.Type)
+		}
+		if k.MaxItems < 0 {
+			return fmt.Errorf("key %q: max_items is negative", k.Name)
 		}
 		if k.NotWhen != "" && !condIDs[k.NotWhen] {
 			return fmt.Errorf("key %q: not_when %q is not a declared condition", k.Name, k.NotWhen)
@@ -1120,6 +1130,8 @@ var schemaKeys = []KeySpec{
 		CredentialFree: {{.CredentialFree}},
 		Min: {{if .Minimum}}minOf({{deref .Minimum}}){{else}}nil{{end}},
 		LessThan: {{q .LessThan}},
+		MaxItems: {{.MaxItems}},
+		EmptyList: {{.EmptyList}},
 		Description: {{q .Description}},
 		Writers: map[Writer]Requirement{
 {{- $r := reqs $k}}

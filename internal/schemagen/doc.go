@@ -539,6 +539,9 @@ var actionLiterals = []actionLiteral{
 	{"identity_provider", "idp.account.email_verified", "the e-mail address of an account was verified"},
 	{"identity_provider", "idp.account.profile_changed", "the profile of an account was changed; krateo.audit.changed_fields names the fields, never a value"},
 	{"identity_provider", "idp.account.setup_link_used", "a person used a link to set an account up (krateo.audit.required_actions says what they were asked to do)"},
+	{"identity_provider", "idp.account.provider_linked", "an outside identity provider was linked to an account (krateo.audit.identity_provider.broker names it, on success; the person's name or id at that provider is never written)"},
+	{"identity_provider", "idp.account.provider_unlinked", "an outside identity provider was unlinked from an account (same record as provider_linked)"},
+	{"identity_provider", "idp.account.created", "an account came into being through a sign-in or by self-registration (krateo.audit.identity_provider.broker names the outside provider when it came through one; an administrator's creation is idp.admin.create, not this)"},
 	{"identity_provider", "idp.admin.create", "an administrator created a resource of the provider (the resource type and path say which)"},
 	{"identity_provider", "idp.admin.update", "an administrator updated a resource of the provider"},
 	{"identity_provider", "idp.admin.delete", "an administrator deleted a resource of the provider"},
@@ -548,8 +551,14 @@ var actionLiterals = []actionLiteral{
 	{"controller", "helm.reconcile", "helm reconciles a release to its desired state: Observe's self-heal or Update, through plumbing's Reconcile, a three-way merge that patches drift and prunes children"},
 	{"controller", "helm.rollback", "helm rolls a release back: Observe clearing a release stuck pending past the grace, and Delete's rollback; real child patches, creates and deletes (plumbing#140 per-child verdicts)"},
 	{"controller", "helm.uninstall", "the deletion of a release's objects, by helm or by the controller before it (cdc's Delete)"},
-	{"controller", "campaign.decide", "one decision of an access review (v0.30.0): `krateo.audit.review.decision` (keep or revoke) and `krateo.audit.review.decided_by` (person, deadline or person_unattested), the binding as the object, the one subject of the grant (`krateo.audit.review.subject_kind` User, Group or ServiceAccount, with a name and, for a ServiceAccount, a namespace) and, for a User only, the person as `krateo.audit.affected_user.name`; the actor is a person (class human) for person and the program's service account (class controller) for the other two; the cause names the AccessReviewDecision or the AccessReviewCampaign"},
+	{"controller", "campaign.decide", "one decision of an access review (v0.30.0): `krateo.audit.review.decision` (keep or revoke) and `krateo.audit.review.decided_by` (person, deadline or person_unattested), the binding as the object, the one subject of the grant (`krateo.audit.review.subject_kind` User, Group or ServiceAccount, with a name and, for a ServiceAccount, a namespace) and, for a User only, the person as `krateo.audit.affected_user.name`; the actor is a person (class human) for person and the program's service account (class controller) for the other two; the cause names the AccessReviewDecision or the AccessReviewCampaign; from v0.32.0 also the right that was removed (`krateo.audit.access.role_kind` ClusterRole or Role, `krateo.audit.access.role_name`), the campaign (`krateo.audit.review.campaign`) and, for person only (required), the API server's time of the decision (`krateo.audit.review.decided_at`, never with deadline or person_unattested); the verb is update"},
 	{"controller", "access.mark.set", "the namespace of a person was marked as without access (v0.30.0): the namespace is the object, the person `krateo.audit.affected_user.name` (required), the cause the UserLifecycle object; one record per real change, not per pass"},
+	// The steps of an emergency-access grant (v0.32.0).
+	{"controller", "grant.request", "a person asked for a grant (v0.32.0): one record, phase result; the object is the Grant (breakglass.krateo.io, grants), krateo.audit.affected_user.name the person it is for, krateo.audit.acted_by.name the one who asked"},
+	{"controller", "grant.approve", "a grant was approved (v0.32.0): as grant.request; krateo.audit.acted_by.name the approver; the period of the grant in krateo.audit.grant.not_before and expires_at when the time stands on the object"},
+	{"controller", "grant.deny", "a grant was denied (v0.32.0): as grant.request; krateo.audit.acted_by.name the one who denied"},
+	{"controller", "grant.revoke", "a grant was revoked (v0.32.0): as grant.request; krateo.audit.acted_by.name the one who revoked, absent when the program did it itself"},
+	{"controller", "grant.expire", "a grant ran out (v0.32.0): as grant.request, with no krateo.audit.acted_by.name: nobody did the step"},
 	{"controller", "access.mark.remove", "the mark of a namespace as without access was removed (v0.30.0), as access.mark.set"},
 	// core-provider's own writes (v0.14.0), at core-provider@b1f9b5f (core-provider#423, #464),
 	// go/core-provider/internal/. No secret.delete: no core-provider site deletes a credential Secret.
@@ -594,7 +603,8 @@ var actionLiterals = []actionLiteral{
 	// The privileged-access proxy's actions (v0.19.0). krateo.audit.record_phase declares them, per action.
 	{"pam", "pam.request", "a request the privileged-access proxy served, one record (phase request); a Kubernetes API request, authorised by the caller's authn token and made as a short-lived client certificate"},
 	{"pam", "pam.stream", "a watch or an exec, attach or port-forward stream the proxy served: an open record and a close record (phases open and close) that share krateo.audit.request_id; the close record of an exec, attach or port-forward carries the recording's object key, hash, byte counts and capture result"},
-	{"pam", "pam.replay", "a fetch of a stored session recording, one record (phase request); krateo.audit.pam.session_id names the session and krateo.audit.content.object_key its recording"},
+	{"pam", "pam.replay", "a fetch of a stored session recording, one record (phase request); krateo.audit.pam.session_id names the session and krateo.audit.content.object_key its recording (the prefix of the pieces, or the one object); krateo.audit.content.check says what the replay found and krateo.audit.affected_user.name is the person recorded (v0.32.0)"},
+	{"pam", "pam.replay.list", "a listing of the recordings a person may replay, one record (phase request, verb list, method GET); it names no session, no recording and no filter (v0.32.0)"},
 }
 
 // actionReaders is the sentence naming the rules that read krateo.action,
@@ -710,6 +720,12 @@ func keyNotes(k key) string {
 	}
 	if k.LessThan != "" {
 		notes = append(notes, "Less than `"+k.LessThan+"` on the same record.")
+	}
+	if k.MaxItems > 0 {
+		notes = append(notes, fmt.Sprintf("At most %d entries.", k.MaxItems))
+	}
+	if k.EmptyList {
+		notes = append(notes, "May be an empty list: none, never \"not known\".")
 	}
 	if k.OnlyWhen != "" {
 		notes = append(notes, "**Only when** `"+k.OnlyWhen+"` holds; anywhere else `Check` reports it `unexpected`.")

@@ -132,9 +132,9 @@ func TestV31_SessionEndedOnTheCalls(t *testing.T) {
 			t.Errorf("session_ended is not allowed on %s", a)
 		}
 	}
-	// the dry run of a restaction is not a call a token is checked on
-	if slices.Contains(ReasonActions(DenialReasonSessionEnded), "restaction.dryRun") {
-		t.Error("session_ended is allowed on restaction.dryRun")
+	// v0.33.0: a dry run resolves the credential where a real call does
+	if !slices.Contains(ReasonActions(DenialReasonSessionEnded), "restaction.dryRun") {
+		t.Error("session_ended is not allowed on restaction.dryRun")
 	}
 	for _, r := range []string{DenialReasonSessionEndNotAllowed, DenialReasonAccountBlocked} {
 		if slices.Contains(ReasonActions(r), "call") || slices.Contains(ReasonActions(r), "restaction") {
@@ -210,7 +210,7 @@ func TestV31_LookupRecords(t *testing.T) {
 	denied := kvs(emitSession(t, func() Event {
 		ev := lookupEvent(OutcomeDenied)
 		ev.LookupIdentityClaim, ev.LookupNamesFound = sessionClaim, ptrInt(1)
-		ev.DenialReason = DenialReasonUsernameCheckNotAllowed
+		ev.DenialReason = DenialReasonUsernameLookupNotAllowed
 		return ev
 	}()))
 	for _, kv := range denied {

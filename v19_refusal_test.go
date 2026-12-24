@@ -187,7 +187,7 @@ func TestEmitPAM_ACloseOfAStreamCutMidSessionKeepsItsReferences(t *testing.T) {
 func TestPAM_NoRefusalBeforeAStreamOnAReplay(t *testing.T) {
 	deniedReplay := func(reason string) mod {
 		return mod{set: map[string]any{"krateo.audit.outcome": "denied", subDenial: reason},
-			del: []string{"http.response.status_code", "krateo.audit.token.audience", "krateo.audit.content.object_key"}}
+			del: []string{"http.response.status_code", "krateo.audit.token.audience", "krateo.audit.content.object_key", "krateo.audit.content.check", "krateo.audit.content.given_head_sha256", "krateo.audit.affected_user.name"}}
 	}
 	var recs []rec
 	for _, r := range []string{"subresource_not_allowed", "upgrade_not_allowed", "protocol_not_allowed"} {

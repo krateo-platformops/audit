@@ -180,7 +180,7 @@ func unaccepted(vs []audit.Violation, opts []Option) []audit.Violation {
 // violation on key for attrs.
 func AssertViolation(t testing.TB, w audit.Writer, attrs []attribute.KeyValue, key string) {
 	t.Helper()
-	vs := audit.Check(w, attrs)
+	vs := audit.CheckStrict(w, attrs)
 	if !slices.ContainsFunc(vs, func(v audit.Violation) bool { return v.Key == key }) {
 		t.Errorf("audittest: Check(%s) reports no violation on %s; it reports %v", w, key, vs)
 	}
@@ -213,7 +213,7 @@ func AssertRemovalDetected(t testing.TB, w audit.Writer, rec sdklog.Record, key 
 		related[audit.RuleTarget] = true
 	}
 
-	fresh := slices.DeleteFunc(audit.Check(w, removed), func(v audit.Violation) bool {
+	fresh := slices.DeleteFunc(audit.CheckStrict(w, removed), func(v audit.Violation) bool {
 		return slices.Contains(base, v)
 	})
 	if !slices.Contains(fresh, audit.Violation{Key: key, Reason: audit.ReasonMissing}) {
@@ -320,7 +320,7 @@ func AssertEnumsDetected(t testing.TB, w audit.Writer, rec sdklog.Record, opts .
 		mutated[i] = attribute.KeyValue{Key: kv.Key, Value: bad}
 		related := relatedTo(w, spec.Name, attrs, mutated)
 
-		fresh := slices.DeleteFunc(audit.Check(w, mutated), func(v audit.Violation) bool {
+		fresh := slices.DeleteFunc(audit.CheckStrict(w, mutated), func(v audit.Violation) bool {
 			return slices.Contains(base, v)
 		})
 		if !slices.Contains(fresh, audit.Violation{Key: spec.Name, Reason: audit.ReasonBadEnum}) {

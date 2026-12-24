@@ -58,7 +58,8 @@ func TestWriters_ConformAndEveryRequiredKeyIsDetected(t *testing.T) {
 			opts: []audit.Option{audit.WithActor(sa, audit.ClassController)}, ctx: spanCtx,
 			ev: audit.Event{Message: "grant revoked", AffectedUser: "alice", Action: "revoke", Verb: "delete",
 				Outcome: audit.OutcomeSuccess, Namespace: "tenant-a", Group: "rbac.authorization.k8s.io", Version: "v1",
-				Resource: "rolebindings", Kind: "RoleBinding", ObjectName: "alice-edit", Preview: audit.PreviewFalse},
+				Resource: "rolebindings", Kind: "RoleBinding", ObjectName: "alice-edit", Preview: audit.PreviewFalse,
+				AccessRoleKind: "ClusterRole", AccessRoleName: "edit", AccessRecipients: []string{"User/alice"}, AccessBasis: "cached"},
 		},
 		{
 			name: "identity-lifecycle deactivation (cluster-scoped IdP action)", w: audit.WriterController,

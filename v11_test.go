@@ -104,6 +104,15 @@ var formatCases = map[string][]struct {
 		{"/sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast", false},
 		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast\n", false},
 		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast/x", false},
+		// v0.32.0: the prefix of a recording kept in pieces, with the trailing slash and no extension.
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb/", true},
+		{"sessions/2024/02/29/00000000-0000-4000-8000-0000000000bb/", true},
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb", false},          // no slash, no extension
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb//", false},        // two slashes
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb/00000001", false}, // a piece is not a recording's name
+		{"sessions/2026/02/30/00000000-0000-4000-8000-0000000000bb/", false},         // February 30
+		{"sessions/2026/12/17/alice/", false},                                        // a name
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast/", false},    // an extension and a slash
 		{"", false},
 	},
 	// v0.19.0: the name of a grant, a Kubernetes object name.
@@ -191,6 +200,20 @@ var formatCases = map[string][]struct {
 	FormatRealmName: {
 		{"master", true}, {"Example Realm", true}, {"example-realm", true}, {"日本語", true}, {strings.Repeat("r", 128), true},
 		{"", false}, {strings.Repeat("r", 129), false}, {"a?b", false}, {"a\nb", false}, {"a\rb", false}, {"a\x00b", false}, {"a\u202eb", false},
+	},
+	// v0.33.0: one recipient and one permission of a right.
+	FormatAccessRecipient: {
+		{"User/example-person", true}, {"Group/example-team", true}, {"User/a@example.org: x/#y", true}, {"ServiceAccount/example-ns/example-sa", true},
+		{"User/" + strings.Repeat("a", 1000), true},
+		{"", false}, {"User", false}, {"User/", false}, {"Role/example", false}, {"ServiceAccount/example-ns", false}, {"ServiceAccount/Bad_NS/x", false},
+		{"/User/x", false}, {" User/x", false}, {"User/a\nb", false}, {"User/" + strings.Repeat("a", 1001), false},
+	},
+	FormatAccessPermission: {
+		{"get /pods", true}, {"list apps/deployments", true}, {"* */*", true}, {"get */pods", true}, {"get apps/deployments/status", true},
+		{"get url:/healthz", true}, {"get /secrets (2 named)", true},
+		{"", false}, {"get", false}, {"get pods", false}, {"Get /pods", false}, {"get /Pods", false}, {"get apps/deployments/status/x", false},
+		{"get url:", false}, {"get /secrets (0 named)", false}, {"get /secrets (02 named)", false}, {"get url:/x (1 named)", false}, {" get /pods", false},
+		{"get Apps/x", false},
 	},
 	FormatResourcePath: {
 		{"users/0a08bb91", true}, {"roles/Team Lead (EU)", true}, {"roles/a%2Fb", true}, {"a", true}, {strings.Repeat("a", 1024), true},

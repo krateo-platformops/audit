@@ -83,13 +83,28 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	// v0.30.0: the decision of an access review.
 	"krateo.audit.review.decision", "krateo.audit.review.decided_by", "krateo.audit.review.subject_kind", "krateo.audit.review.subject_name", "krateo.audit.review.subject_namespace",
 	// v0.31.0: which platform names belong to an identity.
-	"krateo.audit.lookup.identity_claim", "krateo.audit.lookup.names_found"}
+	"krateo.audit.lookup.identity_claim", "krateo.audit.lookup.names_found",
+	// v0.32.0: the link between the two records of one sign-in.
+	"krateo.audit.identity_provider.session_sha256",
+	// v0.32.0: the right, the campaign and the time of a campaign.decide record.
+	"krateo.audit.access.role_kind", "krateo.audit.access.role_name", "krateo.audit.review.campaign", "krateo.audit.review.decided_at",
+	// v0.33.0: the right a write gave, the scope of the object, the second factor and the approval step.
+	"krateo.audit.object_ref.scope", "krateo.audit.access.recipients", "krateo.audit.access.recipients_count", "krateo.audit.access.recipients_before",
+	"krateo.audit.access.recipients_before_count", "krateo.audit.access.basis", "krateo.audit.access.rules_added", "krateo.audit.access.rules_removed",
+	"krateo.audit.access.rules_added_count", "krateo.audit.access.rules_removed_count", "krateo.audit.access.rule_names_changed",
+	"krateo.audit.authentication.time", "krateo.audit.authentication.step_up", "krateo.audit.approval.state",
+	// v0.32.0: a recording kept in pieces, the replay's check, the source of a step's time and the steps of a grant.
+	"krateo.audit.content.pieces", "krateo.audit.content.head_sha256", "krateo.audit.content.capture_reason", "krateo.audit.content.check",
+	"krateo.audit.content.given_head_sha256", "krateo.audit.time_source", "krateo.audit.grant.scope_name", "krateo.audit.acted_by.name",
+	"krateo.audit.acted_by.source", "krateo.audit.grant.scope", "krateo.audit.grant.target_namespace", "krateo.audit.grant.not_before",
+	"krateo.audit.grant.expires_at", "krateo.audit.grant.justification_given"}
 
 // diffUsesNewAction reports whether the record is one of the two exchanges,
 // whose success the release makes stricter (the audience, the approver).
 func diffUsesNewAction(action string) bool {
 	return action == "grant.exchange" || action == "token.exchange" ||
-		action == "authn.logout" || action == "authn.username.lookup" // v0.31.0: new actions, written out so the file compiles against older tags
+		action == "idp.account.provider_linked" || action == "idp.account.provider_unlinked" || action == "idp.account.created" || action == "authn.logout" || action == "authn.username.lookup" || // v0.31.0: new actions, written out so the file compiles against older tags
+		action == "pam.replay.list" || action == "grant.request" || action == "grant.approve" || action == "grant.deny" || action == "grant.revoke" || action == "grant.expire" // v0.32.0
 }
 
 // diffNonCanonicalPath reports whether a path has an empty segment, a `.` or
@@ -289,6 +304,7 @@ func diffCorpus(t *testing.T, records, events int, mutate func([]attribute.KeyVa
 				lines = append(lines, string(kv.Key)+"="+kv.Value.Emit())
 				return true
 			})
+			lines = diffWithoutOwnScope(lines)
 			slices.Sort(lines)
 			b.WriteString(shortDigest(strings.Join(lines, "\n"), r.Body().String(), r.SeverityText()))
 		}
@@ -351,8 +367,12 @@ func diffUsesV25(w Writer, attrs []attribute.KeyValue) bool {
 				return true
 			}
 		case "krateo.audit.affected_user.name":
+			if w == WriterRequest || w == WriterPAM {
+				return true // v0.26.0 opens it to the request writer, v0.32.0 to pam: not-for-writer before, unexpected or valid now
+			}
+		case "krateo.audit.identity_provider.client_id":
 			if w == WriterRequest {
-				return true // v0.26.0 opens it to the request writer: not-for-writer before, unexpected now
+				return true // v0.32.0 opens it to the request writer on the sign-in link actions: not-for-writer before, unexpected or valid now
 			}
 		case "krateo.restaction.name", "krateo.restaction.namespace":
 			if w == WriterController {
@@ -373,8 +393,27 @@ func diffEventUsesV25(w Writer, ev Event) bool {
 	if ev.Outcome == "unknown" {
 		return true
 	}
+	if ev.IdentityProvider.ClientID != "" && w == WriterRequest {
+		return true // v0.32.0: kept on the sign-in link actions, dropped before
+	}
+	if ev.AffectedUser != "" && w == WriterPAM {
+		return true // v0.32.0 opens affected_user.name to pam: Emit dropped it before
+	}
 	if w != WriterAction && w != WriterController {
 		return false
 	}
 	return ev.RequestID != "" || ev.RecordPhase != ""
+}
+
+// diffWithoutOwnScope takes out of an Emit record exactly the one line v0.33.0
+// adds on its own: krateo.audit.object_ref.scope=namespaced, written where the
+// record has a namespace. Any other line, and the key with any other value or
+// on a record without a namespace, stays and is compared. Written with names,
+// so this file compiles against older tags.
+func diffWithoutOwnScope(lines []string) []string {
+	hasNamespace := slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, "k8s.namespace.name=") })
+	if !hasNamespace {
+		return lines
+	}
+	return slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return l == "krateo.audit.object_ref.scope=namespaced" })
 }

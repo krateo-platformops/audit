@@ -161,7 +161,9 @@ func coverageProblems(rows []coverageRow, defined map[string]bool) []string {
 		}
 
 		refs := coverageRef.FindAllStringSubmatch(r.owner, -1)
-		if len(refs) == 0 {
+		// A row nobody has taken yet (status not audited, no emitter, so no
+		// planned literal) may say so with "—" instead of a guessed issue.
+		if len(refs) == 0 && !(r.owner == "—" && r.status == "not audited" && r.action == "") {
 			add(r, "no owner issue")
 		}
 		for _, m := range refs {
