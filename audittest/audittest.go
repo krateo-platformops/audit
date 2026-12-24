@@ -156,11 +156,13 @@ func AllowIncomplete(keys ...string) Option {
 }
 
 // AssertConformant fails t unless rec conforms to the schema for writer w:
-// audit.CheckRecord reports nothing (apart from what AllowIncomplete
-// accepts).
+// audit.CheckRecordStrict reports nothing (apart from what AllowIncomplete
+// accepts). Strict means the record is judged as one written by this library:
+// the keys that v0.33.0 added to a rule are required of it (or marked), as
+// Emit writes them, also when the record shows none of them.
 func AssertConformant(t testing.TB, w audit.Writer, rec sdklog.Record, opts ...Option) {
 	t.Helper()
-	for _, v := range unaccepted(audit.CheckRecord(w, rec.EventName(), Attributes(rec)), opts) {
+	for _, v := range unaccepted(audit.CheckRecordStrict(w, rec.EventName(), Attributes(rec)), opts) {
 		t.Errorf("audittest: %s record does not conform: %s", w, v)
 	}
 }
@@ -176,7 +178,7 @@ func unaccepted(vs []audit.Violation, opts []Option) []audit.Violation {
 	})
 }
 
-// AssertViolation fails t unless audit.Check, for writer w, reports a
+// AssertViolation fails t unless audit.CheckStrict, for writer w, reports a
 // violation on key for attrs.
 func AssertViolation(t testing.TB, w audit.Writer, attrs []attribute.KeyValue, key string) {
 	t.Helper()
@@ -200,7 +202,7 @@ func AssertViolation(t testing.TB, w audit.Writer, attrs []attribute.KeyValue, k
 func AssertRemovalDetected(t testing.TB, w audit.Writer, rec sdklog.Record, key string, opts ...Option) {
 	t.Helper()
 	attrs := Attributes(rec)
-	base := audit.CheckRecord(w, rec.EventName(), attrs)
+	base := audit.CheckRecordStrict(w, rec.EventName(), attrs)
 	if vs := unaccepted(slices.Clone(base), opts); len(vs) > 0 {
 		t.Fatalf("audittest: falsifier needs a conformant record first; it reports %v", vs)
 	}
@@ -291,7 +293,7 @@ const outsideTheSet = "audittest.outside-the-closed-set"
 func AssertEnumsDetected(t testing.TB, w audit.Writer, rec sdklog.Record, opts ...Option) {
 	t.Helper()
 	attrs := Attributes(rec)
-	base := audit.CheckRecord(w, rec.EventName(), attrs)
+	base := audit.CheckRecordStrict(w, rec.EventName(), attrs)
 	if vs := unaccepted(slices.Clone(base), opts); len(vs) > 0 {
 		t.Fatalf("audittest: falsifier needs a conformant record first; it reports %v", vs)
 	}

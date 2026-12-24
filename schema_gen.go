@@ -2623,7 +2623,7 @@ const (
 	// in an earlier release shows none of them and stays valid under schema 1: the
 	// keys of v0.33.0 are required only of a record that shows the signal. Emit
 	// always writes the key or the marker, so a record of this release always
-	// shows it; audittest.CheckStrict (and Check evaluated for Emit's own marking)
+	// shows it; audit.CheckStrict, which audittest uses (and Check evaluated for Emit's own marking)
 	// judges every record as if it did.
 	CondV33Signal Condition = "v33_signal"
 	// CondAccessBindingExpected: access_binding_write and v33_signal: a write to a

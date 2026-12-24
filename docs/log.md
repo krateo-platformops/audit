@@ -26,8 +26,9 @@ timestamp: 2026-12-22T00:00:00Z
     the list. A record that was valid before stays valid: `Check` requires the new
     keys of a write to a role binding or a role only of a record that shows it knows
     v0.33.0 (it carries one of the new keys or markers; the condition `v33_signal`),
-    and `Emit` always writes the key or the marker. `audit.CheckStrict`, which
-    `audittest` uses, judges every record as if it showed the signal. The text of an entry that is left out appears
+    and `Emit` always writes the key or the marker. `audit.CheckStrict` and `audit.CheckRecordStrict`, which
+    `audittest`'s `AssertConformant`, `AssertRemovalDetected` and `AssertEnumsDetected` use, judge every record as if it showed the signal;
+    `Check` and `CheckRecord` keep judging a stored record as before. The text of an entry that is left out appears
     nowhere. A binding for one person names the person as
     `krateo.audit.affected_user.name`.
   - **How many records in one request.** `audit.ExportMaxBatch` (64) is the
@@ -48,8 +49,6 @@ timestamp: 2026-12-22T00:00:00Z
     contradiction, except for the core `namespaces`: `Emit` leaves the scope out
     and `Check` reports it (condition `object_scope_contradicts`). Readers: a
     missing namespace is a gap unless the scope is `cluster`.
-  - `Check` does not refuse a hand-written `access_recipients_before` marker on
-    a write answered 201 as an update; no promise is made about it.
   - **The second factor and the approval step.** `krateo.audit.authentication.methods`
     is also written on `call`, `call.dryRun`, `restaction` and
     `restaction.dryRun`, with the new marker `authentication_methods` for a claim

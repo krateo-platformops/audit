@@ -369,7 +369,17 @@ func credentialTarget(present map[string]attribute.Value) bool {
 // CheckRecord is Check plus the LogRecord EventName, which is a record field
 // rather than an attribute.
 func CheckRecord(w Writer, eventName string, attrs []attribute.KeyValue) []Violation {
-	out := Check(w, attrs)
+	return checkRecordWith(w, eventName, attrs, false)
+}
+
+// CheckRecordStrict is CheckRecord for a record written by the current library: as CheckStrict,
+// plus the LogRecord EventName. audittest's Assert functions use it.
+func CheckRecordStrict(w Writer, eventName string, attrs []attribute.KeyValue) []Violation {
+	return checkRecordWith(w, eventName, attrs, true)
+}
+
+func checkRecordWith(w Writer, eventName string, attrs []attribute.KeyValue, strict bool) []Violation {
+	out := checkWith(w, attrs, strict)
 	if eventName != EventName {
 		out = append(out, Violation{Key: KeyLogRecordEventName, Reason: ReasonBadEventName})
 	}
