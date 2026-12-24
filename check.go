@@ -199,6 +199,11 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 			delete(marked, m)
 		}
 	}
+	if marked["membership_origin"] && membershipObjectStep(view) {
+		// The controller has the GroupMembership object in hand: its origin is known, so the mark
+		// excuses nothing on membership.request and membership.withdraw (v0.34.0).
+		out = append(out, Violation{Key: KeyMembershipOrigin, Reason: ReasonMissing})
+	}
 	for _, m := range schemaMarkers {
 		if !marked[m] {
 			continue
@@ -238,6 +243,9 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 	}
 
 	switch n := targets(w, present); {
+	case n == 0 && actionIs(view, ActionAuditGap):
+		// The record of what could not be sent names no object and no endpoint (v0.34.0): no
+		// target is no gap, and no marker for it is accepted either.
 	case n == 0 && schemaTarget.Writers[w] == TargetNone:
 		// A writer whose records name no object and no endpoint (v0.27.0): no
 		// target is no gap, and no marker for it is accepted either.
@@ -476,7 +484,7 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondImpersonated:
 		return has(KeyImpersonatedUser) || has(KeyImpersonatedRoles), true
 	case CondCaused:
-		return present.HasPrefix(causeRefPrefix), true
+		return present.HasPrefix(causeRefPrefix) || actionIs(present, ActionUserDelete) || membershipObjectStep(present), true
 	case CondDenied:
 		o, ok := present.Get(KeyOutcome)
 		return ok && o.Type() == attribute.STRING && o.AsString() == OutcomeDenied, true
@@ -512,6 +520,11 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return actionIs(present, groupActions...) && !actionIs(present, ActionGroupRead) && !refusedBeforeKnown(present), true
 	case CondCompareAction:
 		return actionIs(present, ActionAuditCompare), true
+	case CondAuditGap:
+		return actionIs(present, ActionAuditGap), true
+	case CondItemsNothingExecuted:
+		o, ok := present.Get(KeyOutcome)
+		return (ok && o.Type() == attribute.STRING && o.AsString() == OutcomeDenied) || strOf(present, KeyDenialReason) == DenialReasonDryRunNotExecuted, true
 	case CondCampaignDecide:
 		return actionIs(present, ActionCampaignDecide), true
 	case CondReviewActorMismatch:
@@ -551,9 +564,9 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondCallerOptional:
 		return callerOptional(present), true
 	case CondCallerRequired:
-		return !callerUnknown(present) && !callerOptional(present), true
+		return !callerUnknown(present) && !callerOptional(present) && !actionIs(present, ActionAuditGap), true
 	case CondIndividual:
-		return !present.HasPrefix(repeatedPrefix), true
+		return !present.HasPrefix(repeatedPrefix) && !actionIs(present, ActionAuditGap), true
 	case CondRepeated:
 		return present.HasPrefix(repeatedPrefix), true
 	case CondAccountNamed:
@@ -726,18 +739,59 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return boundReasonOffAction(present), true
 	case CondV33Signal:
 		return v33Signal(present), true
+	case CondV34Signal:
+		return v34Signal(present), true
 	case CondAccessBindingExpected:
 		return accessBindingWriteRec(present) && v33Signal(present), true
 	case CondAccessRoleExpected:
 		return actionIs(present, ActionCampaignDecide) || (accessBindingWriteRec(present) && v33Signal(present)), true
 	case CondAccessRulesExpected:
 		return accessRoleWriteRec(present) && v33Signal(present), true
+	case CondAccountGroupExpected:
+		return accountWriteRec(present) && v34Signal(present), true
+	case CondInvitationExpected:
+		return invitationWriteRec(present) && v34Signal(present), true
+	case CondMembershipOriginExpected:
+		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave) && v34Signal(present) || membershipObjectStep(present), true
+	case CondMembershipObjectStep:
+		return membershipObjectStep(present), true
+	case CondControllerVerbRefused:
+		_, ok := present.Get(KeyRESTActionName)
+		return ok || membershipObjectVerbWrong(present) || actionIs(present, ActionAuditGap), true
+	case CondMembershipObjectDirect:
+		return membershipObjectStep(present) && strOf(present, KeyMembershipOrigin) == "direct", true
+	case CondMembershipObjectUIDExpected:
+		return grantStep(present) || membershipObjectStep(present) && strOf(present, KeyOutcome) == OutcomeSuccess, true
+	case CondMembershipObjectNamed:
+		return grantStep(present) || membershipObjectStep(present), true
+	case CondMembershipObjectFailed:
+		return membershipObjectStep(present) && slices.Contains([]string{OutcomeFailure, OutcomeUnknown}, strOf(present, KeyOutcome)), true
+	case CondMembershipOriginAllowed:
+		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave) || membershipObjectStep(present), true
 	case CondAccessBindingWrite:
 		return accessBindingWriteRec(present), true
 	case CondAccessRoleWrite:
 		return accessRoleWriteRec(present), true
 	case CondAccessWrite:
-		return accessBindingWriteRec(present) || accessRoleWriteRec(present), true
+		return accessWriteRec(present), true
+	case CondAccountGroupWrite:
+		return accountWriteRec(present), true
+	case CondInvitationWrite:
+		return invitationWriteRec(present), true
+	case CondMembershipOrBaseline:
+		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline) || membershipObjectStep(present), true
+	case CondMembershipOriginReferenced:
+		return (actionIs(present, ActionMembershipJoin, ActionMembershipLeave) || membershipObjectStep(present)) && slices.Contains([]string{"invitation", "access_request"}, strOf(present, KeyMembershipOrigin)), true
+	case CondOriginRefNameAllowed:
+		return (actionIs(present, ActionMembershipJoin, ActionMembershipLeave) || membershipObjectStep(present)) && strOf(present, KeyMembershipOrigin) == "invitation", true
+	case CondBaselineWithGroup:
+		return actionIs(present, ActionMembershipBaseline) && present.Has(KeyMembershipGroup), true
+	case CondBaselineWithoutGroup:
+		return actionIs(present, ActionMembershipBaseline) && !present.Has(KeyMembershipGroup), true
+	case CondGroupNamedAllowed:
+		return actionIs(present, groupActions...) || actionIs(present, ActionMembershipBaseline) || membershipObjectStep(present), true
+	case CondGroupCountAllowed:
+		return actionIs(present, ActionGroupDelete) || (actionIs(present, ActionMembershipBaseline) && present.Has(KeyMembershipGroup)), true
 	case CondAccessRoleAllowed:
 		return actionIs(present, ActionCampaignDecide) || accessBindingWriteRec(present), true
 	case CondAccessBasisNeeded:
@@ -854,12 +908,25 @@ func markersOf(present map[string]attribute.Value) map[string]bool {
 	return out
 }
 
+// explicitOnlyMarkers are the markers that Emit raises only when the Event says so (v0.34.0):
+// Event.SourceIPsOmitted on the gateway writer and Event.DryRunUnknown on the request writer.
+type explicitKey struct {
+	w      Writer
+	marker string
+}
+
+var explicitOnlyMarkers = map[explicitKey]bool{{WriterGateway, "source_ips"}: true, {WriterRequest, "dry_run"}: true}
+
 // missingMarkers returns, in schema order, the markers of the gaps attrs has
 // for every writer in ws that can write the key: a key is marked when each of
 // them would have to write it here. The target marker is listed when the
 // record names no target.
-func missingMarkers(ws []Writer, attrs []attribute.KeyValue) []string {
-	present := map[string]attribute.Value{strictSentinel: attribute.BoolValue(true)} // Emit always marks (v33_signal)
+//
+// A marker that is explicit only (explicitOnlyMarkers) is listed only when the caller names it in
+// explicit: a writer that simply did not write the key is a fault of the writer, not a gap it
+// declared (v0.34.0: the gateway's source_ips and the request writer's dry_run).
+func missingMarkers(ws []Writer, attrs []attribute.KeyValue, explicit ...string) []string {
+	present := map[string]attribute.Value{strictSentinel: attribute.BoolValue(true)} // Emit always marks (v33_signal and v34_signal)
 	for _, kv := range attrs {
 		present[string(kv.Key)] = kv.Value
 	}
@@ -870,6 +937,9 @@ func missingMarkers(ws []Writer, attrs []attribute.KeyValue) []string {
 			continue
 		}
 		if _, here := present[spec.Name]; here {
+			continue
+		}
+		if !slices.Contains(explicit, spec.Marker) && slices.ContainsFunc(ws, func(w Writer) bool { return explicitOnlyMarkers[explicitKey{w, spec.Marker}] }) {
 			continue
 		}
 		gap, writable := true, false
@@ -897,7 +967,8 @@ func missingMarkers(ws []Writer, attrs []attribute.KeyValue) []string {
 	}
 	// The target is a gap when no writer in ws finds one of its target keys.
 	// A summary of repeated attempts names no target and is no gap (v0.26.0).
-	if !slices.ContainsFunc(ws, func(w Writer) bool { return targets(w, present) > 0 || schemaTarget.Writers[w] == TargetNone }) && !isRepeated(present) {
+	if !slices.ContainsFunc(ws, func(w Writer) bool { return targets(w, present) > 0 || schemaTarget.Writers[w] == TargetNone }) && !isRepeated(present) && !actionIs(record.New(present), ActionAuditGap) {
+		// the record of a gap names no object and no endpoint (v0.34.0): no gap to mark
 		out = append(out, schemaTarget.Marker)
 	}
 	return out

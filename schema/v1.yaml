@@ -219,7 +219,8 @@ conditions:
     go: CondCaused
     description: >-
       The record names the object a controller reconciled: any
-      krateo.audit.cause_ref.* key is present.
+      krateo.audit.cause_ref.* key is present, or krateo.action is user.delete,
+      membership.request or membership.withdraw (v0.34.0), which always name it.
   - id: denied
     go: CondDenied
     description: >-
@@ -301,8 +302,8 @@ conditions:
   - id: crm_action
     go: CondCRMAction
     description: >-
-      krateo.action is crm.request_copy, crm.outcome_update or
-      accessrequest.crm_cleanup: the record is of a call to a CRM system.
+      krateo.action is crm.request_copy, crm.outcome_update,
+      crm.newsletter_subscribe (v0.34.0) or accessrequest.crm_cleanup: the record is of a call to a CRM system.
   # v0.25.0: group management (class action) and the two phases of a change.
   - id: group_action
     go: CondGroupAction
@@ -342,6 +343,21 @@ conditions:
   - id: compare_action
     go: CondCompareAction
     description: krateo.action is audit.compare.
+  # v0.34.0.
+  - id: audit_gap
+    go: CondAuditGap
+    description: >-
+      krateo.action is audit.gap: the record the export queue writes to say how
+      many records could not be sent, since when and why. It names no person and
+      no request, so the actor, the verb and the request keys are not required
+      of it.
+  - id: items_nothing_executed
+    go: CondItemsNothingExecuted
+    description: >-
+      krateo.audit.outcome is denied, or krateo.audit.denial_reason is
+      dry_run_not_executed: the record says that nothing was written. Only
+      such a record may stand for several items (krateo.audit.items); a record
+      of a write that was executed names its object.
   - id: compare_comparable
     go: CondCompareComparable
     description: >-
@@ -384,7 +400,7 @@ conditions:
     go: CondPersonNamed
     description: >-
       The record is of a person: krateo.action is access.mark.set or
-      access.mark.remove, or campaign.decide with krateo.audit.review.subject_kind
+      access.mark.remove, accessrequest.expire, user.delete, membership.request or membership.withdraw (v0.34.0), or campaign.decide with krateo.audit.review.subject_kind
       User, or a grant step (grant.request, grant.approve, grant.deny, grant.revoke,
       grant.expire, v0.32.0), or a role binding with exactly one recipient who is
       a person (access_person_recipient, v0.33.0). krateo.audit.affected_user.name is
@@ -415,7 +431,10 @@ conditions:
       is create, update, patch, delete or deletecollection.
   - id: access_write
     go: CondAccessWrite
-    description: access_binding_write or access_role_write.
+    description: >-
+      access_binding_write, access_role_write, or (v0.34.0) a write to a
+      local account (account_group_write) or the creation of an invitation
+      (invitation_write).
   - id: access_role_allowed
     go: CondAccessRoleAllowed
     description: >-
@@ -426,15 +445,18 @@ conditions:
     go: CondAccessBasisNeeded
     description: >-
       krateo.audit.access.basis is required: the record is a write to a role
-      binding or a role (access_write) and it carries any access key
-      (role_kind, role_name, recipients, recipients_before, rules_added or
-      rules_removed). A record with none has no basis.
+      binding, a role, a local account or an invitation (access_write) and it
+      carries any access key (role_kind, role_name, recipients,
+      recipients_before, rules_added, rules_removed, account.groups,
+      account.groups_before or invitation.groups). A record with none has no
+      basis.
   - id: access_basis_contradicts_outcome
     go: CondAccessBasisContradictsOutcome
     description: >-
       krateo.audit.access.basis contradicts the outcome: result with an
       outcome of failure, denied or unknown, or requested with a success that
-      was not a dry run (krateo.audit.dry_run absent or false). cached
+      was not a dry run (krateo.audit.dry_run absent or false, and not marked
+      dry_run). cached
       contradicts nothing.
   - id: object_scope_contradicts
     go: CondObjectScopeContradicts
@@ -489,6 +511,64 @@ conditions:
       action is authn.session.end or authn.session.unblock and the outcome is
       success (session_succeeded), or a role binding has exactly one recipient
       and it is a person (access_person_recipient).
+  # --- v0.34.0: membership origin, the baseline of memberships, local accounts and invitations, helm hook.
+  - id: membership_or_baseline
+    go: CondMembershipOrBaseline
+    description: >-
+      krateo.action is membership.join, membership.leave, membership.baseline
+      or (v0.34.0) membership.request or membership.withdraw.
+  - id: membership_origin_referenced
+    go: CondMembershipOriginReferenced
+    description: >-
+      The record is of a membership change (membership_change) or of the
+      GroupMembership object (membership_object_step), and
+      krateo.audit.membership.origin is invitation or access_request: an
+      object stands behind the membership, and origin_ref names it.
+  - id: origin_ref_name_allowed
+    go: CondOriginRefNameAllowed
+    description: >-
+      The record is of a membership change (membership_change) or of the
+      GroupMembership object (membership_object_step), and
+      krateo.audit.membership.origin is invitation. The name of an invitation
+      is always the username, already in affected_user.name; the name of an
+      access request is a hash of a mail address and is never recorded.
+  - id: baseline_with_group
+    go: CondBaselineWithGroup
+    description: >-
+      krateo.action is membership.baseline and krateo.audit.membership.group
+      is present: a record of one group of the baseline (one person of it, or
+      the group alone when it is empty).
+  - id: baseline_without_group
+    go: CondBaselineWithoutGroup
+    description: >-
+      krateo.action is membership.baseline and krateo.audit.membership.group
+      is absent: the closing record of a baseline, which carries the number of
+      groups (krateo.audit.baseline.groups).
+  - id: group_named_allowed
+    go: CondGroupNamedAllowed
+    description: >-
+      krateo.audit.membership.group may be written: group_action, or
+      krateo.action is membership.baseline, membership.request or
+      membership.withdraw (v0.34.0).
+  - id: group_count_allowed
+    go: CondGroupCountAllowed
+    description: >-
+      krateo.audit.group.member_count may be written: krateo.action is
+      group.delete (group_delete), or a record of a group of the baseline
+      (baseline_with_group).
+  - id: account_group_write
+    go: CondAccountGroupWrite
+    description: >-
+      The record is a write to a local account: krateo.audit.object_ref.api_group
+      is basic.authn.krateo.io, krateo.audit.object_ref.resource is users and
+      krateo.audit.verb is create, update, patch, delete or deletecollection
+      (v0.34.0).
+  - id: invitation_write
+    go: CondInvitationWrite
+    description: >-
+      The record is the creation of an invitation: krateo.audit.object_ref.api_group
+      is identity.krateo.io, krateo.audit.object_ref.resource is
+      accountinvitations and krateo.audit.verb is create (v0.34.0).
   - id: v33_signal
     go: CondV33Signal
     description: >-
@@ -506,6 +586,23 @@ conditions:
       the signal. Emit always writes the key or the marker, so a record of this
       release always shows it; audit.CheckStrict, which audittest uses (and Check evaluated for
       Emit's own marking) judges every record as if it did.
+  - id: v34_signal
+    go: CondV34Signal
+    description: >-
+      The record shows that its writer knows v0.34.0: it carries one of the keys
+      krateo.audit.account.groups, groups_count, groups_before,
+      groups_before_count, krateo.audit.invitation.groups, groups_count,
+      krateo.audit.membership.origin or one of its origin_ref keys,
+      krateo.audit.baseline.groups or krateo.audit.helm_hook, or names one of the
+      markers account_groups, invitation_groups, membership_origin or
+      acted_by_name in krateo.audit.incomplete. The scope of the object
+      (krateo.audit.object_ref.scope) is no signal: a v0.34.0 writer writes it.
+      A record that was valid in an earlier release (v0.34.0 included) shows none
+      of them and stays valid under schema 1: the keys of v0.34.0 are required
+      only of a record that shows the signal. Emit always writes the key or the
+      marker, so a record of this release always shows it; audit.CheckStrict,
+      which audittest uses (and Check evaluated for Emit's own marking) judges
+      every record as if it did.
   - id: access_binding_expected
     go: CondAccessBindingExpected
     description: >-
@@ -524,6 +621,61 @@ conditions:
       access_role_write and v33_signal: a write to a role that shows v0.33.0.
       krateo.audit.access.rules_added and rules_removed are required of it
       (or marked).
+  - id: account_group_expected
+    go: CondAccountGroupExpected
+    description: >-
+      account_group_write and v34_signal, a write to a local account that shows v0.34.0.
+  - id: invitation_expected
+    go: CondInvitationExpected
+    description: >-
+      invitation_write and v34_signal, the creation of an invitation that shows v0.34.0.
+  - id: membership_origin_expected
+    go: CondMembershipOriginExpected
+    description: >-
+      membership_change and v34_signal: a membership.join or membership.leave of the
+      controller writer that shows v0.34.0. krateo.audit.membership.origin is required
+      of it (or marked membership_origin). An earlier record stays valid.
+  - id: membership_object_step
+    go: CondMembershipObjectStep
+    description: >-
+      krateo.action is membership.request or membership.withdraw (v0.34.0): the
+      controller created or deleted the GroupMembership object, after an
+      invitation or an approved access request. The object is not yet a
+      membership: membership.join is the record that it took effect.
+  - id: membership_origin_allowed
+    go: CondMembershipOriginAllowed
+    description: >-
+      krateo.audit.membership.origin may be written: membership_change, or
+      membership_object_step (v0.34.0).
+  - id: membership_object_direct
+    go: CondMembershipObjectDirect
+    description: >-
+      membership_object_step and krateo.audit.membership.origin is direct: the
+      object is made for an invitation or an access request, so direct is not a
+      value of these two actions.
+  - id: controller_verb_refused
+    go: CondControllerVerbRefused
+    description: >-
+      The controller's krateo.audit.verb is not written: restaction_called, or
+      (v0.34.0) the verb contradicts the action (a membership.request that is
+      not create, a membership.withdraw that is not delete).
+  - id: membership_object_named
+    go: CondMembershipObjectNamed
+    description: >-
+      grant_step, or membership_object_step (v0.34.0): the record names the
+      object it is about (krateo.audit.object_ref.api_group and name).
+  - id: membership_object_uid_expected
+    go: CondMembershipObjectUIDExpected
+    description: >-
+      grant_step, or membership_object_step with krateo.audit.outcome success
+      (v0.34.0): the object exists (or existed) and the authority returned its
+      uid. A refused create has no uid and says why in error.type.
+  - id: membership_object_failed
+    go: CondMembershipObjectFailed
+    description: >-
+      membership_object_step and krateo.audit.outcome is failure or unknown
+      (v0.34.0): the create or delete was sent and did not complete, so
+      error.type says why.
   - id: restaction_called
     go: CondRESTActionCalled
     description: >-
@@ -1446,9 +1598,22 @@ standalone_markers:
   - id: source_ips_cut
     description: >-
       krateo.request.source_ips was cut to its last entries (v0.33.0): at most 32
-      entries and 2,048 bytes together, the last entry always kept, in order. A
-      long list keeps its last entries and is marked. The marker source_ips
+      entries and 2,048 bytes together (the bytes can leave fewer than 32), the
+      last entry always kept, in order. An entry above 512 bytes is cut and keeps
+      its place. A long list keeps its last entries and is marked. The marker source_ips
       keeps its meaning: the addresses are not known.
+  - id: user_agent_cut
+    description: >-
+      user_agent.original was cut (v0.34.0): the caller sent more than
+      1,024 bytes, and the value is its first part followed by ...TRUNCATED. The
+      key is present with the beginning of it; it is not the whole user agent.
+  - id: acted_by_name
+    only: [controller]
+    description: >-
+      the controller wrote a membership.leave and does not know who caused it
+      (v0.34.0): krateo.audit.acted_by.name is absent. Often unknown today.
+      Never the person who invited them. The key has no marker of its own, because
+      the grant steps require it.
   - id: access_list_entry
     only: [request, controller]
     description: >-
@@ -1598,9 +1763,9 @@ keys:
     marker: actor
     writers:
       request: {level: conditional, when: "the record does not say the caller was unknown (v0.26.0: a sign-in refused before any account was identified has no caller, and so no user.name, no gap and no marker; nor has a token exchange refused for its subject token, where the name is optional: caller_optional)", check: caller_required, markable: true, only_when: caller_known}
-      gateway: {level: required, markable: true}
-      action: {level: required, markable: true}
-      controller: {level: required, markable: true}
+      gateway: {level: required, markable: true, not_when: audit_gap}
+      action: {level: required, markable: true, not_when: audit_gap}
+      controller: {level: required, markable: true, not_when: audit_gap}
       pam: {level: required, markable: true, format: printable_text}
       identity_provider: {level: optional, not_when: idp_no_actor, format: printable_text}
 
@@ -1666,7 +1831,7 @@ keys:
     writers:
       request: {level: conditional, when: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", check: caller_required, markable: true, values: [human, agent, controller, service, public], only_when: caller_known, not_when: logout_actor_not_human}
       gateway: {level: conditional, when: the token carries a known principal claim, markable: true, values: [human, agent, controller, service]}
-      action: {level: required, values: [human, agent, controller, service]}
+      action: {level: required, values: [human, agent, controller, service], not_when: audit_gap}
       controller: {level: required, values: [human, agent, controller, service], not_when: review_actor_mismatch}
       pam: {level: conditional, when: the token carries a known principal claim, markable: true, values: [human, agent, controller, service]}
       identity_provider: {level: conditional, when: "an actor is known (user.id) and the reader could establish its class; otherwise it omits the key and marks it", check: idp_actor_known, markable: true, not_when: idp_no_actor, values: [human, agent, controller, service]}
@@ -1818,11 +1983,14 @@ keys:
     semconv: none
     minimum: 1
     description: >-
-      The length in bytes of the longest value that was left out of this record
+      The length in bytes of the longest value that is missing from this record
       completely because it was too long (the marker value_left_out): a value of
       a format that is compared as a whole, such as the claim of an identity
-      (krateo.audit.identity.claim, 8,192 bytes at most), is never cut. Written
-      only with the marker.
+      (krateo.audit.identity.claim, 8,192 bytes at most), is never cut. Only for
+      a value that is missing completely; for entries left out of a list only the
+      marker value_left_out is set, without a number. If a complete list is left
+      out because the record is too large, its size is counted. Written only with
+      the marker.
     writers:
       request: optional
       gateway: optional
@@ -1862,6 +2030,10 @@ keys:
       allowed, the body cannot be read, or it has no username): the name of the
       person whose sign-in was ended or unblocked, as stored.
       The actor of those records is the service that called authn.
+      The controller writer (v0.34.0) writes it, required, on accessrequest.expire
+      (the person the request was for), user.delete (the person deleted), and
+      membership.request and membership.withdraw (the person the GroupMembership
+      object is for).
       The controller writer (v0.30.0) writes it, required, on access.mark.set,
       access.mark.remove and on campaign.decide for a subject of kind User
       (the same value as krateo.audit.review.subject_name); on a decision about
@@ -1885,7 +2057,7 @@ keys:
       request: {level: conditional, when: "the action is authn.session.end or authn.session.unblock and the outcome is success, or a role binding has exactly one recipient and it is a person (otherwise optional: written when known)", check: affected_user_required, only_when: affected_user_named}
       gateway: not_applicable
       action: optional
-      controller: {level: conditional, when: "the action is access.mark.set or access.mark.remove (v0.30.0: required), or the object is about a user, or a role binding has exactly one recipient and it is a person (v0.33.0)", check: person_named, not_when: review_person_unexpected}
+      controller: {level: conditional, when: "the action is access.mark.set, access.mark.remove (v0.30.0: required), accessrequest.expire, user.delete, membership.request or membership.withdraw (v0.34.0: required), or the object is about a user, or a role binding has exactly one recipient and it is a person (v0.33.0)", check: person_named, not_when: review_person_unexpected}
       pam: {level: conditional, when: "the action is pam.replay and the outcome is success (v0.32.0: required; on a failure written when known)", check: pam_replay_person, only_when: pam_replay_answered, format: printable_text}
       identity_provider: {level: optional, only_when: idp_account, format: printable_text}
 
@@ -1929,7 +2101,7 @@ keys:
       request: {level: optional, only_when: account_named}
       gateway: not_applicable
       action: {level: conditional, when: the action is membership.join or membership.leave and the person is known, check: person_known, only_when: membership_change}
-      controller: {level: optional, only_when: membership_change}
+      controller: {level: optional, only_when: membership_or_baseline}
       pam: not_applicable
       identity_provider: {level: conditional, when: "an account action that succeeded: whose account it is, also when it is the actor's own", check: idp_account_succeeded, only_when: idp_account}
 
@@ -1939,7 +2111,7 @@ keys:
     type: int
     semconv: none
     minimum: 0
-    only_when: group_delete
+    only_when: group_count_allowed
     description: >-
       The number of people in the group when it is deleted, on both group.delete
       records (the intent and the result): the number the deletion concerns.
@@ -1955,7 +2127,7 @@ keys:
       request: not_applicable
       gateway: not_applicable
       action: {level: conditional, when: the action is group.delete and the record is not a refusal, check: group_delete_counted}
-      controller: not_applicable
+      controller: {level: conditional, when: the action is membership.baseline and the record names a group (v0.34.0), check: baseline_with_group}
       pam: not_applicable
       identity_provider: not_applicable
 
@@ -2346,10 +2518,10 @@ keys:
       krateo.audit.no_change what would have been written. Omitted and marked
       when the method is not recognised.
     writers:
-      request: {level: required, markable: true}
-      gateway: {level: required, markable: true}
-      action: {level: required, markable: true}
-      controller: {level: required, markable: true, not_when: restaction_called}
+      request: {level: required, markable: true, not_when: audit_gap}
+      gateway: {level: required, markable: true, not_when: audit_gap}
+      action: {level: required, markable: true, not_when: audit_gap}
+      controller: {level: required, markable: true, not_when: controller_verb_refused}
       pam: {level: required, not_when: pam_verb_contradicts_record}
       identity_provider: not_applicable
 
@@ -2376,7 +2548,7 @@ keys:
     not_when: kept_existing_value
     writers:
       request: {level: conditional, when: "the record is one attempt, not a summary of repeated attempts", check: individual, markable: true, not_when: repeated}
-      gateway: {level: required, markable: true}
+      gateway: {level: required, markable: true, not_when: audit_gap}
       action: {level: conditional, when: the action was an HTTP request}
       controller: {level: conditional, when: the action was an HTTP request}
       pam: {level: required, not_when: pam_method_contradicts_record}
@@ -2406,15 +2578,20 @@ keys:
     go: DryRun
     type: bool
     semconv: none
+    marker: dry_run
+    marker_only: [request]
     description: >-
       true when the write was validated and not persisted (Kubernetes
       dryRun=All, or an endpoint's own dry run), false for a write meant to
       persist. On every write record of a writer that serves requests or
       performs actions; never on a read. Readers use this key, not a suffix on
-      krateo.action.
+      krateo.action. The request writer, when the request does not say whether
+      it was a dry run (v0.34.0), omits the key and marks dry_run in
+      krateo.audit.incomplete: the answer is not known, and a record that
+      carries the mark is read as one that may have been a dry run.
     only_when: write
     writers:
-      request: {level: conditional, when: the record is a write, check: write}
+      request: {level: conditional, when: the record is a write, check: write, markable: true}
       gateway: not_established
       action: {level: conditional, when: the record is a write, check: write}
       controller: not_applicable
@@ -3153,7 +3330,7 @@ keys:
       provider token chosen by the writer (for example hubspot). Never free
       text and never personal data. The format is closed, the vocabulary is
       not: a new provider needs no schema change. Only on the actions
-      crm.request_copy, crm.outcome_update and accessrequest.crm_cleanup, and
+      crm.request_copy, crm.outcome_update, crm.newsletter_subscribe and accessrequest.crm_cleanup, and
       optional on them. A value that is present but not a token is omitted by
       Emit and the marker crm_provider (the controller writer's only) names
       the gap; an absent provider is no gap and is not marked.
@@ -3176,7 +3353,7 @@ keys:
     format: group_path
     marker: membership_group
     marker_only: [controller]
-    only_when: group_action
+    only_when: group_named_allowed
     description: >-
       The group the action added the affected user to or removed them from,
       always the full path the group holds in the system that owns it
@@ -3185,7 +3362,8 @@ keys:
       names the group by itself: the object that asked for the change may be
       gone when the record is read (a deleted membership). Only on the
       actions membership.join and membership.leave (a user was added to, or
-      removed from, a group). On them the controller writer SHOULD write it;
+      removed from, a group), and on membership.baseline, membership.request
+      and membership.withdraw (v0.34.0; required on the last two, or marked). On them the controller writer SHOULD write it;
       it is optional in this release (a later release may require it), so a
       record of those actions without it conforms. It is not the member
       (that is krateo.audit.affected_user.name). It is handled as identity
@@ -3208,7 +3386,7 @@ keys:
       request: not_applicable
       gateway: not_applicable
       action: {level: conditional, when: the action is a group action and the group could be named, check: group_known}
-      controller: {level: optional, only_when: membership_change}
+      controller: {level: conditional, when: "optional on membership.join, membership.leave and membership.baseline; required, or marked membership_group, on membership.request and membership.withdraw (v0.34.0)", check: membership_object_step, markable: true, only_when: membership_or_baseline}
       pam: not_applicable
       identity_provider: not_applicable
 
@@ -3314,7 +3492,7 @@ keys:
       request: not_applicable
       gateway: not_applicable
       action: {level: optional, values: [delegated_refused, delegated_failed, vendor_refused, vendor_failed, rate_limited, transport, no_answer, validation, _OTHER]}
-      controller: {level: optional, values: [delegated_refused, delegated_failed, vendor_refused, vendor_failed, rate_limited, transport, no_answer, validation, _OTHER]}
+      controller: {level: conditional, when: "optional; required on membership.request and membership.withdraw with outcome failure or unknown (v0.34.0)", check: membership_object_failed, values: [delegated_refused, delegated_failed, vendor_refused, vendor_failed, rate_limited, transport, no_answer, validation, _OTHER]}
       pam: {level: optional, values: [transport, no_answer], only_when: request_record_failed}
       identity_provider: not_applicable
 
@@ -3348,7 +3526,7 @@ keys:
       request: {level: conditional, when: Kubernetes target outside the core group}
       gateway: not_established
       action: {level: conditional, when: Kubernetes target outside the core group}
-      controller: {level: conditional, when: "Kubernetes target outside the core group, and on a grant step (v0.32.0: breakglass.krateo.io)", check: grant_step, not_when: grant_object_mismatch}
+      controller: {level: conditional, when: "Kubernetes target outside the core group, and on a grant step (v0.32.0: breakglass.krateo.io) or a membership.request or membership.withdraw (v0.34.0)", check: membership_object_named, not_when: grant_object_mismatch}
       pam: {level: conditional, when: Kubernetes target outside the core group, format: k8s_object_name, not_when: pam_path_not_read}
       identity_provider: not_applicable
 
@@ -3435,7 +3613,7 @@ keys:
       request: {level: conditional, when: the target is a named object}
       gateway: not_established
       action: {level: conditional, when: the target is a named object}
-      controller: {level: conditional, when: "the target is a named object; required on a grant step (v0.32.0)", check: grant_step}
+      controller: {level: conditional, when: "the target is a named object; required on a grant step (v0.32.0) and on membership.request and membership.withdraw (v0.34.0)", check: membership_object_named}
       pam: {level: conditional, when: the target is a named object, format: k8s_name_segment, not_when: pam_path_not_read}
       identity_provider: not_applicable
 
@@ -3486,7 +3664,7 @@ keys:
       request: {level: conditional, when: "a successful, non-dry-run write, unless krateo.audit.no_change says nothing was written", not_when: no_change}
       gateway: not_established
       action: {level: conditional, when: "a successful, non-dry-run write"}
-      controller: {level: conditional, when: "the object is known; required on a grant step (v0.32.0)", check: grant_step}
+      controller: {level: conditional, when: "the object is known; required on a grant step (v0.32.0), and on membership.request and membership.withdraw with outcome success (v0.34.0)", check: membership_object_uid_expected}
       pam: not_applicable
       identity_provider: not_applicable
 
@@ -3522,7 +3700,7 @@ keys:
     semconv: none
     format: content_hash
     description: >-
-      The tamper-evidence anchor of a write that creates or replaces content:
+      The content fingerprint of a write that creates or replaces content:
       c1:<the lowercase hex SHA-256 of the object's canonical content, form
       c1> (audit.ContentSHA256, docs/schema.md), computed by the writer from
       the request body it sends. A later change of the form is c2, so a
@@ -3632,7 +3810,7 @@ keys:
       request: not_applicable
       gateway: not_applicable
       action: not_applicable
-      controller: {level: conditional, when: the reconciled object has a generation (every custom resource has one)}
+      controller: {level: conditional, when: "the reconciled object has a generation (every custom resource has one); required on membership.request and membership.withdraw (v0.34.0)", check: membership_object_step}
       pam: not_applicable
       identity_provider: not_applicable
 
@@ -3644,7 +3822,7 @@ keys:
     description: The external endpoint the action was sent to, host[:port] only.
     writers:
       request: {level: conditional, when: the target is an external endpoint (neither a Kubernetes object nor a non-resource path)}
-      gateway: required
+      gateway: {level: required, not_when: audit_gap}
       action: {level: conditional, when: the target is not a Kubernetes object}
       controller: {level: conditional, when: the controller wrote to an external endpoint}
       pam: not_applicable
@@ -3727,7 +3905,7 @@ keys:
     semconv: none
     identity: true
     marker: source_ips
-    marker_only: [pam]
+    marker_only: [pam, gateway]
     description: >-
       Kubernetes sourceIPs: forwarded entries, then the TCP peer. Only the
       last entry is established by the writer, and it is the peer the writer
@@ -3746,9 +3924,15 @@ keys:
       they already wrote stays valid, and a reader tells an entry that holds
       a network by the `/`. krateo.request.client_address stays ONE exact
       address: a network is refused there (canonical_ip_address).
+      The gateway (v0.34.0), when the chain of forwarded addresses was longer
+      than it records and was left out whole (a cut chain would end in a wrong
+      address), omits the key and marks source_ips in krateo.audit.incomplete;
+      it never writes the last hop alone, which would read as "no chain, this
+      is the sender". A gateway record with neither the key nor the mark is
+      still missing the key.
     writers:
       request: {level: conditional, when: "the record is one attempt, not a summary of repeated attempts", check: individual, not_when: repeated}
-      gateway: required
+      gateway: {level: required, markable: true, not_when: audit_gap}
       action: {level: conditional, when: the action was a received request}
       controller: not_applicable
       pam: {level: required, markable: true, format: ip_address}
@@ -3790,7 +3974,10 @@ keys:
     go: UserAgent
     type: string
     semconv: stable
-    description: The User-Agent header, cut at 1024 bytes with ...TRUNCATED, as the apiserver does.
+    description: >-
+      The User-Agent header, cut at 1024 bytes with ...TRUNCATED, as the
+      apiserver does. A cut value is marked user_agent_cut (v0.34.0) in
+      krateo.audit.incomplete; the key stays, with the beginning of the header.
     writers:
       request: {level: conditional, when: the header was sent, not_when: repeated}
       gateway: {level: conditional, when: the header was sent}
@@ -4073,6 +4260,101 @@ keys:
       identity_provider: not_applicable
 
   # --- v0.31.0: which platform names belong to an identity ------------------
+
+  # v0.34.0: one record for a batch of items that were not executed.
+  - name: krateo.audit.items
+    go: Items
+    type: int
+    semconv: none
+    minimum: 2
+    description: >-
+      How many items this one record stands for (v0.34.0), 2 or more. Written
+      only when the outcome says that nothing was executed (denied, or
+      krateo.audit.denial_reason is dry_run_not_executed), so that a batch
+      refused before its first write is one record and not one per item. Never
+      written for a write that was executed; absent means one item.
+    writers:
+      request: {level: optional, only_when: items_nothing_executed}
+      gateway: {level: optional, only_when: items_nothing_executed}
+      action: {level: optional, only_when: items_nothing_executed}
+      controller: {level: optional, only_when: items_nothing_executed}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  # v0.34.0: the record that says how many records could not be sent.
+  - name: krateo.audit.gap.count
+    go: GapCount
+    type: int
+    semconv: none
+    minimum: 1
+    only_when: audit_gap
+    description: >-
+      How many records could not be sent, for the reason in
+      krateo.audit.gap.reason, between krateo.audit.gap.first_unix_nano and
+      krateo.audit.gap.last_unix_nano (v0.34.0). Required on audit.gap;
+      refused anywhere else.
+    writers:
+      request: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      gateway: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      action: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      controller: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.gap.first_unix_nano
+    go: GapFirst
+    type: int
+    semconv: none
+    minimum: 1
+    only_when: audit_gap
+    description: >-
+      The time of the first record that could not be sent, in nanoseconds since
+      the Unix epoch (v0.34.0). Required on audit.gap; refused anywhere else.
+    writers:
+      request: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      gateway: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      action: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      controller: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.gap.last_unix_nano
+    go: GapLast
+    type: int
+    semconv: none
+    minimum: 1
+    only_when: audit_gap
+    description: >-
+      The time of the last record that could not be sent, in nanoseconds since
+      the Unix epoch (v0.34.0). Required on audit.gap; refused anywhere else.
+    writers:
+      request: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      gateway: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      action: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      controller: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.gap.reason
+    go: GapReason
+    type: string
+    semconv: none
+    values: [queue_full, refused, too_large, shutdown]
+    only_when: audit_gap
+    description: >-
+      Why the records could not be sent (v0.34.0): queue_full (the queue had no
+      room), refused (the receiver looked at them and refused them), too_large
+      (the receiver's size limit) or shutdown (the writer stopped
+      before they were sent). One record has one reason. Required on audit.gap;
+      refused anywhere else.
+    writers:
+      request: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      gateway: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      action: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      controller: {level: conditional, when: the action is audit.gap, check: audit_gap}
+      pam: not_applicable
+      identity_provider: not_applicable
+
   - name: krateo.audit.lookup.identity_claim
     go: LookupIdentityClaim
     type: string
@@ -4261,6 +4543,153 @@ keys:
       identity_provider: not_applicable
 
   # --- v0.33.0: which right a change to a role binding or a role gave ---------
+  # --- v0.34.0: where a membership came from.
+  - name: krateo.audit.membership.origin
+    go: MembershipOrigin
+    type: string
+    semconv: none
+    values: [invitation, access_request, direct]
+    marker: membership_origin
+    only_when: membership_origin_allowed
+    description: >-
+      What asked for the membership (v0.34.0, the controller writer's, on
+      membership.join and membership.leave: invitation, access_request, or
+      direct; on membership.request and membership.withdraw: invitation or
+      access_request, never direct, and required). direct ONLY when it is known that neither an invitation nor an
+      access request stands behind it. A membership object with no reference,
+      that the controller itself made before it wrote references, is not
+      known: the key is absent and the marker membership_origin names it,
+      never direct. On membership.request and membership.withdraw the key is
+      required and no mark excuses it: the controller has the object in hand.
+      On membership.join and membership.leave the controller writes it only
+      after it has checked the origin against the object; when the object is
+      gone, does not match or cannot be read, the key is absent and the mark
+      names it. A membership.leave long after the request usually carries the
+      mark, and so do memberships that existed before and were adopted. The
+      controller reads the invitation or the request,
+      compares the uid and checks that it asks for this person and group
+      before it writes origin; it never trusts the reference on the
+      membership object alone.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: "the action is membership.join or membership.leave (required, or marked membership_origin), or membership.request or membership.withdraw (required, and no mark excuses it; invitation or access_request)", check: membership_origin_expected, markable: true, not_when: membership_object_direct}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.membership.origin_ref.api_group
+    go: MembershipOriginRefAPIGroup
+    type: string
+    semconv: none
+    only_when: membership_origin_referenced
+    description: >-
+      The API group of the invitation or access request behind the membership
+      (v0.34.0). Resource, not kind, as cause_ref and object_ref. Required
+      with origin invitation or access_request, refused otherwise. Not
+      krateo.audit.cause_ref.*, which is the object the controller reconciled
+      (the membership, one step later), and not asserted.cause_ref.*, the
+      request writer's unverified claim.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: the origin is an invitation or an access request, check: membership_origin_referenced}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.membership.origin_ref.resource
+    go: MembershipOriginRefResource
+    type: string
+    semconv: none
+    only_when: membership_origin_referenced
+    description: >-
+      The resource of the invitation or access request behind the membership
+      (v0.34.0). Required with origin invitation or access_request.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: the origin is an invitation or an access request, check: membership_origin_referenced}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.membership.origin_ref.uid
+    go: MembershipOriginRefUID
+    type: string
+    semconv: none
+    only_when: membership_origin_referenced
+    description: >-
+      The uid of the invitation or access request behind the membership
+      (v0.34.0), the only identifier recorded for an access request: its name
+      is a hash of a mail address. Required with origin invitation or access
+      request.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: the origin is an invitation or an access request, check: membership_origin_referenced}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.membership.origin_ref.namespace
+    go: MembershipOriginRefNamespace
+    type: string
+    semconv: none
+    only_when: origin_ref_name_allowed
+    description: >-
+      The namespace of the invitation behind the membership (v0.34.0). Only
+      when the origin is an invitation; refused with an access request.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: optional
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.membership.origin_ref.name
+    go: MembershipOriginRefName
+    type: string
+    semconv: none
+    identity: true
+    only_when: origin_ref_name_allowed
+    description: >-
+      The name of the invitation behind the membership (v0.34.0): always the
+      username, already in affected_user.name. Only when the origin is an
+      invitation; refused with an access request, whose name is a hash of a
+      mail address.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: optional
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  # --- v0.34.0: the baseline of memberships.
+  - name: krateo.audit.baseline.groups
+    go: BaselineGroups
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: baseline_without_group
+    description: >-
+      The number of groups of a baseline of memberships (v0.34.0), on the
+      closing record of the list (action membership.baseline, no group, no
+      person). Required there, refused elsewhere. Together with
+      krateo.audit.group.member_count on the records of each group, it shows
+      what is missing: a person in the group's own number, a group in this one.
+      That a list is complete is a rule of the query: the library sees one
+      record at a time.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: the record is the closing record of a baseline, check: baseline_without_group}
+      pam: not_applicable
+      identity_provider: not_applicable
+
   - name: krateo.audit.access.recipients
     go: AccessRecipients
     type: string[]
@@ -4487,6 +4916,24 @@ keys:
       pam: not_applicable
       identity_provider: not_applicable
 
+  - name: krateo.audit.helm_hook
+    go: HelmHook
+    type: bool
+    semconv: none
+    values: ["true"]
+    description: >-
+      true on the records of objects that a Helm hook creates or deletes
+      (v0.34.0): one record per creation and one per deletion, and for
+      a replacement both, each with its own uid (the old one deleted, the new
+      one created). Left out when the object is not a hook's. The controller's only.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: optional
+      pam: not_applicable
+      identity_provider: not_applicable
+
   - name: krateo.audit.access.rule_names_changed
     go: AccessRuleNamesChanged
     type: bool
@@ -4567,6 +5014,123 @@ keys:
       pam: not_applicable
       identity_provider: not_applicable
 
+  - name: krateo.audit.account.groups
+    go: AccountGroups
+    type: string[]
+    semconv: none
+    identity: true
+    max_items: 50
+    empty_list: true
+    marker: account_groups
+    only_when: account_group_write
+    description: >-
+      The groups of the local account after the change, or as asked for, by
+      krateo.audit.access.basis (v0.34.0): a request, not a membership.
+      Who is in a group is known only by adding up membership.join and
+      membership.leave. The names as the account holds them (bare names).
+      Absent and marked account_groups when not known; an empty list is none.
+    writers:
+      request: {level: conditional, when: "a write to a local account is recorded (required, or marked account_groups)", check: account_group_expected, markable: true, format: printable_text}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.account.groups_count
+    go: AccountGroupsCount
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: account_group_write
+    description: >-
+      How many groups the local account has. The real number: entries that could not be recorded and entries
+      beyond the 50 of the list are counted, a repeated entry once.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.account.groups_before
+    go: AccountGroupsBefore
+    type: string[]
+    semconv: none
+    identity: true
+    max_items: 50
+    empty_list: true
+    only_when: account_group_write
+    description: >-
+      The groups of the local account before the change (v0.34.0), only
+      when the writer read them, never guessed: usually absent, because the
+      writer keeps no copy of these accounts. Never marked.
+    writers:
+      request: {level: optional, format: printable_text}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.account.groups_before_count
+    go: AccountGroupsBeforeCount
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: account_group_write
+    description: >-
+      How many groups the local account had before. The real number: entries that could not be recorded and entries
+      beyond the 50 of the list are counted, a repeated entry once.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.invitation.groups
+    go: InvitationGroups
+    type: string[]
+    semconv: none
+    identity: true
+    max_items: 50
+    empty_list: true
+    marker: invitation_groups
+    only_when: invitation_write
+    description: >-
+      The groups an invitation asks for (v0.34.0), each as a full path
+      (/org-a/dev): a request, not a membership. A refused body can hold
+      anything: an entry that is not a full path is left out and counted, and
+      the record names access_list_entry. Absent and marked invitation_groups
+      when not known.
+    writers:
+      request: {level: conditional, when: "an invitation is created (required, or marked invitation_groups)", check: invitation_expected, markable: true, format: group_path}
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.invitation.groups_count
+    go: InvitationGroupsCount
+    type: int
+    semconv: none
+    minimum: 0
+    only_when: invitation_write
+    description: >-
+      How many groups the invitation asks for. The real number: entries that could not be recorded and entries
+      beyond the 50 of the list are counted, a repeated entry once.
+    writers:
+      request: optional
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: not_applicable
+
   - name: krateo.audit.review.campaign
     go: ReviewCampaign
     type: string
@@ -4643,7 +5207,7 @@ keys:
     type: string
     semconv: none
     description: The gateway route the request matched (gateway configuration).
-    writers: {request: not_applicable, gateway: required, action: not_applicable, controller: not_applicable, pam: not_applicable, identity_provider: not_applicable}
+    writers: {request: not_applicable, gateway: {level: required, not_when: audit_gap}, action: not_applicable, controller: not_applicable, pam: not_applicable, identity_provider: not_applicable}
 
   - name: krateo.audit.gateway.mcp_tool
     go: GatewayMCPTool

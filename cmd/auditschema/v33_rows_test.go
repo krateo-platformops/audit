@@ -102,6 +102,71 @@ func v33Rows() [][]attribute.KeyValue {
 			}
 		}
 	}
+	// membership origin, the baseline, local accounts and invitations.
+	for _, act := range []string{"", audit.ActionMembershipJoin, audit.ActionMembershipLeave, audit.ActionMembershipBaseline, audit.ActionMembershipRequest, audit.ActionMembershipWithdraw, audit.ActionGroupDelete, "call"} {
+		for _, org := range []string{"", "invitation", "access_request", "direct", "other"} {
+			for _, grp := range []string{"", "/org-a/dev"} {
+				row := []attribute.KeyValue{}
+				if act != "" {
+					row = append(row, s(audit.KeyAction, act))
+				}
+				if org != "" {
+					row = append(row, s(audit.KeyMembershipOrigin, org))
+				}
+				if grp != "" {
+					row = append(row, s(audit.KeyMembershipGroup, grp))
+				}
+				rows = append(rows, row)
+			}
+		}
+	}
+	// The GroupMembership object (v0.34.0): the action, the outcome, the verb and the origin.
+	for _, act := range []string{"", audit.ActionMembershipRequest, audit.ActionMembershipWithdraw, audit.ActionMembershipJoin, audit.ActionGrantRequest, "call"} {
+		for _, o := range []string{"", audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeUnknown, audit.OutcomeDenied} {
+			for _, v := range []string{"", "create", "delete", "update"} {
+				for _, org := range []string{"", "invitation", "direct"} {
+					for _, rest := range []string{"", "example"} {
+						row := []attribute.KeyValue{}
+						if act != "" {
+							row = append(row, s(audit.KeyAction, act))
+						}
+						if o != "" {
+							row = append(row, s(audit.KeyOutcome, o))
+						}
+						if v != "" {
+							row = append(row, s(audit.KeyVerb, v))
+						}
+						if org != "" {
+							row = append(row, s(audit.KeyMembershipOrigin, org))
+						}
+						if rest != "" {
+							row = append(row, s(audit.KeyRESTActionName, rest))
+						}
+						rows = append(rows, row)
+					}
+				}
+			}
+		}
+	}
+	for _, g := range []string{"", "basic.authn.krateo.io", "identity.krateo.io", "apps"} {
+		for _, r := range []string{"", "users", "accountinvitations", "pods"} {
+			for _, v := range []string{"", "create", "update", "delete", "deletecollection", "get"} {
+				row := []attribute.KeyValue{}
+				if g != "" {
+					row = append(row, s(audit.KeyObjectAPIGroup, g))
+				}
+				if r != "" {
+					row = append(row, s(audit.KeyObjectResource, r))
+				}
+				if v != "" {
+					row = append(row, s(audit.KeyVerb, v))
+				}
+				rows = append(rows, row)
+				rows = append(rows, append(append([]attribute.KeyValue{}, row...), list(audit.KeyAccountGroups, "g1")))
+				rows = append(rows, append(append([]attribute.KeyValue{}, row...), list(audit.KeyInvitationGroups, "/org-a/dev")))
+			}
+		}
+	}
 	// object_scope_contradicts: cluster with and without a namespace, core namespaces and not.
 	for _, sc := range []string{"", "cluster", "namespaced", "other"} {
 		for _, ns := range []string{"", "example-ns"} {
@@ -122,5 +187,17 @@ func v33Rows() [][]attribute.KeyValue {
 			}
 		}
 	}
+	// v34_signal: each key and marker alone, the scope alone (no signal), and nothing.
+	add()
+	add(s(audit.KeyObjectScope, "namespaced"))
+	for _, k := range []string{audit.KeyAccountGroups, audit.KeyAccountGroupsBefore, audit.KeyInvitationGroups, audit.KeyMembershipOrigin, audit.KeyMembershipOriginRefUID, audit.KeyBaselineGroups, audit.KeyHelmHook} {
+		add(s(k, "x"))
+	}
+	for _, m := range []string{"account_groups", "invitation_groups", "membership_origin", "acted_by_name", "access_role", "subresource"} {
+		add(s(audit.KeyIncomplete, m))
+	}
+	// audit_gap (v0.34.0): the action alone, and with the outcome.
+	add(s(audit.KeyAction, audit.ActionAuditGap))
+	add(s(audit.KeyAction, audit.ActionAuditGap), s(audit.KeyOutcome, audit.OutcomeFailure))
 	return rows
 }

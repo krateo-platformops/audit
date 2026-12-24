@@ -210,13 +210,15 @@ func TestSchema_IdentityAndAssertion(t *testing.T) {
 		"krateo.audit.approver.user.name", // the grant exchange: who approved a grant
 		"krateo.audit.membership.group",   // identity-lifecycle#100
 		"krateo.request.client_address",
-		"krateo.audit.affected_user.uid",        // v0.24.0: an address can be personal data
-		"krateo.audit.reserved_for.claim",       // v0.27.0: the account a name is reserved for
-		"krateo.audit.affected_user.claim",      // v0.29.0: the identity whose sign-in was ended
-		"krateo.audit.review.subject_name",      // v0.30.0: the name of a decision's subject, a person's for a User
-		"krateo.audit.access.recipients",        // v0.33.0: who got a right, by name
-		"krateo.audit.access.recipients_before", // v0.33.0: who had it before
-		"user.id"}                               // v0.27.0: the identity provider's id of the actor
+		"krateo.audit.affected_user.uid",                                                                      // v0.24.0: an address can be personal data
+		"krateo.audit.reserved_for.claim",                                                                     // v0.27.0: the account a name is reserved for
+		"krateo.audit.affected_user.claim",                                                                    // v0.29.0: the identity whose sign-in was ended
+		"krateo.audit.review.subject_name",                                                                    // v0.30.0: the name of a decision's subject, a person's for a User
+		"krateo.audit.access.recipients",                                                                      // v0.33.0: who got a right, by name
+		"krateo.audit.access.recipients_before",                                                               // v0.33.0: who had it before
+		"krateo.audit.membership.origin_ref.name",                                                             // v0.34.0: an invitation's name can carry a person's
+		"krateo.audit.account.groups", "krateo.audit.account.groups_before", "krateo.audit.invitation.groups", // v0.34.0: the groups of a person's account or invitation
+		"user.id"} // v0.27.0: the identity provider's id of the actor
 	slices.Sort(identity)
 	slices.Sort(want)
 	if !slices.Equal(identity, want) {

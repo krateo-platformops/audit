@@ -1,0 +1,520 @@
+package audit
+
+// The export queue (v0.34.0): a log processor that holds records in a queue limited by number and by
+// bytes, sends them in requests limited by number and by encoded size, repeats what the receiver did
+// not get to see, and counts, in one place, every record it could not send. What is counted is
+// reported once, as a Gap, when there is room again.
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
+)
+
+// Defaults of the queue. Every one is an option.
+const (
+	// QueueMaxRecords is the most records in a request: the batch count of the SDK.
+	QueueMaxRecords = 512
+	// QueueMaxRequestBytes is the most encoded bytes of the records in a request (the collectors take
+	// ExportMaxRequestBytes, 8 MiB, and refuse a request above it).
+	QueueMaxRequestBytes = 7680 << 10
+	// QueueDefaultBytes and QueueDefaultRecords bound what waits in the queue and what is being sent.
+	QueueDefaultBytes   = 64 << 20
+	QueueDefaultRecords = 100000
+	// QueueDefaultWait is how long a caller of OnEmit waits for room before the record is counted as not sent.
+	QueueDefaultWait = 2 * time.Second
+)
+
+// recordOverhead is added to the size of every record: its body, resource, scope and the framing.
+const recordOverhead = 512
+
+// MetricQueueNotSent counts the records the queue could not send, by reason (one of GapQueueFull,
+// GapRefused, GapTooLarge, GapShutdown). The attribute is the reason and nothing else.
+const MetricQueueNotSent = "krateo.audit.queue.not_sent"
+
+// Gap is what the queue could not send for one Reason since the last Gap of that reason: Count
+// records, whose times run from First to Last. Writer is the writer class the queue was made for
+// (WithQueueWriter). It holds nothing of the records themselves.
+type Gap struct {
+	Count       int64
+	First, Last time.Time
+	Reason      string
+	Writer      Writer
+}
+
+type queueOptions struct {
+	maxBytes, maxRecords int
+	wait                 time.Duration
+	batchRecords         int
+	requestBytes         int
+	backoffMin           time.Duration
+	backoffMax           time.Duration
+	exportTimeout        time.Duration
+	final                func(error) bool
+	onGap                func(context.Context, Gap)
+	writer               Writer
+	gapInterval          time.Duration
+	meter                metric.MeterProvider
+	logger               *slog.Logger
+}
+
+// QueueOption sets one option of a Queue.
+type QueueOption func(*queueOptions)
+
+// WithQueueLimits sets the most bytes and the most records that wait or are being sent.
+func WithQueueLimits(maxBytes, maxRecords int) QueueOption {
+	return func(o *queueOptions) { o.maxBytes, o.maxRecords = maxBytes, maxRecords }
+}
+
+// WithQueueWait sets how long a record waits for room (default QueueDefaultWait).
+func WithQueueWait(d time.Duration) QueueOption { return func(o *queueOptions) { o.wait = d } }
+
+// WithQueueRequest sets the most records and the most encoded bytes of one request.
+func WithQueueRequest(records, bytes int) QueueOption {
+	return func(o *queueOptions) { o.batchRecords, o.requestBytes = records, bytes }
+}
+
+// WithQueueBackoff sets the wait before a request that has to be repeated is sent again: it starts
+// at min and doubles up to max.
+func WithQueueBackoff(min, max time.Duration) QueueOption {
+	return func(o *queueOptions) { o.backoffMin, o.backoffMax = min, max }
+}
+
+// WithQueueExportTimeout sets the time one try of a request may take (default 30 s).
+func WithQueueExportTimeout(d time.Duration) QueueOption {
+	return func(o *queueOptions) { o.exportTimeout = d }
+}
+
+// WithQueueFinalError decides which error of the exporter is final: the receiver looked at the request
+// and refused it, so sending it again would be refused again. Every other error is repeated. The
+// default is IsFinalRefusal.
+func WithQueueFinalError(f func(error) bool) QueueOption {
+	return func(o *queueOptions) { o.final = f }
+}
+
+// WithQueueGapReporter sets what is called, outside every lock, with the Gap of what the queue could
+// not keep. The call should write one record of its own (see GapEvent); it is made with a context
+// that lets the queue take that record even when it is full.
+func WithQueueGapReporter(f func(context.Context, Gap)) QueueOption {
+	return func(o *queueOptions) { o.onGap = f }
+}
+
+// WithQueueGapInterval sets the least time between two Gaps of the same reason (default one minute):
+// what is counted in between is added up and reported with the next one.
+func WithQueueGapInterval(d time.Duration) QueueOption {
+	return func(o *queueOptions) { o.gapInterval = d }
+}
+
+// WithQueueMeterProvider sets where the queue counts what it could not send (MetricQueueNotSent). The
+// default is the global MeterProvider.
+func WithQueueMeterProvider(mp metric.MeterProvider) QueueOption {
+	return func(o *queueOptions) { o.meter = mp }
+}
+
+// WithQueueLogger sets where the queue writes the one line that says how many records it could not
+// send at shutdown (default slog.Default()). The line holds a number, never a record.
+func WithQueueLogger(l *slog.Logger) QueueOption { return func(o *queueOptions) { o.logger = l } }
+
+// WithQueueWriter names the writer class the queue is for; it is copied to every Gap.
+func WithQueueWriter(w Writer) QueueOption { return func(o *queueOptions) { o.writer = w } }
+
+type queued struct {
+	rec  sdklog.Record
+	size int
+}
+
+type gapAcc struct {
+	count       int64
+	first, last time.Time
+}
+
+type gapKeyType struct{}
+
+// Queue is a sdklog.Processor with a queue of its own: use it in place of the batch processor,
+// sdklog.WithProcessor(audit.NewQueue(exporter, ...)).
+type Queue struct {
+	exp sdklog.Exporter
+	o   queueOptions
+
+	mu        sync.Mutex
+	cond      *sync.Cond
+	items     []queued
+	bytes     int // bytes of what waits and of what is being sent
+	count     int // records of what waits and of what is being sent
+	inflight  int
+	gaps      [4]gapAcc // by reason, in the order of gapReasons
+	lastGap   [4]time.Time
+	notSent   int64
+	notSentBy [4]int64 // by reason, never reset
+	counter   metric.Int64Counter
+	closed    bool
+	abort     bool
+	done      chan struct{}
+
+	abortCtx    context.Context
+	abortCancel context.CancelFunc
+}
+
+// NewQueue makes a Queue that sends to exp and starts its one goroutine. Shutdown stops it.
+func NewQueue(exp sdklog.Exporter, opts ...QueueOption) *Queue {
+	o := queueOptions{
+		maxBytes: QueueDefaultBytes, maxRecords: QueueDefaultRecords, wait: QueueDefaultWait,
+		batchRecords: QueueMaxRecords, requestBytes: QueueMaxRequestBytes,
+		backoffMin: 200 * time.Millisecond, backoffMax: 5 * time.Second, exportTimeout: 30 * time.Second,
+		final: IsFinalRefusal, gapInterval: time.Minute,
+	}
+	for _, f := range opts {
+		f(&o)
+	}
+	q := &Queue{exp: exp, o: o, done: make(chan struct{})}
+	q.cond = sync.NewCond(&q.mu)
+	mp := o.meter
+	if mp == nil {
+		mp = otel.GetMeterProvider()
+	}
+	q.counter, _ = mp.Meter("github.com/krateo-platformops/audit").Int64Counter(MetricQueueNotSent,
+		metric.WithUnit("{record}"), metric.WithDescription("Records the export queue could not send, by reason."))
+	q.abortCtx, q.abortCancel = context.WithCancel(context.Background())
+	go q.run()
+	return q
+}
+
+// NotSent is how many records the queue could not send since it was made, reported or not.
+func (q *Queue) NotSent() int64 {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.notSent
+}
+
+// Enabled reports true: the queue takes every record.
+func (q *Queue) Enabled(context.Context, sdklog.EnabledParameters) bool { return true }
+
+// recordBytes is the size of a record as it is counted by the queue: what its keys and values weigh,
+// and recordOverhead.
+func recordBytes(r *sdklog.Record) int {
+	n := recordOverhead
+	r.WalkAttributes(func(kv attribute.KeyValue) bool {
+		n += len(kv.Key) + 8
+		switch kv.Value.Type() {
+		case attribute.STRING:
+			n += len(kv.Value.AsString())
+		case attribute.STRINGSLICE:
+			for _, s := range kv.Value.AsStringSlice() {
+				n += len(s) + 4
+			}
+		default:
+			n += 16
+		}
+		return true
+	})
+	if b := r.Body(); b.Type() == attribute.STRING {
+		n += len(b.AsString())
+	}
+	return n
+}
+
+func (q *Queue) fullLocked(size int) bool {
+	if q.count == 0 {
+		return false // a record above the limits still gets its turn when nothing else waits
+	}
+	return q.bytes+size > q.o.maxBytes || q.count >= q.o.maxRecords
+}
+
+// notSentLocked counts n records of time t as not sent, for reason.
+func (q *Queue) notSentLocked(n int, t time.Time, reason string) {
+	if t.IsZero() {
+		t = time.Now()
+	}
+	i := slices.Index(gapReasons, reason)
+	g := &q.gaps[i]
+	if g.count == 0 || t.Before(g.first) {
+		g.first = t
+	}
+	if t.After(g.last) {
+		g.last = t
+	}
+	g.count += int64(n)
+	q.notSent += int64(n)
+	q.notSentBy[i] += int64(n)
+	if q.counter != nil {
+		q.counter.Add(context.Background(), int64(n), metric.WithAttributes(attribute.String("reason", reason)))
+	}
+	q.cond.Broadcast()
+}
+
+// OnEmit puts the record into the queue. When the queue is full it waits up to the wait of the queue
+// for room; a record that still does not fit is counted as not sent and reported later as a Gap.
+func (q *Queue) OnEmit(ctx context.Context, r *sdklog.Record) error {
+	size := recordBytes(r)
+	bypass, _ := ctx.Value(gapKeyType{}).(bool)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		q.notSentLocked(1, r.Timestamp(), GapShutdown)
+		return nil
+	}
+	if !bypass && q.fullLocked(size) {
+		deadline := time.Now().Add(q.o.wait)
+		timer := time.AfterFunc(q.o.wait, func() { q.mu.Lock(); q.cond.Broadcast(); q.mu.Unlock() })
+		for q.fullLocked(size) && !q.closed && time.Now().Before(deadline) {
+			q.cond.Wait()
+		}
+		timer.Stop()
+		if q.closed || q.fullLocked(size) {
+			reason := GapQueueFull
+			if q.closed {
+				reason = GapShutdown
+			}
+			q.notSentLocked(1, r.Timestamp(), reason)
+			return nil
+		}
+	}
+	q.items = append(q.items, queued{rec: r.Clone(), size: size})
+	q.bytes += size
+	q.count++
+	q.cond.Broadcast()
+	return nil
+}
+
+// nextGapLocked is the first reason with something to report, and how long until it may be reported
+// (zero or less: now). -1 when there is nothing to report.
+func (q *Queue) nextGapLocked() (int, time.Duration) {
+	for i := range q.gaps {
+		if q.gaps[i].count > 0 {
+			return i, q.o.gapInterval - time.Since(q.lastGap[i])
+		}
+	}
+	return -1, 0
+}
+
+// take waits for work: it returns a request (records up to the limits of a request), or the Gap to
+// report, or neither when the queue is closed and empty.
+// It is called only by the run loop, in the loop below: the queue holds no record and nothing is in
+// flight (the loop sends one request at a time and releases it before it calls take again), and the
+// queue is not closed. A Gap is therefore taken only when the queue is empty, and no limit is tested.
+func (q *Queue) take() (batch []queued, gap *Gap) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for len(q.items) == 0 && !q.closed {
+		i, wait := q.nextGapLocked()
+		if i >= 0 && wait <= 0 {
+			g := q.gaps[i]
+			q.gaps[i] = gapAcc{}
+			q.lastGap[i] = time.Now()
+			return nil, &Gap{Count: g.count, First: g.first, Last: g.last, Reason: gapReasons[i], Writer: q.o.writer}
+		}
+		if i >= 0 {
+			timer := time.AfterFunc(wait, func() { q.mu.Lock(); q.cond.Broadcast(); q.mu.Unlock() })
+			q.cond.Wait()
+			timer.Stop()
+			continue
+		}
+		q.cond.Wait()
+	}
+	if len(q.items) == 0 {
+		return nil, nil
+	}
+	n, bytes := 0, 0
+	for n < len(q.items) && n < q.o.batchRecords {
+		if n > 0 && bytes+q.items[n].size > q.o.requestBytes {
+			break
+		}
+		bytes += q.items[n].size
+		n++
+	}
+	batch = append([]queued(nil), q.items[:n]...)
+	q.items = q.items[n:]
+	if len(q.items) == 0 {
+		q.items = nil
+	}
+	q.inflight += n
+	return batch, nil
+}
+
+// release gives back the room of a request that was sent or counted as not sent.
+func (q *Queue) release(batch []queued) {
+	q.mu.Lock()
+	for _, it := range batch {
+		q.bytes -= it.size
+	}
+	q.count -= len(batch)
+	q.inflight -= len(batch)
+	q.cond.Broadcast()
+	q.mu.Unlock()
+}
+
+func (q *Queue) dropBatch(batch []queued, reason string) {
+	q.mu.Lock()
+	for _, it := range batch {
+		q.notSentLocked(1, it.rec.Timestamp(), reason)
+	}
+	q.mu.Unlock()
+	q.release(batch)
+}
+
+func (q *Queue) run() {
+	defer close(q.done)
+	for {
+		batch, gap := q.take()
+		if gap != nil {
+			if q.o.onGap != nil {
+				q.o.onGap(context.WithValue(context.Background(), gapKeyType{}, true), *gap)
+			}
+			continue
+		}
+		if batch == nil {
+			return
+		}
+		q.send(batch)
+	}
+}
+
+func (q *Queue) export(batch []queued) error {
+	recs := make([]sdklog.Record, len(batch))
+	for i := range batch {
+		recs[i] = batch[i].rec
+	}
+	ctx, cancel := context.WithTimeout(q.abortCtx, q.o.exportTimeout)
+	defer cancel()
+	return q.exp.Export(ctx, recs)
+}
+
+// send resolves a request: it is sent, or repeated until it is, or (the receiver refused it) cut in
+// two so that one refused record does not take the others with it, or counted as not sent.
+func (q *Queue) send(batch []queued) {
+	backoff := q.o.backoffMin
+	for {
+		err := q.export(batch)
+		if err == nil {
+			q.release(batch)
+			return
+		}
+		if q.o.final(err) {
+			if len(batch) > 1 {
+				mid := len(batch) / 2
+				q.send(batch[:mid])
+				q.send(batch[mid:])
+				return
+			}
+			reason := GapRefused
+			if refusedForSize(err) {
+				reason = GapTooLarge
+			}
+			q.dropBatch(batch, reason)
+			return
+		}
+		// repeatable: a refused connection, a reset, no endpoint, a timeout, 429, 502, 503, 504
+		q.mu.Lock()
+		stop := q.abort
+		q.mu.Unlock()
+		if stop {
+			q.dropBatch(batch, GapShutdown)
+			return
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-timer.C:
+		case <-q.abortCtx.Done():
+			timer.Stop()
+		}
+		if backoff *= 2; backoff > q.o.backoffMax {
+			backoff = q.o.backoffMax
+		}
+	}
+}
+
+// ForceFlush waits until everything that is in the queue was sent or counted, or ctx is done.
+func (q *Queue) ForceFlush(ctx context.Context) error {
+	stop := context.AfterFunc(ctx, func() { q.mu.Lock(); q.cond.Broadcast(); q.mu.Unlock() })
+	defer stop()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for (len(q.items) > 0 || q.inflight > 0) && ctx.Err() == nil {
+		q.cond.Wait()
+	}
+	return ctx.Err()
+}
+
+// Shutdown sends what is in the queue (repeating what has to be repeated) until ctx is done; what is
+// left is counted as not sent. It then shuts the exporter down.
+func (q *Queue) Shutdown(ctx context.Context) error {
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return nil
+	}
+	q.closed = true
+	q.cond.Broadcast()
+	q.mu.Unlock()
+	select {
+	case <-q.done:
+	case <-ctx.Done():
+		q.mu.Lock()
+		q.abort = true
+		q.cond.Broadcast()
+		q.mu.Unlock()
+		q.abortCancel()
+		<-q.done
+	}
+	q.abortCancel()
+	q.mu.Lock()
+	n := q.notSentBy[slices.Index(gapReasons, GapShutdown)]
+	q.mu.Unlock()
+	if n > 0 {
+		l := q.o.logger
+		if l == nil {
+			l = slog.Default()
+		}
+		l.Warn("audit queue: records could not be sent before shutdown", "count", n, "reason", GapShutdown, "metric", MetricQueueNotSent)
+	}
+	return q.exp.Shutdown(ctx)
+}
+
+// refusedForSize reports whether a final refusal was for the size of the request.
+func refusedForSize(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "request body too large") || strings.Contains(msg, " 413 ")
+}
+
+var finalStatus = regexp.MustCompile(`failed to send logs to \S+: (\d{3}) `)
+
+// IsFinalRefusal reports whether err says that the receiver looked at the request and refused it:
+// an HTTP status of 400 to 499 other than 408 and 429, or a body above the size the exporter takes.
+// A refused connection, a reset, a missing endpoint, a timeout and the statuses 408, 429, 502, 503
+// and 504 are not final: the receiver did not see the request, or says to try again.
+func IsFinalRefusal(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "request body too large") {
+		return true
+	}
+	// every error of a joined error is looked at; one repeatable answer makes the request repeatable
+	var final bool
+	for _, line := range strings.Split(msg, "\n") {
+		m := finalStatus.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		code, _ := strconv.Atoi(m[1])
+		if code >= 400 && code < 500 && code != 408 && code != 429 {
+			final = true
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	return final
+}

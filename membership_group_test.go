@@ -57,7 +57,8 @@ func TestCheck_MembershipGroup(t *testing.T) {
 			}
 		})
 	}
-	if k, ok := LookupKey(KeyMembershipGroup); !ok || k.Semconv != "none" || k.OnlyWhen != CondGroupAction || k.Format != FormatGroupPath {
+	if k, ok := LookupKey(KeyMembershipGroup); !ok || k.Semconv != "none" || k.OnlyWhen != CondGroupNamedAllowed || // v0.34.0: the baseline names a group too
+		k.Format != FormatGroupPath {
 		t.Errorf("LookupKey: %+v %v", k, ok)
 	}
 }

@@ -65,6 +65,9 @@ var (
 // person_unattested with one other than controller. False while decided_by or
 // the class is absent or not a string: the absent key is reported as missing.
 func reviewActorMismatch(present *record.Record) bool {
+	if actionIs(present, ActionAuditGap) {
+		return true // the record of a gap names no actor: the class is not required (v0.34.0)
+	}
 	if grantStep(present) {
 		// v0.32.0: the actor of a grant step is the program's service account.
 		c := strOf(present, KeyActorClass)
@@ -127,5 +130,5 @@ func reviewDecidedBy(present *record.Record) string {
 
 // personNamed is the condition person_named.
 func personNamed(present *record.Record) bool {
-	return actionIs(present, ActionAccessMarkSet, ActionAccessMarkRemove) || reviewSubjectKind(present) == "User" || grantStep(present) || accessPersonRecipient(present)
+	return actionIs(present, ActionAccessMarkSet, ActionAccessMarkRemove, ActionAccessRequestExpire, ActionUserDelete) || membershipObjectStep(present) || reviewSubjectKind(present) == "User" || grantStep(present) || accessPersonRecipient(present)
 }

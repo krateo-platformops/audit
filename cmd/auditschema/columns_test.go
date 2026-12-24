@@ -16,73 +16,92 @@ import (
 // so no new rule is left out of it. The denial reason is per writer
 // (fixtureDenialReason); krateo.audit.incomplete is set per row.
 var fixtureValue = map[string]attribute.Value{
-	audit.KeyEventName:                   attribute.StringValue("audit"),
-	audit.KeySchemaVersion:               attribute.StringValue("1"),
-	audit.KeyUserName:                    attribute.StringValue("example-user"),
-	audit.KeyUserRoles:                   attribute.StringSliceValue([]string{"example-group"}),
-	audit.KeyUserRolesCount:              attribute.Int64Value(2),
-	audit.KeyImpersonatedRolesCount:      attribute.Int64Value(2),
-	audit.KeyLeftOutBytes:                attribute.Int64Value(9000),
-	audit.KeyActorClass:                  attribute.StringValue("human"),
-	audit.KeyOnBehalfOf:                  attribute.StringValue("example-subject"),
-	audit.KeyApproverUserName:            attribute.StringValue("example-approver"),
-	audit.KeyAccessRecipients:            attribute.StringSliceValue([]string{"User/example-person"}),
-	audit.KeyAccessRecipientsCount:       attribute.Int64Value(1),
-	audit.KeyAccessRecipientsBefore:      attribute.StringSliceValue([]string{"Group/example-group"}),
-	audit.KeyAccessRecipientsBeforeCount: attribute.Int64Value(1),
-	audit.KeyAccessBasis:                 attribute.StringValue("result"),
-	audit.KeyObjectScope:                 attribute.StringValue("namespaced"),
-	audit.KeyAccessRulesAdded:            attribute.StringSliceValue([]string{"get /pods"}),
-	audit.KeyAccessRulesRemoved:          attribute.StringSliceValue([]string{"list /pods"}),
-	audit.KeyAccessRulesAddedCount:       attribute.Int64Value(1),
-	audit.KeyAccessRulesRemovedCount:     attribute.Int64Value(1),
-	audit.KeyAccessRuleNamesChanged:      attribute.BoolValue(true),
-	audit.KeyAuthenticationTime:          attribute.StringValue("2026-12-24T10:00:00Z"),
-	audit.KeyAuthenticationStepUp:        attribute.BoolValue(true),
-	audit.KeyApprovalState:               attribute.StringValue("no_approval_step"),
-	audit.KeyDelegation:                  attribute.StringSliceValue([]string{"agent:example-user", "human:example-subject"}),
-	audit.KeyImpersonatedUser:            attribute.StringValue("example-impersonated"),
-	audit.KeyImpersonatedRoles:           attribute.StringSliceValue([]string{"example-group"}),
-	audit.KeyAffectedUser:                attribute.StringValue("example-affected"),
-	audit.KeyAction:                      attribute.StringValue("example.action"),
-	audit.KeyVerb:                        attribute.StringValue("create"), // a write
-	audit.KeyHTTPMethod:                  attribute.StringValue("_OTHER"), // method_other holds
-	audit.KeyHTTPMethodOriginal:          attribute.StringValue("purge"),
-	audit.KeyDryRun:                      attribute.BoolValue(false),
-	audit.KeyOutcome:                     attribute.StringValue("denied"), // denied holds
-	audit.KeyHTTPStatusCode:              attribute.Int64Value(403),
-	audit.KeyErrorType:                   attribute.StringValue("transport"), // only with failure or unknown: the rich row has none
-	audit.KeyPreview:                     attribute.BoolValue(false),
-	audit.KeyObjectAPIGroup:              attribute.StringValue("apps"),
-	audit.KeyObjectAPIVersion:            attribute.StringValue("v1"),
-	audit.KeyObjectResource:              attribute.StringValue("deployments"),
-	audit.KeyObjectSubresource:           attribute.StringValue("status"),
-	audit.KeyObjectName:                  attribute.StringValue("example-worker"),
-	audit.KeyNamespace:                   attribute.StringValue("example-ns"),
-	audit.KeyObjectKind:                  attribute.StringValue("Deployment"),
-	audit.KeyObjectUID:                   attribute.StringValue("uid-o"),
-	audit.KeyObjectResourceVersion:       attribute.StringValue("42"),
-	audit.KeyObjectGeneration:            attribute.Int64Value(2),
-	audit.KeyCauseAPIGroup:               attribute.StringValue("composition.krateo.io"),
-	audit.KeyCauseAPIVersion:             attribute.StringValue("v1-2-0"),
-	audit.KeyCauseResource:               attribute.StringValue("exampleapps"),
-	audit.KeyCauseNamespace:              attribute.StringValue("example-ns"),
-	audit.KeyCauseName:                   attribute.StringValue("example-composition"),
-	audit.KeyCauseUID:                    attribute.StringValue("uid-c"),
-	audit.KeyCauseGeneration:             attribute.Int64Value(4),
-	audit.KeyServerAddress:               attribute.StringValue("api.example.com"),
-	audit.KeyRequestURI:                  attribute.StringValue("/call"),
-	audit.KeySourceIPs:                   attribute.StringSliceValue([]string{"192.0.2.10"}),
-	audit.KeyUserAgent:                   attribute.StringValue("example-portal/1.0"),
-	audit.KeyRequestReceivedTime:         attribute.Int64Value(1),
-	audit.KeySessionID:                   attribute.StringValue("example-session"),
-	audit.KeyRESTActionNamespace:         attribute.StringValue("example-ns"),
-	audit.KeyRESTActionName:              attribute.StringValue("example-restaction"),
-	audit.KeyRESTActionStage:             attribute.StringValue("example-stage"),
-	audit.KeyNoTraceContext:              attribute.BoolValue(true),
-	audit.KeyGatewayRoute:                attribute.StringValue("example/route"),
-	audit.KeyGatewayMCPTool:              attribute.StringValue("example_tool"),
-	audit.KeyAssertedAgentHost:           attribute.StringValue("example-agent-host"),
+	audit.KeyEventName:                    attribute.StringValue("audit"),
+	audit.KeySchemaVersion:                attribute.StringValue("1"),
+	audit.KeyUserName:                     attribute.StringValue("example-user"),
+	audit.KeyUserRoles:                    attribute.StringSliceValue([]string{"example-group"}),
+	audit.KeyUserRolesCount:               attribute.Int64Value(2),
+	audit.KeyImpersonatedRolesCount:       attribute.Int64Value(2),
+	audit.KeyLeftOutBytes:                 attribute.Int64Value(9000),
+	audit.KeyItems:                        attribute.Int64Value(3),
+	audit.KeyGapCount:                     attribute.Int64Value(2),
+	audit.KeyGapFirst:                     attribute.Int64Value(1),
+	audit.KeyGapLast:                      attribute.Int64Value(2),
+	audit.KeyGapReason:                    attribute.StringValue("refused"),
+	audit.KeyActorClass:                   attribute.StringValue("human"),
+	audit.KeyOnBehalfOf:                   attribute.StringValue("example-subject"),
+	audit.KeyApproverUserName:             attribute.StringValue("example-approver"),
+	audit.KeyMembershipOrigin:             attribute.StringValue("direct"),
+	audit.KeyMembershipOriginRefAPIGroup:  attribute.StringValue("example.krateo.io"),
+	audit.KeyMembershipOriginRefResource:  attribute.StringValue("examples"),
+	audit.KeyMembershipOriginRefUID:       attribute.StringValue("example-uid"),
+	audit.KeyMembershipOriginRefNamespace: attribute.StringValue("example-ns"),
+	audit.KeyMembershipOriginRefName:      attribute.StringValue("example-invitation"),
+	audit.KeyBaselineGroups:               attribute.Int64Value(3),
+	audit.KeyHelmHook:                     attribute.BoolValue(true),
+	audit.KeyAccountGroups:                attribute.StringSliceValue([]string{"example-group"}),
+	audit.KeyAccountGroupsCount:           attribute.Int64Value(1),
+	audit.KeyAccountGroupsBefore:          attribute.StringSliceValue([]string{"example-group"}),
+	audit.KeyAccountGroupsBeforeCount:     attribute.Int64Value(1),
+	audit.KeyInvitationGroups:             attribute.StringSliceValue([]string{"/org-a/dev"}),
+	audit.KeyInvitationGroupsCount:        attribute.Int64Value(1),
+	audit.KeyAccessRecipients:             attribute.StringSliceValue([]string{"User/example-person"}),
+	audit.KeyAccessRecipientsCount:        attribute.Int64Value(1),
+	audit.KeyAccessRecipientsBefore:       attribute.StringSliceValue([]string{"Group/example-group"}),
+	audit.KeyAccessRecipientsBeforeCount:  attribute.Int64Value(1),
+	audit.KeyAccessBasis:                  attribute.StringValue("result"),
+	audit.KeyAccessRulesAdded:             attribute.StringSliceValue([]string{"get /pods"}),
+	audit.KeyAccessRulesRemoved:           attribute.StringSliceValue([]string{"list /pods"}),
+	audit.KeyAccessRulesAddedCount:        attribute.Int64Value(1),
+	audit.KeyAccessRulesRemovedCount:      attribute.Int64Value(1),
+	audit.KeyAccessRuleNamesChanged:       attribute.BoolValue(true),
+	audit.KeyAuthenticationTime:           attribute.StringValue("2026-12-24T10:00:00Z"),
+	audit.KeyAuthenticationStepUp:         attribute.BoolValue(true),
+	audit.KeyApprovalState:                attribute.StringValue("no_approval_step"),
+	audit.KeyDelegation:                   attribute.StringSliceValue([]string{"agent:example-user", "human:example-subject"}),
+	audit.KeyImpersonatedUser:             attribute.StringValue("example-impersonated"),
+	audit.KeyImpersonatedRoles:            attribute.StringSliceValue([]string{"example-group"}),
+	audit.KeyAffectedUser:                 attribute.StringValue("example-affected"),
+	audit.KeyAction:                       attribute.StringValue("example.action"),
+	audit.KeyVerb:                         attribute.StringValue("create"), // a write
+	audit.KeyHTTPMethod:                   attribute.StringValue("_OTHER"), // method_other holds
+	audit.KeyHTTPMethodOriginal:           attribute.StringValue("purge"),
+	audit.KeyDryRun:                       attribute.BoolValue(false),
+	audit.KeyOutcome:                      attribute.StringValue("denied"), // denied holds
+	audit.KeyHTTPStatusCode:               attribute.Int64Value(403),
+	audit.KeyErrorType:                    attribute.StringValue("transport"), // only with failure or unknown: the rich row has none
+	audit.KeyPreview:                      attribute.BoolValue(false),
+	audit.KeyObjectAPIGroup:               attribute.StringValue("apps"),
+	audit.KeyObjectAPIVersion:             attribute.StringValue("v1"),
+	audit.KeyObjectResource:               attribute.StringValue("deployments"),
+	audit.KeyObjectSubresource:            attribute.StringValue("status"),
+	audit.KeyObjectName:                   attribute.StringValue("example-worker"),
+	audit.KeyNamespace:                    attribute.StringValue("example-ns"),
+	audit.KeyObjectKind:                   attribute.StringValue("Deployment"),
+	audit.KeyObjectUID:                    attribute.StringValue("uid-o"),
+	audit.KeyObjectResourceVersion:        attribute.StringValue("42"),
+	audit.KeyObjectScope:                  attribute.StringValue("namespaced"),
+	audit.KeyObjectGeneration:             attribute.Int64Value(2),
+	audit.KeyCauseAPIGroup:                attribute.StringValue("composition.krateo.io"),
+	audit.KeyCauseAPIVersion:              attribute.StringValue("v1-2-0"),
+	audit.KeyCauseResource:                attribute.StringValue("exampleapps"),
+	audit.KeyCauseNamespace:               attribute.StringValue("example-ns"),
+	audit.KeyCauseName:                    attribute.StringValue("example-composition"),
+	audit.KeyCauseUID:                     attribute.StringValue("uid-c"),
+	audit.KeyCauseGeneration:              attribute.Int64Value(4),
+	audit.KeyServerAddress:                attribute.StringValue("api.example.com"),
+	audit.KeyRequestURI:                   attribute.StringValue("/call"),
+	audit.KeySourceIPs:                    attribute.StringSliceValue([]string{"192.0.2.10"}),
+	audit.KeyUserAgent:                    attribute.StringValue("example-portal/1.0"),
+	audit.KeyRequestReceivedTime:          attribute.Int64Value(1),
+	audit.KeySessionID:                    attribute.StringValue("example-session"),
+	audit.KeyRESTActionNamespace:          attribute.StringValue("example-ns"),
+	audit.KeyRESTActionName:               attribute.StringValue("example-restaction"),
+	audit.KeyRESTActionStage:              attribute.StringValue("example-stage"),
+	audit.KeyNoTraceContext:               attribute.BoolValue(true),
+	audit.KeyGatewayRoute:                 attribute.StringValue("example/route"),
+	audit.KeyGatewayMCPTool:               attribute.StringValue("example_tool"),
+	audit.KeyAssertedAgentHost:            attribute.StringValue("example-agent-host"),
 	// v0.6.0: the content hash, and the client-asserted provenance (with its
 	// rejection: the rich row breaks the "rejected alone" rule on purpose,
 	// so every unexpected_ client column fires on it).
@@ -435,6 +454,41 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 				bad = attribute.BoolValue(!kv.Value.AsBool())
 			}
 			rows = append(rows, fixtureRow{k + " outside its set", setKey(rich, attribute.KeyValue{Key: kv.Key, Value: bad})})
+		}
+	}
+	// The GroupMembership object (v0.34.0): a row for each key the controller must give on
+	// membership.request and membership.withdraw, whole and with that key missing, so that each
+	// unmet_ column of these actions is counted on some row and not on another.
+	if w == audit.WriterController {
+		for _, a := range audit.MembershipObjectActions() {
+			base := setKey(rich, attribute.String(audit.KeyAction, a))
+			base = setKey(base, attribute.String(audit.KeyOutcome, audit.OutcomeFailure))
+			base = setKey(base, attribute.String(audit.KeyMembershipOrigin, "invitation"))
+			base = setKey(base, attribute.String(audit.KeyMembershipGroup, "/org-a/dev"))
+			base = setKey(base, attribute.String(audit.KeyErrorType, "transport"))
+			base = setKey(base, attribute.Int64(audit.KeyCauseGeneration, 1))
+			rows = append(rows, fixtureRow{a + " with its keys", base})
+			for _, k := range []string{audit.KeyMembershipGroup, audit.KeyErrorType, audit.KeyCauseGeneration} {
+				rows = append(rows, fixtureRow{a + " without " + k, dropKeys(base, func(x string) bool { return x == k })})
+			}
+		}
+	}
+	// krateo.audit.items (v0.34.0) is allowed when nothing was executed and refused otherwise: a row
+	// that is denied, one that is a dry run not executed, both with the key, and one executed without it.
+	rows = append(rows,
+		fixtureRow{"items on a denied record", setKey(rich, attribute.String(audit.KeyOutcome, audit.OutcomeDenied), attribute.Int64(audit.KeyItems, 3))},
+		fixtureRow{"items on a dry run not executed", setKey(rich, attribute.String(audit.KeyDenialReason, audit.DenialReasonDryRunNotExecuted), attribute.Int64(audit.KeyItems, 2))},
+		fixtureRow{"items on a success", setKey(rich, attribute.String(audit.KeyOutcome, audit.OutcomeSuccess), attribute.Int64(audit.KeyItems, 3))},
+		fixtureRow{"a success without items", dropKeys(setKey(rich, attribute.String(audit.KeyOutcome, audit.OutcomeSuccess)), func(x string) bool { return x == audit.KeyItems })},
+	)
+	// The record of what could not be sent (v0.34.0), whole and with each key of it missing, for the
+	// writers that may write it: the keys it excuses are present on it, so the unexpected_ columns are
+	// counted, and the four keys of its own are missing, so their unmet_ columns are.
+	if slices.Contains([]audit.Writer{audit.WriterRequest, audit.WriterGateway, audit.WriterAction, audit.WriterController}, w) {
+		base := setKey(rich, attribute.String(audit.KeyAction, audit.ActionAuditGap), attribute.String(audit.KeyOutcome, audit.OutcomeFailure))
+		rows = append(rows, fixtureRow{"a gap record", base})
+		for _, k := range []string{audit.KeyGapCount, audit.KeyGapFirst, audit.KeyGapLast, audit.KeyGapReason} {
+			rows = append(rows, fixtureRow{"a gap record without " + k, dropKeys(base, func(x string) bool { return x == k })})
 		}
 	}
 	// A condition this writer's own values never meet can still hold on its
@@ -937,6 +991,44 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"a binding write with only the marker", setKey(noAccess(binding), attribute.String(audit.KeyIncomplete, "access_role,access_recipients"))},
 			fixtureRow{"a binding write with a role kind and no basis", setKey(noAccess(binding), attribute.String(audit.KeyAccessRoleKind, "Role"), attribute.StringSlice(audit.KeyAccessRecipients, []string{"Group/a"}), attribute.Int(audit.KeyAccessRecipientsCount, 1))},
 			fixtureRow{"a binding created by an update", setKey(binding, attribute.Int(audit.KeyHTTPStatusCode, 201))})
+	}
+	if w == audit.WriterController {
+		// a membership with and without its origin, and the baseline.
+		noOrigin := func(attrs []attribute.KeyValue) []attribute.KeyValue {
+			return dropKeys(attrs, func(k string) bool { return strings.HasPrefix(k, "krateo.audit.membership.origin") })
+		}
+		oldOnly := func(attrs []attribute.KeyValue) []attribute.KeyValue {
+			return dropKeys(attrs, func(k string) bool {
+				return strings.HasPrefix(k, "krateo.audit.access.") || k == audit.KeyApprovalState || k == audit.KeyAuthenticationTime || k == audit.KeyAuthenticationStepUp ||
+					strings.HasPrefix(k, "krateo.audit.membership.origin") || k == audit.KeyBaselineGroups || k == audit.KeyHelmHook || k == audit.KeyIncomplete
+			})
+		}
+		join := setKey(rich, attribute.String(audit.KeyAction, audit.ActionMembershipJoin), attribute.String(audit.KeyOutcome, audit.OutcomeSuccess))
+		rows = append(rows,
+			fixtureRow{"a join with a signal and no origin", setKey(noOrigin(oldOnly(join)), attribute.String(audit.KeyIncomplete, "acted_by_name"))},
+			fixtureRow{"an old join", oldOnly(join)},
+			fixtureRow{"a join, an invitation without its uid", dropKeys(setKey(join, attribute.String(audit.KeyMembershipOrigin, "invitation")), func(k string) bool { return k == audit.KeyMembershipOriginRefUID })},
+			fixtureRow{"a join, an invitation without its api group", dropKeys(setKey(join, attribute.String(audit.KeyMembershipOrigin, "invitation")), func(k string) bool { return k == audit.KeyMembershipOriginRefAPIGroup })},
+			fixtureRow{"a join, an invitation without its resource", dropKeys(setKey(join, attribute.String(audit.KeyMembershipOrigin, "invitation")), func(k string) bool { return k == audit.KeyMembershipOriginRefResource })},
+			fixtureRow{"a join, an invitation, complete", setKey(join, attribute.String(audit.KeyMembershipOrigin, "invitation"))},
+			fixtureRow{"a join, an access request with a name", setKey(join, attribute.String(audit.KeyMembershipOrigin, "access_request"))})
+		base := dropKeys(setKey(join, attribute.String(audit.KeyAction, audit.ActionMembershipBaseline)), func(k string) bool { return strings.HasPrefix(k, "krateo.audit.membership.origin") })
+		rows = append(rows,
+			fixtureRow{"a baseline closing record without its count", dropKeys(base, func(k string) bool {
+				return k == audit.KeyMembershipGroup || k == audit.KeyBaselineGroups || k == audit.KeyGroupMemberCount
+			})},
+			fixtureRow{"a baseline closing record", setKey(dropKeys(base, func(k string) bool { return k == audit.KeyMembershipGroup || k == audit.KeyGroupMemberCount }), attribute.Int(audit.KeyBaselineGroups, 2))},
+			fixtureRow{"a baseline group record without its count", dropKeys(base, func(k string) bool { return k == audit.KeyGroupMemberCount || k == audit.KeyBaselineGroups })},
+			fixtureRow{"a baseline group record", dropKeys(base, func(k string) bool { return k == audit.KeyBaselineGroups })})
+	}
+	if w == audit.WriterRequest {
+		acct := setKey(rich, attribute.String(audit.KeyObjectAPIGroup, "basic.authn.krateo.io"), attribute.String(audit.KeyObjectResource, "users"), attribute.String(audit.KeyVerb, "update"))
+		inv := setKey(rich, attribute.String(audit.KeyObjectAPIGroup, "identity.krateo.io"), attribute.String(audit.KeyObjectResource, "accountinvitations"), attribute.String(audit.KeyVerb, "create"))
+		rows = append(rows,
+			fixtureRow{"an account write, complete", acct},
+			fixtureRow{"an account write without groups", dropKeys(acct, func(k string) bool { return k == audit.KeyAccountGroups })},
+			fixtureRow{"an invitation, complete", inv},
+			fixtureRow{"an invitation without groups", dropKeys(inv, func(k string) bool { return k == audit.KeyInvitationGroups })})
 	}
 
 	return rows

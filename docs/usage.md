@@ -1574,7 +1574,10 @@ four access lists is at most `audit.MaxAccessEntryBytes` (512) bytes and a list 
 most `audit.MaxAccessListBytes` (32,768) bytes in all: an entry that is too long is
 left out (never cut), counted and named `access_list_entry`, and a list stops at the
 first entry that no longer fits or at its number of entries (50 recipients, 200
-permissions): the record then names `value_left_out`, and the count has the real number. A writer that cuts a value itself, for a field of its
+permissions): the record then names `value_left_out`, and the count has the real number. Any other list of strings keeps its first 50 entries and 8,192 bytes; an entry above 512 bytes is left out
+(never cut); the record names `value_left_out`. `krateo.request.source_ips` keeps its last 32
+entries (fewer when 2,048 bytes are reached first); an entry above 512 bytes is cut and keeps its
+place; both are named `source_ips_cut`. A writer that cuts a value itself, for a field of its
 own, cuts at the same place by using these constants. Check reports `too-long` for a
 value above the limits on a record that shows v0.33.0 only.
 
@@ -1589,6 +1592,67 @@ how many groups there are. A step of `Event.Delegation` is cut the same way
 format that is compared as a whole (a claim, a hash, an id, a time) is never cut: above
 `audit.StringLimit` it is not written and the record names `value_left_out`. The record as a whole is at most
 `audit.MaxRecordBytes` bytes whatever the values are.
+
+## The export queue (v0.34.0)
+
+`audit.NewQueue(exporter, options...)` is a log processor to use in place of the batch
+processor: `sdklog.NewLoggerProvider(sdklog.WithProcessor(audit.NewQueue(exp)))`. It holds the
+records in a queue limited by number and by bytes (`WithQueueLimits`, 64 MiB and 100,000 by
+default); when the queue is full `Emit` waits up to `WithQueueWait` (2 s) for room, and a record
+that still does not fit is counted. A request has at most `audit.QueueMaxRecords` (512) records
+and `audit.QueueMaxRequestBytes` (7.5 MiB) encoded bytes. An error of the exporter that says that
+the receiver did not see the request (a refused connection, a reset, no endpoint, a timeout, 429,
+502, 503, 504) is repeated, with a growing wait, until the request is sent; an error that says that
+the receiver looked at it and refused it (`audit.IsFinalRefusal`: a 4xx status other than 408 and
+429, or a body above the limit of the exporter) cuts the request in two and sends the parts, so
+that one refused record does not take the others with it; a record that is refused on its own is
+counted. `Queue.NotSent()` is the number counted, and the metric `krateo.audit.queue.not_sent` counts the
+same by `reason` (`queue_full`, `refused`, `too_large` or `shutdown`, and nothing else).
+`WithQueueGapReporter` is called, with no lock held, once there is room again, with a `Gap` (the
+number, the time of the first and of the last record, the reason, the writer): pass it to
+`Emit(ctx, audit.GapEvent(gap))` of the writer that uses the queue. The record, action `audit.gap`,
+says how many records could not be sent, since when and why (`krateo.audit.gap.count`,
+`.first_unix_nano`, `.last_unix_nano`, `.reason`); it has the outcome `failure`, names no person and
+no request, and holds nothing of the records it counts. There is one record per reason, and what is
+counted in between is added up (`WithQueueGapInterval`, one minute by default). The call is made
+with a context that lets the queue take that record when it is full. `Shutdown` sends what is in the queue until its context
+ends and counts the rest.
+
+## Adopting v0.34.0: from a person to a group
+
+Additive: a record that was valid stays valid. The chain a membership goes
+through, and the record of each step (the controller writer's):
+
+person, `invitation` or access request, `membership.request` (the controller
+created the GroupMembership object), `membership.join` (the membership took
+effect), group. The other way: `membership.withdraw` (the controller deleted the
+object), `membership.leave`.
+
+- **`membership.request` and `membership.withdraw`** record the object only, and
+  only its result: nothing is written before the call. `krateo.audit.verb` is
+  `create` or `delete`; `krateo.audit.object_ref.*` names the GroupMembership,
+  with its uid when the outcome is `success`; on a `failure` or `unknown` the
+  key `error.type` says why instead. `krateo.audit.membership.group` (a full
+  path) and `krateo.audit.affected_user.name` are required, and
+  `krateo.audit.membership.origin` is `invitation` or `access_request`, with its
+  `origin_ref.*` (`direct` is refused on these two actions, and no mark excuses
+  the origin or the person's name there: the controller has the object in hand).
+  `krateo.audit.user.name` is the controller's own service account; the person who
+  invited or approved is reached through `cause_ref.*`. The controller deletes the
+  object only when an invitation is withdrawn before the first sign-in: when
+  someone deletes the object or its namespace by hand, only the later
+  `membership.leave` is recorded, and a `membership.leave` long after the request
+  usually carries the mark `membership_origin`.
+  `krateo.audit.cause_ref.*`, with its generation, is the object the controller
+  reconciled, the invitation or the access request.
+- **They are not a membership.** Ask for a person's memberships with
+  `membership.join` and `membership.leave`. The two new actions show that the
+  object was asked for and when, and `cause_ref.uid` joins them to the record of
+  the write that caused them.
+- **The person's name** is written as stored, with the same rule as every other
+  controller action (no format check of its own). A mail address is not
+  recorded as an access request's name: `origin_ref.name` is refused with an
+  access request.
 
 ## Adopting v0.32.0: the link between a sign-in's two records
 

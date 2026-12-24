@@ -28,11 +28,13 @@ const (
 	MaxValueBytes = 4096
 	// MaxSourceIPs and MaxSourceIPsBytes limit krateo.request.source_ips: at most 32 entries and
 	// 2,048 bytes together. A longer list keeps its LAST entries, in order (the writer establishes
-	// only the last one), and the last one always; the record names the marker source_ips_cut.
+	// only the last one), and the last one always (fewer than 32 when the bytes are reached first); an
+	// entry above MaxAccessEntryBytes is cut and keeps its place; the record names the marker source_ips_cut.
 	MaxSourceIPs      = 32
 	MaxSourceIPsBytes = 2048
 	// MaxListEntries and MaxListBytes are the general limit of a list of strings with no rule of
-	// its own: 50 entries and 8,192 bytes together, the first entries kept, marked value_left_out.
+	// its own: 50 entries and 8,192 bytes together, the first entries kept, marked value_left_out. An
+	// entry above MaxAccessEntryBytes is left out, never cut.
 	MaxListEntries = 50
 	MaxListBytes   = 8192
 	// MaxRolesBytes and MaxRolesEntries limit user.roles and krateo.audit.impersonated_user.roles
@@ -62,6 +64,9 @@ const (
 	// MarkerSourceIPsCut says that krateo.request.source_ips was cut to its last entries (v0.33.0).
 	// The marker source_ips keeps its meaning: the addresses are not known.
 	MarkerSourceIPsCut = "source_ips_cut"
+	// MarkerUserAgentCut says that the user agent was cut at maxUserAgentLength and ends with
+	// userAgentTruncateSuffix (v0.34.0): the value is its first part, not the whole user agent.
+	MarkerUserAgentCut = "user_agent_cut"
 	// MarkerNameCut says that a NAME in the record (of a person, an object, a host: a key that is
 	// identity data or whose key ends in name) was cut at MaxValueBytes: the name is not complete,
 	// and must never be read as the name of anybody (v0.33.0).

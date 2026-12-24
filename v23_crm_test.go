@@ -10,7 +10,7 @@ import (
 
 // v0.23.0: krateo.audit.crm.provider, the CRM system a CRM action talked to.
 
-var crmTestActions = []string{ActionCRMRequestCopy, ActionCRMOutcomeUpdate, ActionAccessRequestCRMCleanup}
+var crmTestActions = []string{ActionCRMRequestCopy, ActionCRMOutcomeUpdate, ActionCRMNewsletterSubscribe, ActionAccessRequestCRMCleanup} // v0.34.0 adds the newsletter action
 
 func TestProviderToken_Format(t *testing.T) {
 	for _, tc := range []struct {
