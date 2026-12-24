@@ -51,12 +51,13 @@ func AccessMarkActions() []string {
 
 // reviewKeys are the keys of ActionCampaignDecide: only the controller writer
 // has them, and Emit drops them for any other declared writer.
-var reviewKeys = map[string]bool{KeyReviewDecision: true, KeyReviewDecidedBy: true, KeyReviewSubjectKind: true, KeyReviewSubjectName: true, KeyReviewSubjectNamespace: true}
+var reviewKeys = map[string]bool{KeyReviewDecision: true, KeyReviewDecidedBy: true, KeyReviewSubjectKind: true, KeyReviewSubjectName: true, KeyReviewSubjectNamespace: true, KeyAccessRoleKind: true, KeyAccessRoleName: true, KeyReviewCampaign: true, KeyReviewDecidedAt: true}
 
 var (
 	reviewDecisions    = []string{"keep", "revoke"}
 	reviewDecidedBys   = []string{"person", "deadline", "person_unattested"}
 	reviewSubjectKinds = []string{"User", "Group", "ServiceAccount"}
+	reviewRoleKinds    = []string{"ClusterRole", "Role"}
 )
 
 // reviewActorMismatch is the condition review_actor_mismatch: on a decision,
@@ -64,6 +65,11 @@ var (
 // person_unattested with one other than controller. False while decided_by or
 // the class is absent or not a string: the absent key is reported as missing.
 func reviewActorMismatch(present *record.Record) bool {
+	if grantStep(present) {
+		// v0.32.0: the actor of a grant step is the program's service account.
+		c := strOf(present, KeyActorClass)
+		return c != "" && c != string(ClassController)
+	}
 	if !actionIs(present, ActionCampaignDecide) {
 		return false
 	}
@@ -110,7 +116,16 @@ func reviewPersonUnexpected(present *record.Record) bool {
 	return true
 }
 
+// reviewDecidedBy returns the value of krateo.audit.review.decided_by when the
+// record is a decision and the key is a string ("" otherwise).
+func reviewDecidedBy(present *record.Record) string {
+	if !actionIs(present, ActionCampaignDecide) {
+		return ""
+	}
+	return strOf(present, KeyReviewDecidedBy)
+}
+
 // personNamed is the condition person_named.
 func personNamed(present *record.Record) bool {
-	return actionIs(present, ActionAccessMarkSet, ActionAccessMarkRemove) || reviewSubjectKind(present) == "User"
+	return actionIs(present, ActionAccessMarkSet, ActionAccessMarkRemove) || reviewSubjectKind(present) == "User" || grantStep(present)
 }

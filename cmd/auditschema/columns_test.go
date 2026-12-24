@@ -136,6 +136,10 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyReviewSubjectKind:       attribute.StringValue("User"),
 	audit.KeyReviewSubjectName:       attribute.StringValue("example-affected"),
 	audit.KeyReviewSubjectNamespace:  attribute.StringValue("example-ns"),
+	audit.KeyAccessRoleKind:          attribute.StringValue("ClusterRole"),
+	audit.KeyAccessRoleName:          attribute.StringValue("example:viewer"),
+	audit.KeyReviewCampaign:          attribute.StringValue("example-campaign"),
+	audit.KeyReviewDecidedAt:         attribute.StringValue("2026-12-23T10:00:00Z"),
 	audit.KeyAssertedCauseAPIGroup:   attribute.StringValue("example.krateo.io"),
 	audit.KeyAssertedCauseAPIVersion: attribute.StringValue("v1alpha1"),
 	audit.KeyAssertedCauseResource:   attribute.StringValue("examples"),
@@ -144,19 +148,20 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyAssertedCauseUID:        attribute.StringValue("00000000-0000-4000-8000-0000000000dd"),
 	audit.KeyAssertedCauseGeneration: attribute.Int64Value(3),
 	// the identity provider's events (v0.27.0).
-	audit.KeySourceEventID:                attribute.StringValue("0a08bb91-090b-411f-95a0-45b6061bccc4"),
-	audit.KeySourceEventType:              attribute.StringValue("EXAMPLE_EVENT"),
-	audit.KeyIdentityProviderRealm:        attribute.StringValue("example-realm"),
-	audit.KeyIdentityProviderActorRealm:   attribute.StringValue("management"),
-	audit.KeyIdentityProviderClientID:     attribute.StringValue("example-portal"),
-	audit.KeyIdentityProviderBroker:       attribute.StringValue("example-broker"),
-	audit.KeyIdentityProviderErrorCode:    attribute.StringValue("example_error"),
-	audit.KeyIdentityProviderResourceType: attribute.StringValue("USER"),
-	audit.KeyIdentityProviderResourcePath: attribute.StringValue("users/5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a"),
-	audit.KeyUserID:                       attribute.StringValue("9b2f7c0e-1d3a-4c55-8e0f-6a1b2c3d4e5f"),
-	audit.KeyCredentialType:               attribute.StringValue("otp"),
-	audit.KeyChangedFields:                attribute.StringSliceValue([]string{"email", "firstName"}),
-	audit.KeyRequiredActions:              attribute.StringSliceValue([]string{"UPDATE_PASSWORD", "VERIFY_EMAIL"}),
+	audit.KeySourceEventID:                 attribute.StringValue("0a08bb91-090b-411f-95a0-45b6061bccc4"),
+	audit.KeySourceEventType:               attribute.StringValue("EXAMPLE_EVENT"),
+	audit.KeyIdentityProviderRealm:         attribute.StringValue("example-realm"),
+	audit.KeyIdentityProviderActorRealm:    attribute.StringValue("management"),
+	audit.KeyIdentityProviderClientID:      attribute.StringValue("example-portal"),
+	audit.KeyIdentityProviderBroker:        attribute.StringValue("example-broker"),
+	audit.KeyIdentityProviderSessionSHA256: attribute.StringValue("647036fec4233804e508628db8108f47e818508b2de6b459f56114dccc262c9a"),
+	audit.KeyIdentityProviderErrorCode:     attribute.StringValue("example_error"),
+	audit.KeyIdentityProviderResourceType:  attribute.StringValue("USER"),
+	audit.KeyIdentityProviderResourcePath:  attribute.StringValue("users/5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a"),
+	audit.KeyUserID:                        attribute.StringValue("9b2f7c0e-1d3a-4c55-8e0f-6a1b2c3d4e5f"),
+	audit.KeyCredentialType:                attribute.StringValue("otp"),
+	audit.KeyChangedFields:                 attribute.StringSliceValue([]string{"email", "firstName"}),
+	audit.KeyRequiredActions:               attribute.StringSliceValue([]string{"UPDATE_PASSWORD", "VERIFY_EMAIL"}),
 	// the client's address, as a trusted edge established it (v0.24.0).
 	audit.KeyClientAddress: attribute.StringValue("203.0.113.7"),
 	// v0.19.0: the pam writer's keys. The phase is per action (richRow sets
@@ -174,6 +179,22 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyContentBytesStderr:  attribute.Int64Value(30),
 	audit.KeyContentBytesForward: attribute.Int64Value(40),
 	audit.KeyContentCapture:      attribute.StringValue("complete"),
+	// v0.32.0: the recording kept in pieces, the replay's check, the time source
+	// and the five steps of a grant.
+	audit.KeyContentPieces:           attribute.Int64Value(3),
+	audit.KeyContentHeadSHA256:       attribute.StringValue("7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069"),
+	audit.KeyContentCaptureReason:    attribute.StringValue("recording_failed"),
+	audit.KeyContentCheck:            attribute.StringValue("ok"),
+	audit.KeyContentGivenHeadSHA256:  attribute.StringValue("7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069"),
+	audit.KeyTimeSource:              attribute.StringValue("stored"),
+	audit.KeyGrantScopeName:          attribute.StringValue("example-right"),
+	audit.KeyActedByName:             attribute.StringValue("example-person"),
+	audit.KeyActedBySource:           attribute.StringValue("admission"),
+	audit.KeyGrantScope:              attribute.StringValue("view"),
+	audit.KeyGrantTargetNamespace:    attribute.StringValue("example-ns"),
+	audit.KeyGrantNotBefore:          attribute.StringValue("2026-12-24T10:00:00Z"),
+	audit.KeyGrantExpiresAt:          attribute.StringValue("2026-12-24T11:00:00Z"),
+	audit.KeyGrantJustificationGiven: attribute.BoolValue(true),
 }
 
 // firstActionValue is the first action, in sorted order, that declares a set
@@ -497,6 +518,21 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 	}
 	s := attribute.String
 	if w == audit.WriterRequest {
+		// v0.32.0: the link to the provider's record of a sign-in. The hash and the
+		// client on an action that stands beside it and on one that does not, and
+		// the hash of no input.
+		linkAction := func(a string) []attribute.KeyValue { return setKey(rich, s(audit.KeyAction, a)) }
+		rows = append(rows,
+			fixtureRow{"a link on an oidc login", linkAction(audit.ActionAuthnLoginOIDC)},
+			fixtureRow{"a link on an oauth login", linkAction(audit.ActionAuthnLoginOAuth)},
+			fixtureRow{"a link on a logout", linkAction(audit.ActionAuthnLogout)},
+			fixtureRow{"a link on a basic login", linkAction(audit.ActionAuthnLoginBasic)},
+			fixtureRow{"a link on a session end", linkAction(audit.ActionAuthnSessionEnd)},
+			fixtureRow{"the hash of no input on a login", setKey(linkAction(audit.ActionAuthnLoginOIDC), s(audit.KeyIdentityProviderSessionSHA256, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"))},
+			fixtureRow{"a login without the link", dropKeys(linkAction(audit.ActionAuthnLoginOIDC), func(k string) bool {
+				return k == audit.KeyIdentityProviderSessionSHA256 || k == audit.KeyIdentityProviderClientID
+			})},
+		)
 		// v0.27.0: authn's reserved names. The rich row is a refusal of another
 		// action, so no condition of the reservation holds on it: these rows make
 		// each hold, with the claim and the statement that nothing changed present
@@ -640,6 +676,18 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"a decision without decided_by", dropKeys(decide("person", "human"), func(k string) bool { return k == audit.KeyReviewDecidedBy })},
 			fixtureRow{"a decision without a class", dropKeys(decide("person", "human"), func(k string) bool { return k == audit.KeyActorClass })},
 			fixtureRow{"a decision of another kind", setKey(decide("person", "human"), s(audit.KeyReviewDecidedBy, "someone"))},
+			fixtureRow{"a decision without a role kind", dropKeys(decide("person", "human"), func(k string) bool { return k == audit.KeyAccessRoleKind })},
+			fixtureRow{"a decision of another role kind", setKey(decide("person", "human"), s(audit.KeyAccessRoleKind, "Binding"))},
+			fixtureRow{"a decision without a role name", dropKeys(decide("person", "human"), func(k string) bool { return k == audit.KeyAccessRoleName })},
+			fixtureRow{"a decision with a role name that is a path", setKey(decide("person", "human"), s(audit.KeyAccessRoleName, "a/b"))},
+			fixtureRow{"a decision without a campaign", dropKeys(decide("deadline", "controller"), func(k string) bool { return k == audit.KeyReviewCampaign || k == audit.KeyReviewDecidedAt })},
+			fixtureRow{"a decision with a campaign that is not a name", setKey(decide("person", "human"), s(audit.KeyReviewCampaign, "Example Campaign"))},
+			fixtureRow{"a person's decision without a time", dropKeys(decide("person", "human"), func(k string) bool { return k == audit.KeyReviewDecidedAt })},
+			fixtureRow{"a person's decision with a time that is not a time", setKey(decide("person", "human"), s(audit.KeyReviewDecidedAt, "yesterday"))},
+			fixtureRow{"a deadline decision with a time", decide("deadline", "controller")},
+			fixtureRow{"a deadline decision, clean", dropKeys(decide("deadline", "controller"), func(k string) bool { return k == audit.KeyReviewDecidedAt })},
+			fixtureRow{"an unattested decision with a time", decide("person_unattested", "controller")},
+			fixtureRow{"an unattested decision without a time", dropKeys(decide("person_unattested", "controller"), func(k string) bool { return k == audit.KeyReviewDecidedAt })},
 			fixtureRow{"a decision without a subject kind", dropKeys(decide("person", "human"), func(k string) bool { return k == audit.KeyReviewSubjectKind })},
 			fixtureRow{"a decision without a subject name", dropKeys(decide("person", "human"), func(k string) bool { return k == audit.KeyReviewSubjectName })},
 			fixtureRow{"a decision without a person for a user", dropKeys(decide("person", "human"), func(k string) bool { return k == audit.KeyAffectedUser })},
@@ -678,7 +726,62 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"a success with error.type", setKey(failed, s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyErrorType, audit.ErrorTypeTransport))},
 		)
 	}
+	if w == audit.WriterController {
+		// v0.32.0: the five steps of a grant, each required key present and
+		// missing, each rule broken once.
+		uid := "00000000-0000-4000-8000-0000000000c1"
+		step := func(action string) []attribute.KeyValue {
+			row := dropKeys(rich, func(k string) bool {
+				return k == audit.KeyMembershipGroup || k == audit.KeyCRMProvider || k == audit.KeyDenialReason || k == audit.KeyRESTActionName || k == audit.KeyRESTActionNamespace
+			})
+			return setKey(row, s(audit.KeyAction, action), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyVerb, "update"), s(audit.KeyRecordPhase, audit.RecordPhaseResult),
+				s(audit.KeyObjectAPIGroup, audit.GrantAPIGroup), s(audit.KeyObjectResource, audit.GrantResource), s(audit.KeyObjectUID, uid),
+				s(audit.KeyRequestID, audit.GrantRequestID(uid)), s(audit.KeyTimeSource, audit.TimeSourceStored), s(audit.KeyActorClass, "controller"))
+		}
+		without := func(attrs []attribute.KeyValue, keys ...string) []attribute.KeyValue {
+			return dropKeys(attrs, func(k string) bool { return slices.Contains(keys, k) })
+		}
+		for _, a := range audit.GrantActions() {
+			rows = append(rows, fixtureRow{"a grant step " + a, step(a)})
+		}
+		approve := step(audit.ActionGrantApprove)
+		for _, k := range []string{audit.KeyObjectAPIGroup, audit.KeyObjectResource, audit.KeyObjectName, audit.KeyObjectUID, audit.KeyRequestID, audit.KeyRecordPhase,
+			audit.KeyActedByName, audit.KeyActedBySource, audit.KeyGrantNotBefore, audit.KeyGrantExpiresAt, audit.KeyTimeSource, audit.KeyGrantScopeName, audit.KeyAffectedUser} {
+			rows = append(rows, fixtureRow{"an approval without " + k, without(approve, k)})
+		}
+		rows = append(rows,
+			fixtureRow{"an approval, another group", setKey(approve, s(audit.KeyObjectAPIGroup, "apps"))},
+			fixtureRow{"an approval, another resource", setKey(approve, s(audit.KeyObjectResource, "secrets"))},
+			fixtureRow{"an approval, another request id", setKey(approve, s(audit.KeyRequestID, "wrong"))},
+			fixtureRow{"an approval, phase intent", setKey(approve, s(audit.KeyRecordPhase, audit.RecordPhaseIntent))},
+			fixtureRow{"an approval, observed, no times", without(setKey(approve, s(audit.KeyTimeSource, audit.TimeSourceObserved)), audit.KeyGrantNotBefore, audit.KeyGrantExpiresAt)},
+			fixtureRow{"an approval, unknown time", setKey(approve, s(audit.KeyTimeSource, audit.TimeSourceUnknown))},
+			fixtureRow{"an approval, only a start", without(approve, audit.KeyGrantExpiresAt)},
+			fixtureRow{"an approval, only an end", without(approve, audit.KeyGrantNotBefore)},
+			fixtureRow{"an approval, no source for the name", without(approve, audit.KeyActedBySource)},
+			fixtureRow{"an approval, a source without the name", without(approve, audit.KeyActedByName)},
+			fixtureRow{"an approval, a target without a scope", without(approve, audit.KeyGrantScope)},
+			fixtureRow{"an approval, a scope without a target", without(approve, audit.KeyGrantTargetNamespace)},
+		)
+		request := step(audit.ActionGrantRequest)
+		expire := step(audit.ActionGrantExpire)
+		rows = append(rows,
+			fixtureRow{"a request with times", request},
+			fixtureRow{"a request without times", without(request, audit.KeyGrantNotBefore, audit.KeyGrantExpiresAt)},
+			fixtureRow{"an expiry with a person", expire},
+			fixtureRow{"an expiry without a person", without(expire, audit.KeyActedByName, audit.KeyActedBySource)},
+			fixtureRow{"a request, no time source", without(request, audit.KeyTimeSource)},
+			fixtureRow{"a time source off a grant step", setKey(rich, s(audit.KeyTimeSource, audit.TimeSourceStored))},
+		)
+	}
 	if w == audit.WriterIdentityProvider {
+		// v0.32.0: the link to authn's record: the hash on an action that may name a
+		// session and on one that may not, the hash of no input, and a placeholder.
+		rows = append(rows,
+			fixtureRow{"a sign-in with the link", setKey(rich, s(audit.KeyAction, audit.ActionIDPSignin))},
+			fixtureRow{"an admin action with the link", setKey(rich, s(audit.KeyAction, audit.ActionIDPAdminCreate))},
+			fixtureRow{"the hash of no input", setKey(rich, s(audit.KeyIdentityProviderSessionSHA256, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"))},
+		)
 		// v0.27.0: the actor's id is required on a success and absent on a reset
 		// request; the class and the application follow the id; an admin action
 		// names its resource; a profile change names its fields; a credential change
@@ -708,6 +811,10 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"an admin action without the path", drop(admin, audit.KeyIdentityProviderResourcePath)},
 			fixtureRow{"a profile change with its fields", profile},
 			fixtureRow{"a profile change without its fields", drop(profile, audit.KeyChangedFields)},
+			fixtureRow{"a provider linked, naming it", onAction(audit.ActionIDPProviderLinked)},
+			fixtureRow{"a provider linked, not naming it", drop(onAction(audit.ActionIDPProviderLinked), audit.KeyIdentityProviderBroker)},
+			fixtureRow{"a provider unlinked, not naming it", drop(onAction(audit.ActionIDPProviderUnlinked), audit.KeyIdentityProviderBroker)},
+			fixtureRow{"an account created, no outside provider", drop(onAction(audit.ActionIDPAccountCreated), audit.KeyIdentityProviderBroker)},
 			fixtureRow{"a profile change, no fields, a failure", drop(setKey(profile, s(audit.KeyOutcome, audit.OutcomeFailure)), audit.KeyChangedFields, audit.KeyAffectedUserUID)},
 		)
 	}
@@ -844,6 +951,50 @@ func pamRows(rich []attribute.KeyValue) []fixtureRow {
 		{"a stream of an unknown subresource", setKey(rich, s(audit.KeyObjectSubresource, "proxy"))},
 		{"a log stream", setKey(rich, s(audit.KeyObjectSubresource, "log"))},
 	}
+	// v0.32.0: a recording kept whole or in pieces, and the replay with its check.
+	drop := func(attrs []attribute.KeyValue, keys ...string) []attribute.KeyValue {
+		return dropKeys(attrs, func(k string) bool { return slices.Contains(keys, k) })
+	}
+	whole := drop(rich, audit.KeyContentPieces, audit.KeyContentHeadSHA256, audit.KeyContentCaptureReason)
+	partial := setKey(drop(rich, audit.KeyContentSHA256, audit.KeyContentCaptureReason), s(audit.KeyContentCapture, audit.ContentCapturePartial),
+		s(audit.KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb/"))
+	replay := drop(setKey(rich, s(audit.KeyAction, audit.ActionPAMReplay), s(audit.KeyRecordPhase, audit.RecordPhaseRequest), s(audit.KeyVerb, "get"),
+		s(audit.KeyHTTPMethod, "GET"), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyContentCheck, audit.ContentCheckOk)), audit.KeyContentCapture,
+		audit.KeyContentSHA256, audit.KeyContentPieces, audit.KeyContentHeadSHA256, audit.KeyContentCaptureReason)
+	failedReplay := drop(setKey(replay, s(audit.KeyOutcome, audit.OutcomeFailure), s(audit.KeyContentCheck, audit.ContentCheckMismatch)), audit.KeyContentObjectKey)
+	rows = append(rows,
+		fixtureRow{"a whole recording", whole},
+		fixtureRow{"a whole recording, no hash", drop(whole, audit.KeyContentSHA256)},
+		fixtureRow{"a recording in pieces", partial},
+		fixtureRow{"a recording in pieces, no pieces", drop(partial, audit.KeyContentPieces)},
+		fixtureRow{"a recording in pieces, no head hash", drop(partial, audit.KeyContentHeadSHA256)},
+		fixtureRow{"a partial recording, no reason", partial},
+		fixtureRow{"a failed capture, no reason", setKey(drop(whole, audit.KeyContentObjectKey, audit.KeyContentSHA256), s(audit.KeyContentCapture, audit.ContentCaptureFailed))},
+		fixtureRow{"a reason on a complete capture", setKey(whole, s(audit.KeyContentCaptureReason, audit.ContentCaptureReasonProtocol))},
+		fixtureRow{"a replay, ok", replay},
+		fixtureRow{"a replay, no grant", drop(replay, audit.KeyPAMGrantID)},
+		fixtureRow{"a replay that failed, no grant", drop(failedReplay, audit.KeyPAMGrantID)},
+		fixtureRow{"a listing, no grant", drop(setKey(replay, s(audit.KeyAction, audit.ActionPAMReplayList), s(audit.KeyVerb, "list")), audit.KeyPAMGrantID, audit.KeyContentCheck, audit.KeyContentObjectKey, audit.KeyContentGivenHeadSHA256)},
+		fixtureRow{"a listing, with a grant", drop(setKey(replay, s(audit.KeyAction, audit.ActionPAMReplayList), s(audit.KeyVerb, "list")), audit.KeyContentCheck, audit.KeyContentObjectKey, audit.KeyContentGivenHeadSHA256)},
+		fixtureRow{"a stream close, no grant", drop(rich, audit.KeyPAMGrantID)},
+		fixtureRow{"a request, no grant", drop(setKey(rich, s(audit.KeyAction, audit.ActionPAMRequest), s(audit.KeyRecordPhase, audit.RecordPhaseRequest)), audit.KeyPAMGrantID)},
+		fixtureRow{"a replay, no check", drop(replay, audit.KeyContentCheck)},
+		fixtureRow{"a replay, no person", drop(replay, audit.KeyAffectedUser)},
+		fixtureRow{"a replay, ok, no given hash", drop(replay, audit.KeyContentGivenHeadSHA256)},
+		fixtureRow{"a replay, unconfirmed, with a given hash", setKey(replay, s(audit.KeyContentCheck, audit.ContentCheckUnconfirmed))},
+		fixtureRow{"a replay, unconfirmed", drop(setKey(replay, s(audit.KeyContentCheck, audit.ContentCheckUnconfirmed)), audit.KeyContentGivenHeadSHA256)},
+		fixtureRow{"a replay, incomplete", drop(setKey(replay, s(audit.KeyContentCheck, audit.ContentCheckIncomplete)), audit.KeyContentGivenHeadSHA256)},
+		fixtureRow{"a replay that failed, mismatch", failedReplay},
+		fixtureRow{"a replay that failed, mismatch, no given hash", drop(failedReplay, audit.KeyContentGivenHeadSHA256)},
+		fixtureRow{"a replay that failed, ok", setKey(failedReplay, s(audit.KeyContentCheck, audit.ContentCheckOk))},
+		fixtureRow{"a replay that failed, broken, with a given hash", setKey(failedReplay, s(audit.KeyContentCheck, audit.ContentCheckBroken))},
+		fixtureRow{"a replay, a null given hash", setKey(replay, s(audit.KeyContentGivenHeadSHA256, strings.Repeat("0", 64)))},
+		fixtureRow{"a replay in pieces", setKey(replay, s(audit.KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb/"), attribute.Int64(audit.KeyContentPieces, 18))},
+		fixtureRow{"a replay in pieces, no pieces", setKey(replay, s(audit.KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb/"))},
+		fixtureRow{"a replay of one object, with pieces", setKey(replay, attribute.Int64(audit.KeyContentPieces, 18))},
+		fixtureRow{"a failed replay with pieces", setKey(failedReplay, attribute.Int64(audit.KeyContentPieces, 18))},
+		fixtureRow{"a given hash on a stream close", setKey(rich, s(audit.KeyContentGivenHeadSHA256, "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069"))},
+	)
 	return rows
 }
 

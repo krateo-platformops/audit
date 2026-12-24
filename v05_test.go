@@ -160,7 +160,8 @@ func TestSchema_CauseRefAndDenialReason(t *testing.T) {
 			"sign_in_method_not_allowed",                  // v0.26.0 (authn#255)
 			"reserved_group",                              // v0.26.0 (authn#258): a sibling of system_group and platform_group, not a sign-in reason
 			"username_reserve_not_allowed", "name_in_use", // v0.27.0: authn's reserved names
-			"session_end_not_allowed", "session_ended", "account_blocked"}, // v0.29.0: ending a sign-in (authn#260)
+			"session_end_not_allowed", "session_ended", "account_blocked", // v0.29.0: ending a sign-in (authn#260)
+			"username_lookup_not_allowed"}, // v0.32.0: authn.username.lookup
 		WriterController: {"kept_resource_policy", "kept_existing_value", "endpoint_not_allowed"}, // v0.29.0: endpoint_not_allowed
 		// v0.25.0: the group service's refusals.
 		WriterAction: {"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"},                                                                                                                                                  // v0.14.0: kept_existing_value
@@ -170,9 +171,13 @@ func TestSchema_CauseRefAndDenialReason(t *testing.T) {
 		r := d.Writers[w]
 		if w == WriterPAM {
 			// pam's set is per action (v0.19.0): a replay is a read, with no subresource and no upgrade.
-			wantAct := map[string][]string{"pam.request": want[w], "pam.stream": want[w], "pam.replay": slices.DeleteFunc(slices.Clone(want[w]), func(v string) bool {
+			noStream := slices.DeleteFunc(slices.Clone(want[w]), func(v string) bool {
 				return v == "path_not_canonical" || v == "protocol_not_allowed" || v == "subresource_not_allowed" || v == "upgrade_not_allowed"
-			})}
+			})
+			// v0.32.0: replay_not_allowed on both, replay_own_session on a replay only.
+			wantAct := map[string][]string{"pam.request": want[w], "pam.stream": want[w],
+				"pam.replay":      append(slices.Clone(noStream), "replay_not_allowed", "replay_own_session"),
+				"pam.replay.list": append(slices.Clone(noStream), "replay_not_allowed")}
 			if len(r.Values) != 0 || len(r.ActionValues) != len(wantAct) {
 				t.Errorf("denial_reason for pam: values %v, per-action sets %v", r.Values, r.ActionValues)
 			}

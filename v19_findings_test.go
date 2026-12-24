@@ -18,7 +18,7 @@ func has(vs []Violation, v Violation) bool { return slices.Contains(vs, v) }
 
 // deniedReplay is a replay the proxy refused before it looked a recording up.
 func deniedReplay() []attribute.KeyValue {
-	return with(without(pamReplayRecord(), KeyHTTPStatusCode, KeyTokenAudience, KeyContentObjectKey, KeyPAMSessionID),
+	return with(without(pamReplayRecord(), KeyHTTPStatusCode, KeyTokenAudience, KeyContentObjectKey, KeyPAMSessionID, KeyContentCheck, KeyContentGivenHeadSHA256, KeyAffectedUser),
 		attribute.String(KeyOutcome, OutcomeDenied), attribute.String(KeyDenialReason, DenialReasonGrantNotActive))
 }
 
@@ -40,7 +40,7 @@ func TestPAM_GrantIDIsAKubernetesObjectName(t *testing.T) {
 // (the standalone writer marker included: a record that carries it also
 // carries keys the writer may not write), as before v0.19.0.
 func TestMarkers_OfPAMsOwnKeysAreNotValidOnOtherWriters(t *testing.T) {
-	pamOnly := []string{"subresource", "stream_id", "content_object_key", "content_hash", MarkerRefusedValue, MarkerWriter}
+	pamOnly := []string{"subresource", "stream_id", "content_object_key", "content_hash", "content_head_hash", MarkerRefusedValue, MarkerWriter}
 	for _, w := range []Writer{WriterRequest, WriterGateway, WriterAction, WriterController} {
 		for _, m := range pamOnly {
 			got := Check(w, with(baseRecord(w), attribute.String(KeyIncomplete, m)))
@@ -86,7 +86,8 @@ func TestPAM_OnlyAServedReplayNamesItsRecording(t *testing.T) {
 	if got := Check(WriterPAM, deniedReplay()); len(got) > 0 {
 		t.Errorf("a denied replay, with no key and no session: %v", got)
 	}
-	failed := without(with(deniedReplay(), attribute.String(KeyOutcome, OutcomeFailure), attribute.Int(KeyHTTPStatusCode, 404)), KeyDenialReason)
+	failed := without(with(deniedReplay(), attribute.String(KeyOutcome, OutcomeFailure), attribute.Int(KeyHTTPStatusCode, 404),
+		attribute.String(KeyPAMSessionID, "00000000-0000-4000-8000-0000000000aa"), attribute.String(KeyContentCheck, ContentCheckNotFound)), KeyDenialReason)
 	if got := Check(WriterPAM, failed); len(got) > 0 {
 		t.Errorf("a failed replay (404), with no key: %v", got)
 	}
@@ -328,7 +329,7 @@ func TestDocs_NameThePAMConditionsAndTheOwnerIssue(t *testing.T) {
 }
 
 func spelled(n int) string {
-	words := []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "twenty-one", "twenty-two", "twenty-three", "twenty-four", "twenty-five", "twenty-six"}
+	words := []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "twenty-one", "twenty-two", "twenty-three", "twenty-four", "twenty-five", "twenty-six", "twenty-seven", "twenty-eight", "twenty-nine", "thirty", "thirty-one", "thirty-two", "thirty-three", "thirty-four", "thirty-five", "thirty-six", "thirty-seven", "thirty-eight", "thirty-nine", "forty", "forty-one", "forty-two", "forty-three", "forty-four", "forty-five"}
 	return words[n]
 }
 

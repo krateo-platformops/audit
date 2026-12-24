@@ -340,6 +340,17 @@ type Event struct {
 	// User, AffectedUser is the same name. An unknown kind is left out, so
 	// Check reports it missing.
 	ReviewSubjectKind, ReviewSubjectName, ReviewSubjectNamespace string
+	// AccessRoleKind (ClusterRole or Role), AccessRoleName and ReviewCampaign
+	// say which right the binding of a decision granted and which campaign
+	// decided about it (krateo.audit.access.role_kind, .role_name and
+	// .campaign, v0.32.0); all three are required on ActionCampaignDecide.
+	// ReviewDecidedAt is the time a person decided (krateo.audit.review.decided_at,
+	// RFC 3339): required with decided_by person, optional with
+	// person_unattested, never written with deadline; the zero time is not
+	// stated. A role kind of another value or a name that is not of its
+	// format is left out, so Check reports it missing.
+	AccessRoleKind, AccessRoleName, ReviewCampaign string
+	ReviewDecidedAt                                time.Time
 	// AssertedCause is what the caller of ActionAuthnSessionEnd or
 	// ActionAuthnSessionUnblock said caused the call
 	// (krateo.audit.asserted.cause_ref.*, v0.29.0), exactly as the caller
@@ -493,6 +504,31 @@ type Event struct {
 	// Time is ignored (the record has the time of the call) and EmitChecked
 	// returns ErrTimeNotForWriter.
 	Time time.Time
+	// TimeSource says where the controller writer's time of a step comes
+	// from -> krateo.audit.time_source (v0.32.0): TimeSourceStored,
+	// TimeSourceObserved (then Event.Time is the record's Timestamp) or
+	// TimeSourceUnknown (then Event.Time is zero and the record has no
+	// Timestamp, only the observed time). Required on the grant steps.
+	TimeSource string
+	// GrantScopeName is the name of the released right of a grant step ->
+	// krateo.audit.grant.scope_name (v0.32.0), a dns_label. A value of another
+	// form is left out and marked grant_scope_name. Required on the grant
+	// steps (GrantStepActions), the controller writer's only.
+	GrantScopeName string
+	// The other keys of a grant step (v0.32.0), the controller writer's.
+	// ActedByName is the person who did the step -> krateo.audit.acted_by.name
+	// (never on grant.expire) and ActedBySource says whether anybody verified it
+	// (ActedBySource*), written with the name only. GrantScope (GrantScope*),
+	// GrantTargetNamespace (only with a scope) and GrantJustificationGiven (never
+	// the text) are optional. GrantNotBefore and GrantExpiresAt are written in
+	// UTC, both or neither, on grant.approve, grant.revoke and grant.expire only.
+	// On a grant step Emit sets krateo.audit.request_id from ObjectUID
+	// (GrantRequestID), the phase result, and the object's api group and resource
+	// when the Event leaves them empty.
+	ActedByName, ActedBySource       string
+	GrantScope, GrantTargetNamespace string
+	GrantNotBefore, GrantExpiresAt   time.Time
+	GrantJustificationGiven          *bool
 	// UserID is the provider's own unchanging id of the actor, when known ->
 	// user.id. Identity data. Not on idp.account.reset_requested, which has no
 	// actor. Never a name: user.name is the reader's lookup of this id.
@@ -546,6 +582,13 @@ type IdentityProvider struct {
 	// Broker is the alias of the outside provider that vouched for the person
 	// -> krateo.audit.identity_provider.broker.
 	Broker string
+	// SessionSHA256 is the hash of the provider's session id ->
+	// krateo.audit.identity_provider.session_sha256 (v0.32.0), formed with
+	// IdentityProviderSessionHash by both writers, so that the provider's record
+	// of a sign-in and authn's record of it carry the same value. The hash of no
+	// input is left out. Allowed on idp.signin, idp.signout, idp.account.*, and
+	// on authn.login.oidc, authn.login.oauth, authn.stepup.oidc and authn.logout.
+	SessionSHA256 string
 	// ErrorCode is the provider's code for why the event was refused or failed
 	// -> krateo.audit.identity_provider.error_code. Required when the outcome is
 	// not success, and forbidden on a success.
@@ -586,6 +629,27 @@ type Content struct {
 	// ContentCaptureComplete, ContentCaptureTerminatedAtCap or
 	// ContentCaptureFailed.
 	Capture string
+	// CaptureReason is why a capture did not end whole ->
+	// krateo.audit.content.capture_reason (v0.32.0): ContentCaptureReason*.
+	// Set with ContentCapturePartial (required there) or ContentCaptureFailed.
+	CaptureReason string
+	// Check is what a replay found when it checked the recording ->
+	// krateo.audit.content.check (v0.32.0): ContentCheck*.
+	Check string
+	// GivenHeadSHA256 is the last hash the CALLER gave to a replay that checks
+	// the recording -> krateo.audit.content.given_head_sha256 (v0.32.0). Written
+	// with ContentCheckOk and ContentCheckMismatch only; it is the value given,
+	// not one read from the audit store.
+	GivenHeadSHA256 string
+	// Pieces is the number of stored pieces of a recording kept in pieces, the
+	// end piece included -> krateo.audit.content.pieces (v0.32.0). Zero omits
+	// the key; a value is written only when it is at least 1.
+	Pieces int64
+	// HeadSHA256 is the lowercase hex SHA-256 of the LAST stored piece of a
+	// recording kept in pieces -> krateo.audit.content.head_sha256 (v0.32.0).
+	// Written only when it is of format sha256_hex (ValidSHA256Hex). Never set
+	// together with SHA256.
+	HeadSHA256 string
 	// Bytes are the byte counts of the recording; nil omits a count, a
 	// pointer to 0 writes 0.
 	Bytes ContentBytes
@@ -776,12 +840,28 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	if e == nil || e.logger == nil {
 		return nil
 	}
+	if e.writer == WriterController && slices.Contains(GrantStepActions, ev.Action) {
+		// A grant step (v0.32.0): the request id is the Grant's, so that every step
+		// of one grant shares it; the phase is result.
+		if ev.ObjectUID != "" {
+			ev.RequestID = GrantRequestID(ev.ObjectUID)
+		}
+		if ev.RecordPhase == "" {
+			ev.RecordPhase = RecordPhaseResult
+		}
+		if ev.Group == "" {
+			ev.Group = GrantAPIGroup
+		}
+		if ev.Resource == "" {
+			ev.Resource = GrantResource
+		}
+	}
 	if ev.RecordPhase != "" && ev.RequestID == "" && (e.writer == WriterAction || e.writer == WriterController) {
 		// The id of a change is the library's (v0.25.0), never the client's.
 		ev.RequestID = NewRequestID()
 	}
 	now := clock()
-	timeErr, write := timeError(e.writer, ev.Time, now)
+	timeErr, write := timeError(e.writer, ev.TimeSource, ev.Time, now)
 	if !write {
 		return timeErr
 	}
@@ -798,6 +878,10 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// The comparison (v0.30.0) is the action writer's: any other declared writer has none of these keys.
 		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return compareKeys[string(kv.Key)] })
 	}
+	// The link of one sign-in's two records (v0.32.0) is for its own actions only.
+	attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool {
+		return !signInLinkKeyAllowed(e.writer, ev.Action, string(kv.Key))
+	})
 	if e.writer != WriterController && e.writer != "" {
 		// The decision of an access review (v0.30.0) is the controller's: any other declared writer has none of these keys.
 		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return reviewKeys[string(kv.Key)] })
@@ -883,10 +967,14 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 
 	var rec log.Record
 	at := now
-	if e.writer == WriterIdentityProvider {
+	if e.writer == WriterIdentityProvider || stepTime(e.writer, ev.TimeSource) {
 		at = ev.Time
 	}
-	rec.SetTimestamp(at)
+	// An unknown source leaves the Timestamp out: the time of the call is not
+	// the time of the step, and the record has the observed time only.
+	if !(e.writer == WriterController && ev.TimeSource == TimeSourceUnknown) {
+		rec.SetTimestamp(at)
+	}
 	rec.SetObservedTimestamp(now)
 	rec.SetEventName(EventName)
 	if StrictEmit(e.writer) {
@@ -1032,6 +1120,9 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyIdentityProviderActorRealm, ev.IdentityProvider.ActorRealm)
 	add(KeyIdentityProviderClientID, ev.IdentityProvider.ClientID)
 	add(KeyIdentityProviderBroker, ev.IdentityProvider.Broker)
+	if validSessionHash(ev.IdentityProvider.SessionSHA256) {
+		add(KeyIdentityProviderSessionSHA256, ev.IdentityProvider.SessionSHA256)
+	}
 	add(KeyIdentityProviderErrorCode, ev.IdentityProvider.ErrorCode)
 	add(KeyIdentityProviderResourceType, ev.IdentityProvider.ResourceType)
 	add(KeyIdentityProviderResourcePath, ev.IdentityProvider.ResourcePath)
@@ -1184,6 +1275,39 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 				add(KeyReviewSubjectNamespace, ev.ReviewSubjectNamespace)
 			}
 		}
+		if slices.Contains(reviewRoleKinds, ev.AccessRoleKind) {
+			add(KeyAccessRoleKind, ev.AccessRoleKind)
+		}
+		if ValidFormat(FormatK8sNameSegment, ev.AccessRoleName) {
+			add(KeyAccessRoleName, ev.AccessRoleName)
+		}
+		if ValidFormat(FormatK8sObjectName, ev.ReviewCampaign) {
+			add(KeyReviewCampaign, ev.ReviewCampaign)
+		}
+		if !ev.ReviewDecidedAt.IsZero() && ev.ReviewDecidedBy == "person" {
+			add(KeyReviewDecidedAt, ev.ReviewDecidedAt.UTC().Format(time.RFC3339Nano))
+		}
+	}
+	if ev.ActedByName != "" && ev.Action != ActionGrantExpire && ValidPrintableText(ev.ActedByName) {
+		add(KeyActedByName, ev.ActedByName)
+		if slices.Contains(actedBySources, ev.ActedBySource) {
+			add(KeyActedBySource, ev.ActedBySource)
+		}
+	}
+	if slices.Contains(GrantStepActions, ev.Action) {
+		if slices.Contains(grantScopes, ev.GrantScope) {
+			add(KeyGrantScope, ev.GrantScope)
+			if ValidFormat(FormatK8sNamespace, ev.GrantTargetNamespace) {
+				add(KeyGrantTargetNamespace, ev.GrantTargetNamespace)
+			}
+		}
+		if slices.Contains(grantTimesActions, ev.Action) && !ev.GrantNotBefore.IsZero() && !ev.GrantExpiresAt.IsZero() {
+			add(KeyGrantNotBefore, FormatGrantTime(ev.GrantNotBefore))
+			add(KeyGrantExpiresAt, FormatGrantTime(ev.GrantExpiresAt))
+		}
+		if ev.GrantJustificationGiven != nil {
+			attrs = append(attrs, attribute.Bool(KeyGrantJustificationGiven, *ev.GrantJustificationGiven))
+		}
 	}
 	if ev.Preview != PreviewUnknown {
 		attrs = append(attrs, attribute.Bool(KeyPreview, ev.Preview == PreviewTrue))
@@ -1238,6 +1362,10 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyURLPath, ev.URLPath)
 	add(KeyRequestID, ev.RequestID)
 	add(KeyRecordPhase, ev.RecordPhase)
+	add(KeyTimeSource, ev.TimeSource)
+	if ValidDNSLabel(ev.GrantScopeName) {
+		add(KeyGrantScopeName, ev.GrantScopeName)
+	}
 	if ev.Duration != nil {
 		attrs = append(attrs, attribute.Int64(KeyDurationMS, ev.Duration.Milliseconds()))
 	}
@@ -1255,6 +1383,17 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 		add(KeyContentSHA256, ev.Content.SHA256)
 	}
 	add(KeyContentCapture, ev.Content.Capture)
+	add(KeyContentCaptureReason, ev.Content.CaptureReason)
+	add(KeyContentCheck, ev.Content.Check)
+	if ev.Content.Pieces >= 1 {
+		attrs = append(attrs, attribute.Int64(KeyContentPieces, ev.Content.Pieces))
+	}
+	if ValidSHA256Hex(ev.Content.HeadSHA256) {
+		add(KeyContentHeadSHA256, ev.Content.HeadSHA256)
+	}
+	if ValidSHA256Hex(ev.Content.GivenHeadSHA256) {
+		add(KeyContentGivenHeadSHA256, ev.Content.GivenHeadSHA256)
+	}
 	for _, c := range []struct {
 		k string
 		v *int64

@@ -50,6 +50,8 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPAMRefusedBeforeStream:      "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.RefusalsBeforeAStream()) + ")",
 	audit.CondPAMAnswered:                 pamAnsweredSQL,
 	audit.CondPAMRecordedStream:           pamRecordedStreamSQL,
+	audit.CondPAMAuthorisedByGrant:        "(" + pamAnsweredSQL + " AND " + attr(audit.KeyAction) + " NOT IN " + inList([]string{audit.ActionPAMReplay, audit.ActionPAMReplayList}) + ")",
+	audit.CondPAMReplayListing:            "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplayList) + ")",
 	audit.CondMembershipChange:            "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + ")",
 	audit.CondGroupAction:                 "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + ")",
 	audit.CondGroupDelete:                 "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupDelete) + ")",
@@ -59,9 +61,11 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPhasePresent:                "(" + attr(audit.KeyRecordPhase) + " != '')",
 	audit.CondCompareAction:               "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuditCompare) + ")",
 	audit.CondCampaignDecide:              "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + ")",
-	audit.CondReviewActorMismatch:         "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewDecidedBy) + " != '' AND " + attr(audit.KeyActorClass) + " != '' AND ((" + attr(audit.KeyReviewDecidedBy) + " = 'person' AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassHuman)) + ") OR (" + attr(audit.KeyReviewDecidedBy) + " IN ('deadline', 'person_unattested') AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassController)) + ")))",
+	audit.CondReviewActorMismatch:         "((" + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + " AND " + attr(audit.KeyActorClass) + " != '' AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassController)) + ") OR " + "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewDecidedBy) + " != '' AND " + attr(audit.KeyActorClass) + " != '' AND ((" + attr(audit.KeyReviewDecidedBy) + " = 'person' AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassHuman)) + ") OR (" + attr(audit.KeyReviewDecidedBy) + " IN ('deadline', 'person_unattested') AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassController)) + "))))",
+	audit.CondReviewDecidedByPerson:       "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewDecidedBy) + " = 'person')",
+	audit.CondReviewDecidedByNoPerson:     "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewDecidedBy) + " IN ('deadline', 'person_unattested'))",
 	audit.CondReviewSubjectServiceAccount: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewSubjectKind) + " = 'ServiceAccount')",
-	audit.CondPersonNamed:                 "(" + attr(audit.KeyAction) + " IN " + inList(audit.AccessMarkActions()) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewSubjectKind) + " = 'User'))",
+	audit.CondPersonNamed:                 "(" + attr(audit.KeyAction) + " IN " + inList(audit.AccessMarkActions()) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewSubjectKind) + " = 'User'))",
 	audit.CondReviewPersonUnexpected:      "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewSubjectKind) + " != '' AND ((" + attr(audit.KeyReviewSubjectKind) + " != 'User') OR (" + attr(audit.KeyReviewSubjectKind) + " = 'User' AND " + attr(audit.KeyAffectedUser) + " != '' AND " + attr(audit.KeyReviewSubjectName) + " != '' AND " + attr(audit.KeyAffectedUser) + " != " + attr(audit.KeyReviewSubjectName) + ")))",
 	audit.CondCompareComparable:           "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuditCompare) + " AND " + attr(audit.KeyCompareNotComparableReason) + " = '')",
 	audit.CondRESTActionCalled:            "(" + attr(audit.KeyRESTActionName) + " != '')",
@@ -70,12 +74,42 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondGrantUnread:                 "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.GrantUnreadReasons()) + ")",
 	audit.CondPAMServedReplay:             pamServedReplaySQL,
 	audit.CondPAMSession:                  "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + " AND " + pamNotRefusedBeforeStreamSQL + "))",
-	audit.CondPAMSessionRequired:          "((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + " AND " + pamNotRefusedBeforeStreamSQL + ") OR " + pamServedReplaySQL + ")",
-	audit.CondPAMStreamTarget:             "((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyVerb) + " NOT IN ('', 'watch') AND " + attr(audit.KeyDenialReason) + " != " + lit(audit.DenialReasonPathNotCanonical) + ") OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonSubresourceNotAllowed) + ")",
-	audit.CondPAMCaptureStored:            "(" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ")",
-	audit.CondPAMObjectStored:             "((" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ") OR " + pamServedReplaySQL + ")",
-	audit.CondPAMStdioStream:              "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach'))",
-	audit.CondPAMForwardStream:            "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " = 'portforward')",
+	audit.CondPAMSessionRequired:          "((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamSubresourceSQL + " AND " + pamNotRefusedBeforeStreamSQL + ") OR " + pamReplayAnsweredSQL + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " AND " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonReplayOwnSession) + "))",
+	audit.CondPAMReplayAnswered:           pamReplayAnsweredSQL,
+	audit.CondPAMReplayPerson:             pamServedReplaySQL,
+	audit.CondPAMReplayOwnSession:         "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " AND " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonReplayOwnSession) + ")",
+	audit.CondPAMCheckContradictsOutcome: "((" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyContentCheck) + " IN " + inList([]string{audit.ContentCheckMismatch, audit.ContentCheckBroken, audit.ContentCheckNotFound, audit.ContentCheckUnavailable}) + ") OR (" +
+		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + " AND " + attr(audit.KeyContentCheck) + " IN " + inList([]string{audit.ContentCheckOk, audit.ContentCheckUnconfirmed, audit.ContentCheckIncomplete}) + "))",
+	audit.CondPAMStatusExpected:       "(" + pamAnsweredSQL + " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionPAMReplay) + ")",
+	audit.CondPAMCapturePartial:       "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyContentCapture) + " = " + lit(audit.ContentCapturePartial) + ")",
+	audit.CondPAMCaptureReasoned:      "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyContentCapture) + " IN (" + lit(audit.ContentCapturePartial) + ", " + lit(audit.ContentCaptureFailed) + "))",
+	audit.CondPAMNotStartedPartial:    "(" + attr(audit.KeyContentCapture) + " = " + lit(audit.ContentCapturePartial) + " AND " + attr(audit.KeyContentCaptureReason) + " = " + lit(audit.ContentCaptureReasonNotStarted) + ")",
+	audit.CondPAMNullHead:             "(" + attr(audit.KeyContentHeadSHA256) + " IN " + inList(audit.NullSHA256()) + ")",
+	audit.CondPAMNullGivenHead:        "(" + attr(audit.KeyContentGivenHeadSHA256) + " IN " + inList(audit.NullSHA256()) + ")",
+	audit.CondPAMCheckGiven:           "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " AND " + attr(audit.KeyContentCheck) + " IN " + inList([]string{audit.ContentCheckOk, audit.ContentCheckMismatch}) + ")",
+	audit.CondPAMKeyContradictsPieces: "((" + pamRecordedStreamSQL + " OR " + pamServedReplaySQL + ") AND " + attr(audit.KeyContentObjectKey) + " != '' AND ((endsWith(" + attr(audit.KeyContentObjectKey) + ", '/') AND " + attr(audit.KeyContentPieces) + " = '') OR (NOT endsWith(" + attr(audit.KeyContentObjectKey) + ", '/') AND " + attr(audit.KeyContentPieces) + " != '')))",
+	audit.CondPAMInPieces:             "(" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + " AND " + attr(audit.KeyContentPieces) + " != '')",
+	audit.CondPAMWholeStored:          "(" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + " AND " + attr(audit.KeyContentPieces) + " = '')",
+	// The steps of a grant (v0.32.0).
+	audit.CondGrantStep:               "(" + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + ")",
+	audit.CondGrantExpire:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantExpire) + ")",
+	audit.CondGrantPersonStep:         "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionGrantRequest, audit.ActionGrantApprove, audit.ActionGrantDeny}) + ")",
+	audit.CondActedByNamed:            "(" + attr(audit.KeyActedByName) + " != '')",
+	audit.CondGrantTimesAllowed:       "(" + attr(audit.KeyAction) + " IN " + inList(audit.GrantTimesActions()) + ")",
+	audit.CondGrantTimesRequired:      "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantApprove) + " AND " + attr(audit.KeyTimeSource) + " = " + lit(audit.TimeSourceStored) + ")",
+	audit.CondGrantTimesUnpaired:      "((" + attr(audit.KeyGrantNotBefore) + " != '' AND " + attr(audit.KeyGrantExpiresAt) + " = '') OR (" + attr(audit.KeyGrantNotBefore) + " = '' AND " + attr(audit.KeyGrantExpiresAt) + " != ''))",
+	audit.CondGrantTargetWithoutScope: "(" + attr(audit.KeyGrantTargetNamespace) + " != '' AND " + attr(audit.KeyGrantScope) + " = '')",
+	audit.CondGrantObjectMismatch: "(" + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + " AND ((" + attr(audit.KeyObjectAPIGroup) + " != '' AND " + attr(audit.KeyObjectAPIGroup) + " != " + lit(audit.GrantAPIGroup) + ") OR (" +
+		attr(audit.KeyObjectResource) + " != '' AND " + attr(audit.KeyObjectResource) + " != " + lit(audit.GrantResource) + ")))",
+	audit.CondGrantRequestIDMismatch: "(" + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + " AND " + attr(audit.KeyObjectUID) + " != '' AND " + attr(audit.KeyRequestID) + " != '' AND " +
+		attr(audit.KeyRequestID) + " != replaceRegexpAll(base64URLEncode(substring(SHA256(concat('grant:', " + attr(audit.KeyObjectUID) + ")), 1, 16)), '=+$', ''))",
+	audit.CondGrantPhaseMismatch: "(" + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + " AND " + attr(audit.KeyRecordPhase) + " != '' AND " + attr(audit.KeyRecordPhase) + " != " + lit(audit.RecordPhaseResult) + ")",
+	audit.CondPAMStreamTarget:    "((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyVerb) + " NOT IN ('', 'watch') AND " + attr(audit.KeyDenialReason) + " != " + lit(audit.DenialReasonPathNotCanonical) + ") OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonSubresourceNotAllowed) + ")",
+	audit.CondPAMCaptureStored:   "(" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ")",
+	audit.CondPAMPiecesAllowed:   "((" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ") OR " + pamReplayAnsweredSQL + ")",
+	audit.CondPAMObjectStored:    "((" + pamRecordedStreamSQL + " AND " + pamCaptureStoredSQL + ") OR " + pamServedReplaySQL + ")",
+	audit.CondPAMStdioStream:     "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach'))",
+	audit.CondPAMForwardStream:   "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " = 'portforward')",
 	audit.CondPAMSubresourceFits: "NOT ((" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMRequest) + " AND " + pamSubresourceSQL + ") OR (" +
 		"(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyVerb) + " NOT IN ('', 'watch')) AND " +
 		attr(audit.KeyObjectSubresource) + " != '' AND " + attr(audit.KeyObjectSubresource) + " NOT IN " + inList(audit.StreamSubresources()) + "))",
@@ -88,7 +122,7 @@ var conditionSQL = map[audit.Condition]string{
 		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseOpen) +
 		" AND " + attr(audit.KeyObjectSubresource) + " IN " + inList(audit.RecordedSubresources()) + " AND " + attr(audit.KeyHTTPStatusCode) + " != '101')))",
 	audit.CondPAMVerbContradicts: pamVerbContradictsSQL(),
-	audit.CondPAMMethodContradicts: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " AND " + attr(audit.KeyHTTPMethod) + " != '' AND " +
+	audit.CondPAMMethodContradicts: "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionPAMReplay, audit.ActionPAMReplayList}) + " AND " + attr(audit.KeyHTTPMethod) + " != '' AND " +
 		attr(audit.KeyHTTPMethod) + " != " + lit(audit.PAMReplayMethod) + ")",
 	audit.CondPAMDeniedClose: "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + ")",
 	audit.CondPAMDelegated: "(" + attr(audit.KeyDelegation) + " != '' OR " + attr(audit.KeyOnBehalfOf) + " != '' OR " +
@@ -124,21 +158,26 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondBoundReasonOffAction: boundReasonOffActionSQL(),
 	audit.CondNoChange:             "(" + attr(audit.KeyNoChange) + " != '')",
 	// The identity_provider writer (v0.27.0).
-	audit.CondIDPSignin:              "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPSignin) + ")",
-	audit.CondIDPAccount:             "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAccountActions()) + ")",
-	audit.CondIDPCredential:          "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionIDPCredentialSet, audit.ActionIDPCredentialRemoved}) + ")",
-	audit.CondIDPCredentialSucceeded: "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionIDPCredentialSet, audit.ActionIDPCredentialRemoved}) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
-	audit.CondIDPAccountSucceeded:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAccountActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
-	audit.CondIDPProfileChanged:      "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPProfileChanged) + ")",
-	audit.CondIDPSetupLink:           "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPSetupLinkUsed) + ")",
-	audit.CondIDPAdmin:               "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAdminActions()) + ")",
-	audit.CondIDPNoActor:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPResetRequested) + ")",
-	audit.CondRequestRecordFailed:    "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + " AND " + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseRequest) + ")",
-	audit.CondFailedOrUnknown:        "(" + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeFailure) + ", " + lit(audit.OutcomeUnknown) + "))",
-	audit.CondNotSucceeded:           "(" + attr(audit.KeyOutcome) + " != '' AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeSuccess) + ")",
-	audit.CondIDPActorRequired:       "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderActions()) + " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionIDPResetRequested) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
-	audit.CondIDPActorKnown:          "(" + attr(audit.KeyUserID) + " != '')",
-	audit.CondIDPActorUnclassified:   "(" + attr(audit.KeyUserID) + " != '' AND " + attr(audit.KeyActorClass) + " = '')",
+	audit.CondIDPLinkActions:           "(" + attr(audit.KeyAction) + " IN " + inList(audit.SignInLinkActions()) + ")",
+	audit.CondIDPSessionLinkActions:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.SignInSessionActions()) + ")",
+	audit.CondIDPSessionActions:        "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderSessionActions()) + ")",
+	audit.CondIDPSessionHashNull:       "(" + attr(audit.KeyIdentityProviderSessionSHA256) + " = " + lit("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") + ")",
+	audit.CondIDPSignin:                "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPSignin) + ")",
+	audit.CondIDPAccount:               "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAccountActions()) + ")",
+	audit.CondIDPCredential:            "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionIDPCredentialSet, audit.ActionIDPCredentialRemoved}) + ")",
+	audit.CondIDPCredentialSucceeded:   "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionIDPCredentialSet, audit.ActionIDPCredentialRemoved}) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondIDPAccountSucceeded:      "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAccountActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondIDPProviderLinkSucceeded: "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionIDPProviderLinked, audit.ActionIDPProviderUnlinked}) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondIDPProfileChanged:        "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPProfileChanged) + ")",
+	audit.CondIDPSetupLink:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPSetupLinkUsed) + ")",
+	audit.CondIDPAdmin:                 "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAdminActions()) + ")",
+	audit.CondIDPNoActor:               "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPResetRequested) + ")",
+	audit.CondRequestRecordFailed:      "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + " AND " + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseRequest) + ")",
+	audit.CondFailedOrUnknown:          "(" + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeFailure) + ", " + lit(audit.OutcomeUnknown) + "))",
+	audit.CondNotSucceeded:             "(" + attr(audit.KeyOutcome) + " != '' AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondIDPActorRequired:         "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderActions()) + " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionIDPResetRequested) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondIDPActorKnown:            "(" + attr(audit.KeyUserID) + " != '')",
+	audit.CondIDPActorUnclassified:     "(" + attr(audit.KeyUserID) + " != '' AND " + attr(audit.KeyActorClass) + " = '')",
 	audit.CondGrantExchangeApprover: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantExchange) + " AND (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
 		" OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonGrantNotApproved) + "))",
 }
@@ -149,8 +188,9 @@ var (
 	pamNotRefusedBeforeStreamSQL = "(" + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.RefusalsBeforeAStream()) + ")"
 	pamAnsweredSQL               = "(" + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeSuccess) + ", " + lit(audit.OutcomeFailure) + "))"
 	pamRecordedStreamSQL         = "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + " AND " + pamSubresourceSQL + " AND " + pamAnsweredSQL + ")"
+	pamReplayAnsweredSQL         = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " AND " + pamAnsweredSQL + ")"
 	pamServedReplaySQL           = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")"
-	pamCaptureStoredSQL          = attr(audit.KeyContentCapture) + " IN (" + lit(audit.ContentCaptureComplete) + ", " + lit(audit.ContentCaptureTerminatedAtCap) + ")"
+	pamCaptureStoredSQL          = attr(audit.KeyContentCapture) + " IN (" + lit(audit.ContentCaptureComplete) + ", " + lit(audit.ContentCaptureTerminatedAtCap) + ", " + lit(audit.ContentCapturePartial) + ")"
 )
 
 var k8sTargetSQL = "(" + attr(audit.KeyNamespace) + " != '' OR arrayExists(k -> startsWith(k, 'krateo.audit.object_ref.'), mapKeys(LogAttributes)))"
@@ -192,6 +232,8 @@ func boundReasonOffActionSQL() string {
 	for _, r := range audit.BoundReasons() {
 		ors = append(ors, "("+attr(audit.KeyDenialReason)+" = "+lit(r)+" AND "+attr(audit.KeyAction)+" NOT IN "+inList(audit.ReasonActions(r))+")")
 	}
+	// v0.32.0: the check's reason is refused on the lookup
+	ors = append(ors, "("+attr(audit.KeyDenialReason)+" = "+lit(audit.DenialReasonUsernameCheckNotAllowed)+" AND "+attr(audit.KeyAction)+" = "+lit(audit.ActionAuthnUsernameLookup)+")")
 	return "(" + strings.Join(ors, " OR ") + ")"
 }
 
@@ -528,7 +570,9 @@ func pamPathContradictsSQL() string {
 	sid := "lower(" + attr(audit.KeyPAMSessionID) + ")"
 	replay := "(" + action + " = " + lit(audit.ActionPAMReplay) + " AND match(" + sid + ", " + reLit("^"+audit.UUIDPattern+"$") + ") AND match(replaceAll(lower(" + path + "), " + sid + ", '/'), " + reLit(audit.UUIDPattern) + "))"
 	// A path that is not canonical is not read: it contradicts an answered record.
-	return "(" + path + " != '' AND (" + replay + " OR (" + notCanonical + " AND " + pamAnsweredSQL + ") OR (NOT " + notCanonical + " AND " + bind("n", normal, bind("r", "extract(n, "+reLit(x.Rest)+")", claim)) + ")))"
+	// A listing names no session: a path with a UUID names one.
+	list := "(" + action + " = " + lit(audit.ActionPAMReplayList) + " AND match(lower(" + path + "), " + reLit(audit.UUIDPattern) + "))"
+	return "(" + path + " != '' AND (" + replay + " OR " + list + " OR (" + notCanonical + " AND " + pamAnsweredSQL + ") OR (NOT " + notCanonical + " AND " + bind("n", normal, bind("r", "extract(n, "+reLit(x.Rest)+")", claim)) + ")))"
 }
 
 // notCanonicalSQL is true when url.path is not canonical: any of
@@ -553,7 +597,8 @@ func pamVerbContradictsSQL() string {
 	known, _ := audit.LookupKey(audit.KeyVerb)
 	arms = append(arms,
 		"("+attr(audit.KeyAction)+" = "+lit(audit.ActionPAMRequest)+" AND "+attr(audit.KeyVerb)+" = "+lit(audit.PAMRequestRefusedVerb)+")",
-		"("+attr(audit.KeyAction)+" = "+lit(audit.ActionPAMReplay)+" AND "+attr(audit.KeyVerb)+" != "+lit(audit.PAMReplayVerb)+")")
+		"("+attr(audit.KeyAction)+" = "+lit(audit.ActionPAMReplay)+" AND "+attr(audit.KeyVerb)+" != "+lit(audit.PAMReplayVerb)+")",
+		"("+attr(audit.KeyAction)+" = "+lit(audit.ActionPAMReplayList)+" AND "+attr(audit.KeyVerb)+" != "+lit(audit.PAMReplayListVerb)+")")
 	return "(" + attr(audit.KeyVerb) + " IN " + inList(known.Values) + " AND (" + strings.Join(arms, " OR ") + "))"
 }
 

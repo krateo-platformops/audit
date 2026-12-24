@@ -104,6 +104,15 @@ var formatCases = map[string][]struct {
 		{"/sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast", false},
 		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast\n", false},
 		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast/x", false},
+		// v0.32.0: the prefix of a recording kept in pieces, with the trailing slash and no extension.
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb/", true},
+		{"sessions/2024/02/29/00000000-0000-4000-8000-0000000000bb/", true},
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb", false},          // no slash, no extension
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb//", false},        // two slashes
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb/00000001", false}, // a piece is not a recording's name
+		{"sessions/2026/02/30/00000000-0000-4000-8000-0000000000bb/", false},         // February 30
+		{"sessions/2026/12/17/alice/", false},                                        // a name
+		{"sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb.cast/", false},    // an extension and a slash
 		{"", false},
 	},
 	// v0.19.0: the name of a grant, a Kubernetes object name.

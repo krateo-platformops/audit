@@ -91,8 +91,10 @@ func pamReplayRecord() []attribute.KeyValue {
 		attribute.String(KeyURLPath, "/sessions/00000000-0000-4000-8000-0000000000aa/replay"),
 		attribute.String(KeyPAMSessionID, "00000000-0000-4000-8000-0000000000aa"),
 		attribute.String(KeyContentObjectKey, pamKey),
+		attribute.String(KeyContentCheck, ContentCheckOk),
+		attribute.String(KeyContentGivenHeadSHA256, replayGivenHead),
+		attribute.String(KeyAffectedUser, "bob"),
 		attribute.Int64(KeyDurationMS, 8),
-		attribute.String(KeyPAMGrantID, "grant-0001"),
 	)
 }
 
@@ -125,7 +127,7 @@ func TestPAM_WriterAndActions(t *testing.T) {
 	}
 	for c, v := range map[string]string{ActionPAMRequest: "pam.request", ActionPAMStream: "pam.stream", ActionPAMReplay: "pam.replay",
 		RecordPhaseRequest: "request", RecordPhaseOpen: "open", RecordPhaseClose: "close",
-		ContentCaptureComplete: "complete", ContentCaptureTerminatedAtCap: "terminated_at_cap", ContentCaptureFailed: "failed"} {
+		ContentCaptureComplete: "complete", ContentCaptureTerminatedAtCap: "terminated_at_cap", ContentCaptureFailed: "failed", ContentCapturePartial: "partial"} {
 		if c != v {
 			t.Errorf("constant %q, want %q", c, v)
 		}
@@ -133,12 +135,12 @@ func TestPAM_WriterAndActions(t *testing.T) {
 	// The action set krateo.audit.record_phase declares is the literals' set,
 	// and the phases are per action.
 	cc, _ := LookupKey(KeyContentCapture)
-	if !slices.Equal(cc.Values, []string{ContentCaptureComplete, ContentCaptureTerminatedAtCap, ContentCaptureFailed}) {
+	if !slices.Equal(cc.Values, []string{ContentCaptureComplete, ContentCaptureTerminatedAtCap, ContentCaptureFailed, ContentCapturePartial}) {
 		t.Errorf("capture values %v", cc.Values)
 	}
 	d, _ := LookupKey(KeyRecordPhase)
 	sets := d.Writers[WriterPAM].ActionValues
-	want := map[string][]string{ActionPAMRequest: {"request"}, ActionPAMStream: {"open", "close"}, ActionPAMReplay: {"request"}}
+	want := map[string][]string{ActionPAMRequest: {"request"}, ActionPAMStream: {"open", "close"}, ActionPAMReplay: {"request"}, ActionPAMReplayList: {"request"}}
 	if len(sets) != len(want) {
 		t.Fatalf("record_phase sets %v", sets)
 	}

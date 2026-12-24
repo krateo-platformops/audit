@@ -9,6 +9,153 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-24**: v0.32.0, the identity provider's records (writer
+  `identity_provider`) and the link to authn's. Everything is additive.
+  - **One sign-in, two records.** New key
+    `krateo.audit.identity_provider.session_sha256` (format `sha256_hex`): the
+    hash of the provider's session id, never the id, formed by
+    `audit.IdentityProviderSessionHash` so that both writers do it the same way
+    (test vector: `IdentityProviderSessionHash("example-session-id")` is
+    `647036fec4233804e508628db8108f47e818508b2de6b459f56114dccc262c9a`). The
+    hash of no input is refused, and the helper returns "" for no session id.
+    It is allowed on the identity_provider writer's `idp.signin`, `idp.signout`
+    and `idp.account.*`, and on the request writer's `authn.login.oidc` and
+    `authn.stepup.oidc` (a verified ID token: `authn.login.oauth` has none and
+    `authn.logout` has no value). `krateo.audit.identity_provider.client_id` is
+    now also the request writer's, on `authn.login.oidc`, `authn.login.oauth`
+    and `authn.stepup.oidc` (before, it was not for the request writer: a
+    behaviour change). Both keys are optional, never marked and refused on every
+    other action; Emit leaves them out there, Check reports them unexpected, and
+    the SQL form counts them. New conditions `idp_link_actions`,
+    `idp_session_link_actions`, `idp_session_actions` and
+    `idp_session_hash_null`; new helpers `SignInLinkActions`,
+    `SignInSessionActions` and `IdentityProviderSessionActions`; new Event field
+    `IdentityProvider.SessionSHA256`. A view that hides a provider's record for
+    a sign-in authn also recorded matches on the hash AND the same client id
+    within a window of time, never on the hash alone.
+  - **Three new actions of the identity_provider writer**, all account actions
+    (affected user required on a success, time of the event, `session_sha256`
+    and `client_id` optional); the writer's closed list now has sixteen actions.
+    `idp.account.provider_linked` and `idp.account.provider_unlinked`: an outside
+    identity provider was linked to an account, or unlinked from it.
+    `krateo.audit.identity_provider.broker` (the outside provider's alias) is
+    required on a success of both (new condition
+    `idp_provider_link_succeeded`) and its description covers both uses; a
+    failure takes an error code and needs no broker. `idp.account.created`: an
+    account came into being through a sign-in or by self-registration; `broker`
+    is optional on it and set only when it came through an outside provider. An
+    administrator's creation of an account is `idp.admin.create`, not this
+    action. The person's name or id at the outside provider is never written:
+    there is no key for it.
+- **2026-12-23**: v0.32.0, what a `campaign.decide` record says (controller
+  writer; no released program writes it yet, so the keys are required at once,
+  an exception for this action only; no other action is loosened or
+  tightened). Four keys: `krateo.audit.access.role_kind` (`ClusterRole` or
+  `Role`), `krateo.audit.access.role_name` (format `k8s_name_segment`, a
+  ClusterRole's name may contain colons) and `krateo.audit.review.campaign`
+  (format `k8s_object_name`), all three required on every decision and
+  refused elsewhere; and `krateo.audit.review.decided_at` (format `rfc3339`),
+  required with decided_by `person` (the API server's creation time of the
+  AccessReviewDecision), refused with `deadline` and refused with
+  `person_unattested` (there the only time is one the client wrote itself,
+  claimed and not proven; no separate key carries it). New
+  conditions `review_decided_by_person` and `review_decided_by_no_person`. Docs: the verb is `update`; the comment is
+  deliberately not a field; `deadline` with `keep` is a valid record.
+- **2026-12-23**: v0.32.0, authn's lookup refusal: the denial reason
+  `username_lookup_not_allowed` (request writer, bound to
+  `authn.username.lookup`, the caller's mapping does not allow the lookup), and
+  `username_check_not_allowed` is now refused on `authn.username.lookup`
+  (`bound_reason_off_action`; v0.31.0 had no record that used it there).
+- **2026-12-23**: v0.32.0, session recordings kept in pieces (branch
+  `feat/pam-recording-pieces`, based on v0.31.0). Everything is additive: a record valid before stays
+  valid with the same result, except a pam.replay, which nothing writes yet
+  (coverage.md: not audited): its new keys are required at once.
+  - Three keys of the pam writer, on the close record of a recorded stream:
+    `krateo.audit.content.pieces` (int, at least 1; its presence says the
+    recording is kept in pieces), `krateo.audit.content.head_sha256` (hash of
+    the last stored piece; with `pieces`, never with `content.sha256`; marker
+    `content_head_hash`) and `krateo.audit.content.capture_reason`
+    (`recording_failed`, `protocol`, `not_started`; required with `partial`,
+    optional with `failed`, unexpected otherwise).
+  - `krateo.audit.content.capture` gains `partial` (`audit.ContentCapturePartial`):
+    pieces were stored, the end piece was not. A partial capture counts as
+    stored: it needs `object_key`, `pieces`, `head_sha256` and a reason.
+  - New conditions `pam_capture_partial`, `pam_capture_reasoned`,
+    `pam_in_pieces`, `pam_whole_stored`; `pam_capture_stored` now includes
+    `partial`, and `content.sha256` is required only on a whole recording.
+  - `content.bytes.stdin` is "as counted" (text only). `Event.Content` gains
+    `Pieces`, `HeadSHA256` and `CaptureReason`.
+  - For a recording in pieces `content.object_key` is the prefix
+    `sessions/yyyy/mm/dd/<uuid>/` (new pattern branch of `pam_object_key`); on a
+    close record the prefix form exactly when `pieces` is present
+    (`pam_key_contradicts_pieces`), and the extension rule holds for the
+    one-object form only. `capture_reason` `not_started` only with `failed`
+    (`pam_not_started_partial`); a `head_sha256` of 64 zeros or of no input is
+    refused (`pam_null_head`).
+  - `krateo.audit.time_source` (`stored`, `observed`, `unknown`; constants
+    `audit.TimeSource*`; the controller writer's only), required on
+    `grant.request`, `.approve`, `.deny`, `.revoke` and `.expire`
+    (`audit.GrantStepActions`, condition `grant_step`), optional on its other
+    actions. `Event.TimeSource`: with stored or observed `Event.Time` is the
+    record's Timestamp; with unknown the record has no Timestamp, only the
+    observed time. `EmitChecked` returns `ErrTimeSourceNeedsTime` (stored or
+    observed, no time) and `ErrTimeSourceUnknownHasTime`, and writes nothing.
+  - `krateo.audit.grant.scope_name` (`dns_label`, marker `grant_scope_name`,
+    `Event.GrantScopeName`): the released right's name, required on the five
+    grant actions, the controller's only.
+  - The five steps of a grant: actions `grant.request`, `.approve`, `.deny`,
+    `.revoke`, `.expire` (`audit.ActionGrant*`, `audit.GrantActions()`), the
+    controller writer's. New keys `krateo.audit.acted_by.name` and `.source`
+    (`admission`, `object_status`; the source required with the name),
+    `krateo.audit.grant.scope` (`view`, `change`), `.target_namespace` (only
+    with a scope), `.not_before` and `.expires_at` (both or neither; required on
+    an approval whose time source is stored; refused on request and deny),
+    `.justification_given`. The Grant is the object (api group
+    `breakglass.krateo.io`, resource `grants`, name and uid required);
+    `affected_user.name` and `record_phase` (`result`) are required, the actor is
+    class controller, and `request_id` is `audit.GrantRequestID(uid)`, which Emit
+    sets. New conditions `grant_expire`, `grant_person_step`, `acted_by_named`,
+    `grant_times_allowed`, `grant_times_required`, `grant_times_unpaired`,
+    `grant_target_without_scope`, `grant_object_mismatch`,
+    `grant_request_id_mismatch`, `grant_phase_mismatch`; `person_named` and
+    `review_actor_mismatch` also cover the grant steps. `Event` gains
+    `ActedByName`, `ActedBySource`, `GrantScope`, `GrantTargetNamespace`,
+    `GrantNotBefore`, `GrantExpiresAt` and `GrantJustificationGiven`.
+  - The replay: a new action `pam.replay.list` (phase request, verb list,
+    method GET; no session, no key, no filter; a path with a UUID is refused);
+    denial reasons `replay_not_allowed` (`pam.replay`, `pam.replay.list`) and
+    `replay_own_session` (`pam.replay` only; names the session, no key);
+    `krateo.audit.content.check` (`ok`, `unconfirmed`, `incomplete` with a
+    success; `mismatch`, `broken`, `not_found`, `unavailable` with a failure;
+    absent on a refusal), where `ok` means the chain holds and matches the three
+    values the caller gave from the closing record, `unconfirmed` that it holds
+    and the caller gave fewer, `mismatch` that it holds and they do not match;
+    `krateo.audit.content.given_head_sha256` (the last hash the caller gave,
+    required with `ok` and `mismatch`, refused otherwise, never marked);
+    `pam_check_given` (a pam.replay whose check is `ok` or `mismatch`) and
+    `pam_null_given_head` (the given hash is 64 zeros or the hash of no input)
+    and `pam_pieces_allowed` (`content.pieces` on a recording's close record
+    and on a pam.replay that was served or failed, not on a refusal or a
+    listing; on a served replay it is present exactly when the object key is
+    the prefix form, on a failed one it may be there and never must)
+    join the pam conditions, so the schema now evaluates
+    the forty-three conditions of pam;
+    `krateo.audit.affected_user.name` valid for the pam writer on a pam.replay
+    that succeeded (required) or failed (optional); the session id also on a
+    failed replay and on `replay_own_session`; the status code is no longer
+    required on a pam.replay. New conditions `pam_replay_answered`,
+    `pam_replay_person`, `pam_replay_own_session`,
+    `pam_check_contradicts_outcome`, `pam_status_expected`. `Event.Content`
+    gains `Check`.
+  - `krateo.audit.pam.grant_id` is no longer required on a `pam.replay` or a
+    `pam.replay.list`, and an answered one is not marked incomplete for it:
+    whoever replays comes with a token of its own audience and a group, never
+    with a grant (new condition `pam_authorised_by_grant`; pam.request and pam.stream
+    still need it). A `pam.replay` may still carry a grant, as every version
+    allowed; a `pam.replay.list` (new in this version) never does, and Check
+    reports it unexpected (new condition `pam_replay_listing`).
+  - The command line stays out of every record; a test emits an exec whose
+    command appears in the request URI and the path and finds it nowhere.
 - **2026-12-23**: v0.31.0 (in preparation, not tagged). Everything is additive:
   every record valid in v0.30.0 stays valid with the same result.
   - **A person ends their own access.** `authn.logout` (request writer,
