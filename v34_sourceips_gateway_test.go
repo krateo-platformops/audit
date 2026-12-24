@@ -80,5 +80,9 @@ func TestSourceIPs_TheGatewayMarksAChainItLeftOut(t *testing.T) {
 		if !hasViolation(Check(w, g), KeyIncomplete, ReasonBadFormat) {
 			t.Errorf("the mark on the %s writer is not refused: %v", w, Check(w, g))
 		}
+		// and the key beside the mark stays a finding there: only the gateway writer may carry both
+		if !hasViolation(Check(w, g), KeySourceIPs, ReasonMarkedButPresent) {
+			t.Errorf("the %s writer: key and mark together are not marked-but-present: %v", w, Check(w, g))
+		}
 	}
 }
