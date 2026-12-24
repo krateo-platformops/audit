@@ -77,7 +77,8 @@ func WithQueueLimits(maxBytes, maxRecords int) QueueOption {
 	return func(o *queueOptions) { o.maxBytes, o.maxRecords = maxBytes, maxRecords }
 }
 
-// WithQueueWait sets how long a record waits for room (default QueueDefaultWait).
+// WithQueueWait sets how long a record waits for room (default QueueDefaultWait). The wait is in the
+// goroutine that calls Emit and does not watch the context; 0 turns it off.
 func WithQueueWait(d time.Duration) QueueOption { return func(o *queueOptions) { o.wait = d } }
 
 // WithQueueRequest sets the most records and the most encoded bytes of one request.

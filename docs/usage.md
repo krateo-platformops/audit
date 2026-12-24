@@ -1599,7 +1599,11 @@ format that is compared as a whole (a claim, a hash, an id, a time) is never cut
 processor: `sdklog.NewLoggerProvider(sdklog.WithProcessor(audit.NewQueue(exp)))`. It holds the
 records in a queue limited by number and by bytes (`WithQueueLimits`, 64 MiB and 100,000 by
 default); when the queue is full `Emit` waits up to `WithQueueWait` (2 s) for room, and a record
-that still does not fit is counted. A request has at most `audit.QueueMaxRecords` (512) records
+that still does not fit is counted. The wait is in the goroutine that calls `Emit`, so a request
+handler that emits waits too, and the wait does not watch the context of the call; `WithQueueWait(0)`
+turns it off (`Emit` returns at once and the record is counted). The byte limit counts the estimated
+size of what a record holds (keys, values and body), not the memory Go uses for it, and the encoding
+of one request is held on top of it. A request has at most `audit.QueueMaxRecords` (512) records
 and `audit.QueueMaxRequestBytes` (7.5 MiB) encoded bytes. An error of the exporter that says that
 the receiver did not see the request (a refused connection, a reset, no endpoint, a timeout, 429,
 502, 503, 504) is repeated, with a growing wait, until the request is sent; an error that says that
@@ -1616,7 +1620,8 @@ says how many records could not be sent, since when and why (`krateo.audit.gap.c
 no request, and holds nothing of the records it counts. There is one record per reason, and what is
 counted in between is added up (`WithQueueGapInterval`, one minute by default). The call is made
 with a context that lets the queue take that record when it is full. `Shutdown` sends what is in the queue until its context
-ends and counts the rest.
+ends and counts the rest: pass it a context with a deadline shorter than the grace period of the
+pod (`terminationGracePeriodSeconds`), or the process is stopped before the queue has given up.
 
 ## Adopting v0.34.0: from a person to a group
 

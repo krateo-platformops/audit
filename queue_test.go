@@ -701,6 +701,45 @@ func TestQueue_TheBodyOfARecordCountsInTheLimit(t *testing.T) {
 	once.Do(func() { close(release) })
 }
 
+// With WithQueueWait(0) a writer that finds the queue full does not wait at all: Emit returns at once,
+// the record is counted once as queue_full, and the Gap is reported later, when there is room again.
+func TestQueue_WaitZeroReturnsAtOnceAndCountsOnce(t *testing.T) {
+	release := make(chan struct{})
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(release) }) })
+	exp := &qExporter{before: func(int, []int64) error { <-release; return nil }}
+	s := newQSetup(t, exp, WithQueueLimits(3000, 1000), WithQueueWait(0))
+	s.send(0, 1, 10) // held by the receiver, stays in the queue
+	big := qRecord(1, 10)
+	big.SetBody(attribute.StringValue(strings.Repeat("b", 2000))) // does not fit beside the first
+	start := time.Now()
+	s.logger.Emit(context.Background(), big)
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Errorf("Emit took %v with a wait of 0: it must return at once", d)
+	}
+	if got := s.q.NotSent(); got != 1 {
+		t.Errorf("%d records not sent, want 1", got)
+	}
+	s.q.mu.Lock()
+	byReason := s.q.notSentBy[slices.Index(gapReasons, GapQueueFull)]
+	s.q.mu.Unlock()
+	if byReason != 1 {
+		t.Errorf("%d counted as queue_full, want 1", byReason)
+	}
+	if s.reported() != 0 {
+		t.Errorf("the Gap was reported while the receiver was held up")
+	}
+	once.Do(func() { close(release) })
+	qFlush(t, s)
+	s.mu.Lock()
+	var gaps []Gap
+	gaps = append(gaps, s.gaps...)
+	s.mu.Unlock()
+	if len(gaps) != 1 || gaps[0].Count != 1 || gaps[0].Reason != GapQueueFull {
+		t.Errorf("the Gaps reported are %+v, want one with count 1 and reason queue_full", gaps)
+	}
+}
+
 // A writer that finds the queue full waits for room, up to the wait of the queue, and does not count
 // the record before. Here the receiver is held up for a moment: the record that came when the queue
 // was full is stored when room is made, and until then it is not counted.
