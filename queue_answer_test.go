@@ -461,6 +461,50 @@ func TestAnswer_RealHTTPExporter(t *testing.T) {
 	}
 }
 
+// The texts the classification reads come from the exporter. This test goes red when a version of the
+// exporter changes one of them: a real server (or none) through the real exporter, one row per text
+// that has no row in TestAnswer_RealHTTPExporter.
+func TestAnswer_RealHTTPExporterTexts(t *testing.T) {
+	// a request above the limit of the exporter
+	srv := httptest.NewServer(httpReply(200, nil, false))
+	e, err := otlploghttp.New(context.Background(), otlploghttp.WithEndpointURL(srv.URL+"/v1/logs"),
+		otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false}), otlploghttp.WithMaxRequestSize(10))
+	if err != nil {
+		t.Fatalf("otlploghttp.New: %v", err)
+	}
+	err = e.Export(context.Background(), realRecords(3))
+	if got := classifyAnswer(err); got.kind != answerFinal || !got.size {
+		t.Errorf("a request above the limit of the exporter: %+v (%v), want final for size", got, err)
+	}
+	_ = e.Shutdown(context.Background())
+	srv.Close()
+
+	// a 2xx whose answer is above the limit the exporter reads
+	big := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		_, _ = w.Write(make([]byte, 5<<20))
+	}))
+	err = newHTTPExporter(t, big.URL, false).Export(context.Background(), realRecords(3))
+	big.Close()
+	if err == nil {
+		t.Errorf("a 2xx with an answer of 5 MiB: the exporter returned no error")
+	} else if got := classifyAnswer(err); got.kind != answerTaken {
+		t.Errorf("a 2xx with an answer of 5 MiB: %+v (%v), want taken", got, err)
+	}
+
+	// no receiver at all: a refused connection
+	gone := httptest.NewServer(httpReply(200, nil, false))
+	url := gone.URL
+	gone.Close()
+	err = newHTTPExporter(t, url, false).Export(context.Background(), realRecords(3))
+	if err == nil {
+		t.Errorf("no receiver: the exporter returned no error")
+	} else if got := classifyAnswer(err); got.kind != answerRepeat {
+		t.Errorf("no receiver: %+v (%v), want repeat", got, err)
+	}
+}
+
 // A real HTTP receiver that answers 200 with a partial success: the queue sends once, counts what the
 // receiver names (when the exporter returns it), and goes on.
 func TestAnswer_RealHTTPPartialSuccessIsSentOnce(t *testing.T) {
