@@ -431,8 +431,8 @@ func TestAnswer_RealHTTPExporter(t *testing.T) {
 			errNil  bool // the exporter may return no error at all for this answer
 			rejects int64
 		}{
-			{"partial success 3", httpReply(200, partial3, false), answerPartial, false, true, 3},
-			{"partial success 0 with a message", httpReply(200, &collogpb.ExportLogsPartialSuccess{ErrorMessage: "note"}, false), answerPartial, false, true, 0},
+			{"partial success 3", httpReply(200, partial3, false), answerPartial, false, false, 3},
+			{"partial success 0 with a message", httpReply(200, &collogpb.ExportLogsPartialSuccess{ErrorMessage: "note"}, false), answerPartial, false, false, 0},
 			{"2xx with an answer that cannot be read", httpReply(200, nil, true), answerTaken, false, false, 0},
 			{"400", httpReply(400, nil, false), answerFinal, false, false, 0},
 			{"413", httpReply(413, nil, false), answerFinal, true, false, 0},
@@ -446,10 +446,10 @@ func TestAnswer_RealHTTPExporter(t *testing.T) {
 			srv.Close()
 			t.Logf("retry %v, %s: exporter error = %v", retry, c.name, err)
 			if err == nil {
-				if !c.errNil {
+				if strings.HasPrefix(c.name, "partial success") {
+					t.Errorf("retry %v, %s: this exporter build doesn't pass on a partial success; the number of refused records can't be counted", retry, c.name)
+				} else if !c.errNil {
 					t.Errorf("retry %v, %s: the exporter returned no error", retry, c.name)
-				} else {
-					t.Logf("retry %v, %s: THE EXPORTER RETURNS NO ERROR for this answer", retry, c.name)
 				}
 				continue
 			}
@@ -514,8 +514,10 @@ func TestAnswer_RealHTTPPartialSuccessIsSentOnce(t *testing.T) {
 	defer srv.Close()
 	e := newHTTPExporter(t, srv.URL, false)
 	probe := e.Export(context.Background(), realRecords(1))
-	arrives := probe != nil
-	t.Logf("PARTIAL SUCCESS ERROR ARRIVES: %v (%v)", arrives, probe)
+	t.Logf("PARTIAL SUCCESS ERROR ARRIVES: %v (%v)", probe != nil, probe)
+	if probe == nil {
+		t.Fatalf("this exporter build doesn't pass on a partial success; the number of refused records can't be counted")
+	}
 	requests.Store(0)
 	s := answerSetup(t, e, WithQueueBackoff(time.Millisecond, 5*time.Millisecond))
 	s.send(0, 1, 10)
@@ -523,12 +525,8 @@ func TestAnswer_RealHTTPPartialSuccessIsSentOnce(t *testing.T) {
 	if got := requests.Load(); got != 1 {
 		t.Errorf("%d requests, want 1: a partial success is never repeated", got)
 	}
-	want := int64(0)
-	if arrives {
-		want = 1
-	}
-	if got := s.q.NotSent(); got != want {
-		t.Errorf("%d records not sent, want %d", got, want)
+	if got := s.q.NotSent(); got != 1 {
+		t.Errorf("%d records not sent, want 1", got)
 	}
 }
 
