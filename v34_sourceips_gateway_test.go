@@ -83,7 +83,13 @@ func TestSourceIPs_TheGatewayMarksAChainItLeftOut(t *testing.T) {
 	}
 	// the exception is for the pair only: another key beside its own mark, on the gateway writer
 	// (the mark "method" is allowed there), stays marked-but-present
-	m := append(emitAccess(t, WriterGateway, ev(ips, false)), attribute.String(KeyIncomplete, "method"))
+	m := []attribute.KeyValue{}
+	for _, kv := range emitAccess(t, WriterGateway, ev(ips, false)) {
+		if string(kv.Key) != KeyIncomplete { // the list of marks once only
+			m = append(m, kv)
+		}
+	}
+	m = append(m, attribute.String(KeyIncomplete, "method"))
 	if _, ok := valOf(m, KeyHTTPMethod); !ok {
 		t.Fatalf("the test row has no %s", KeyHTTPMethod)
 	}
