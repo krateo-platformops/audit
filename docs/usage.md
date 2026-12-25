@@ -1641,8 +1641,8 @@ connection, a name that does not exist, a time-out, an answer that says to try a
 to `WithQueueLogger` gets one line at the level Warn, `OTLP export failed`, with `signal="audit"`,
 `errorClass` (`refused_connection`, `no_such_host`, `timeout`, `unavailable` or `other`, never the text of the
 error), `waiting` (the number of records that wait) and `since` (when it began); while it lasts the line is
-written again at most once an hour. When a request is taken again, one line at the level Info, `OTLP export
-works again`, with `signal="audit"`, `since` and `waiting`. A refusal of the receiver is no failure of this kind.
+written again at most once an hour. When a request is taken again, one line at the level Warn too, `OTLP export
+works again`, with `signal="audit"`, `since` and `waiting`; both lines are at the level Warn, so that a program that logs from Warn up shows both. A refusal of the receiver is no failure of this kind.
 `WithQueueStateLog(false)` turns both lines off, for a program that writes them itself. `Queue.Waiting()`
 returns the number of records and bytes that wait or are being sent, and `Since`, when the oldest was taken
 (zero when none waits). Two gauges on the meter provider of the queue, with no attributes, say the same:

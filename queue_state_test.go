@@ -257,7 +257,7 @@ func TestQueueState_TheLinesInTheJSONFormOfTheLogger(t *testing.T) {
 	if len(works) != 1 {
 		t.Fatalf("%d recovery lines, want 1", len(works))
 	}
-	if w := works[0]; w["level"] != "INFO" || w["signal"] != "audit" || w["since"] != fail[0]["since"] {
+	if w := works[0]; w["level"] != "WARN" || w["signal"] != "audit" || w["since"] != fail[0]["since"] {
 		t.Errorf("the recovery line is %v", w)
 	}
 }
@@ -415,5 +415,20 @@ func TestQueueState_TheTwoGauges(t *testing.T) {
 	s.works(t)
 	if n, age, ok := read(); !ok || n != 0 || age != 0 {
 		t.Errorf("after: %d %v %v, want 0 and 0", n, age, ok)
+	}
+}
+
+// Both lines are at the level Warn: a program that logs from Warn up gets the fault and the all-clear, once each.
+func TestQueueState_BothLinesShowAtTheLevelWarn(t *testing.T) {
+	lg := &stateLog{}
+	s := newStateSetup(t, true, nil, WithQueueLogger(slog.New(slog.NewJSONHandler(lg, &slog.HandlerOptions{Level: slog.LevelWarn}))))
+	s.emit(3)
+	stateWaitFor(t, "a failure line", func() bool { return strings.Contains(lg.String(), QueueExportFailedMessage) })
+	s.works(t)
+	stateWaitFor(t, "the recovery line", func() bool { return strings.Contains(lg.String(), QueueExportWorksMessage) })
+	for _, m := range []string{QueueExportFailedMessage, QueueExportWorksMessage} {
+		if got := lg.jsonLines(t, m); len(got) != 1 {
+			t.Errorf("%d lines %q for a logger at the level Warn, want 1: %s", len(got), m, lg.String())
+		}
 	}
 }

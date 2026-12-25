@@ -147,7 +147,8 @@ const (
 )
 
 // The two lines the queue writes about the receiver. A program that watches the logs matches these
-// texts, so they do not change without notice. Both carry signal="audit"; the first also errorClass.
+// texts, so they do not change without notice. Both carry signal="audit"; the first also errorClass. Both are at the
+// level Warn, so that a program that logs from Warn up shows both: the all-clear as well as the fault.
 const (
 	QueueExportFailedMessage = "OTLP export failed"
 	QueueExportWorksMessage  = "OTLP export works again"
@@ -745,7 +746,8 @@ func (q *Queue) noteFailed(err error) {
 	}
 }
 
-// noteWorking is called when the receiver took a request: if it could not be reached before, one line says so.
+// noteWorking is called when the receiver took a request: if it could not be reached before, one line says so
+// (at the level Warn, like the line of the fault).
 func (q *Queue) noteWorking() {
 	if q.o.noStateLog {
 		return
@@ -755,7 +757,7 @@ func (q *Queue) noteWorking() {
 	q.failing = false
 	q.mu.Unlock()
 	if was {
-		q.stateLogger().Info(QueueExportWorksMessage, "signal", "audit", "since", since, "waiting", waiting)
+		q.stateLogger().Warn(QueueExportWorksMessage, "signal", "audit", "since", since, "waiting", waiting)
 	}
 }
 

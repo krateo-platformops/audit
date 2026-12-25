@@ -13,7 +13,7 @@ timestamp: 2026-12-22T00:00:00Z
   records wait: the lines `OTLP export failed` and `OTLP export works again` through `WithQueueLogger` (off with
   `WithQueueStateLog(false)`), `Queue.Waiting()`, and the gauges `krateo.audit.queue.waiting` and
   `krateo.audit.queue.waiting.oldest_age`. An HTTP answer with the status 408, 429, 502, 503 or 504 is repeated
-  whatever its body says.
+  whatever its body says. Both lines are at the level Warn, so that a program that logs from Warn up shows both.
 - **2026-12-25**: v0.35.0 (in preparation, not tagged). Additive, except two rules that are stricter: the marker
   `acted_by_name` on `grant.expire`, and together with a name on a grant step a person did or on a revoke, was accepted and is now refused;
   and a `grant.revoke` with no name and without the new field `Event.ActedByProgram` is now written with the marker (the bytes of
