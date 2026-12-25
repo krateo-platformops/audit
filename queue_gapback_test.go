@@ -241,8 +241,8 @@ func TestQueue_TheWaitAfterANotSentGapStopsAtAnHour(t *testing.T) {
 			if w > c.want {
 				t.Fatalf("%s: the wait is %v after %d gives back, want at most %v", c.name, w, n+1, c.want)
 			}
-			if n == 0 && w != 2*c.interval {
-				t.Fatalf("%s: the first wait is %v, want twice the interval", c.name, w)
+			if first := min(2*c.interval, c.want); n == 0 && w != first {
+				t.Fatalf("%s: the first wait is %v, want %v (twice the interval, at most the limit)", c.name, w, first)
 			}
 			prev = w
 		}
