@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,56 +92,67 @@ func TestEmitPAM_NoTrueRecordingReferenceIsDroppedForAnotherFault(t *testing.T) 
 		combos = append(combos, []fault{fs[r.Intn(len(fs))], fs[r.Intn(len(fs))], fs[r.Intn(len(fs))]})
 	}
 	audit.ResetJointProbeStats()
-	var events, carrying, refs, absent, excused int
+	var events, carrying, refs, absent, excused atomic.Int64
+	type job struct {
+		name string
+		base audit.Event
+		c    []fault
+	}
+	var jobs []job
 	for name, base := range bases {
 		for _, c := range combos {
-			ev := base
-			ev.Content.Bytes = base.Content.Bytes
-			own := map[string]bool{}
-			for _, f := range c {
-				f.set(&ev)
-				if f.own != "" {
-					own[f.own] = true
-				}
-			}
-			_, attrs := emitRecord(t, audit.WriterPAM, ev)
-			events++
-			want := map[string]string{}
-			if base.PAM.SessionID != "" {
-				want[audit.KeyPAMSessionID] = base.PAM.SessionID
-			}
-			if base.Content.ObjectKey != "" {
-				want[audit.KeyContentObjectKey] = base.Content.ObjectKey
-			}
-			if base.Content.SHA256 != "" {
-				want[audit.KeyContentSHA256] = base.Content.SHA256
-			}
-			if base.Content.Capture != "" {
-				want[audit.KeyContentCapture] = base.Content.Capture
-			}
-			if len(want) > 0 {
-				carrying++
-			}
-			for k, v := range want {
-				refs++
-				if got, ok := attrOf(attrs, k); ok && got.AsString() == v {
-					continue
-				}
-				absent++
-				if own[k] {
-					excused++
-					continue
-				}
-				t.Errorf("%s: %s was dropped by faults %v", name, k, faultNames(c))
-			}
+			jobs = append(jobs, job{name, base, c})
 		}
 	}
+	// the events are independent (the library's counters are atomic): shared among the CPUs
+	parallelEach(len(jobs), func(n int) {
+		name, base, c := jobs[n].name, jobs[n].base, jobs[n].c
+		ev := base
+		ev.Content.Bytes = base.Content.Bytes
+		own := map[string]bool{}
+		for _, f := range c {
+			f.set(&ev)
+			if f.own != "" {
+				own[f.own] = true
+			}
+		}
+		_, attrs := emitRecord(t, audit.WriterPAM, ev)
+		events.Add(1)
+		want := map[string]string{}
+		if base.PAM.SessionID != "" {
+			want[audit.KeyPAMSessionID] = base.PAM.SessionID
+		}
+		if base.Content.ObjectKey != "" {
+			want[audit.KeyContentObjectKey] = base.Content.ObjectKey
+		}
+		if base.Content.SHA256 != "" {
+			want[audit.KeyContentSHA256] = base.Content.SHA256
+		}
+		if base.Content.Capture != "" {
+			want[audit.KeyContentCapture] = base.Content.Capture
+		}
+		if len(want) > 0 {
+			carrying.Add(1)
+		}
+		for k, v := range want {
+			refs.Add(1)
+			if got, ok := attrOf(attrs, k); ok && got.AsString() == v {
+				continue
+			}
+			absent.Add(1)
+			if own[k] {
+				excused.Add(1)
+				continue
+			}
+			t.Errorf("%s: %s was dropped by faults %v", name, k, faultNames(c))
+		}
+	})
 	largest, capped := audit.JointProbeStats()
 	t.Logf("JOINT SEARCH largest=%d bound=%d capped=%d", largest, audit.MaxJointProbes, capped)
 	if capped > 0 {
 		t.Errorf("%d searches of the corpus went past the bound of %d combinations", capped, audit.MaxJointProbes)
 	}
-	t.Logf("COUNTS events=%d carrying_a_reference=%d reference_instances=%d absent=%d excused_by_own_value=%d unexcused=%d", events, carrying, refs, absent, excused, absent-excused)
+	t.Logf("COUNTS events=%d carrying_a_reference=%d reference_instances=%d absent=%d excused_by_own_value=%d unexcused=%d", events.Load(), carrying.Load(), refs.Load(), absent.Load(), excused.Load(), absent.Load()-excused.Load())
 }
 
 func faultNames(c []fault) []string {

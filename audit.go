@@ -280,8 +280,39 @@ type Event struct {
 	// the record names the group itself, whether or not the object that
 	// asked for the change still exists. Written only when it is of format
 	// group_path (ValidGroupPath); otherwise omitted and marked. Only on the
-	// actions ActionMembershipJoin and ActionMembershipLeave.
+	// actions ActionMembershipJoin and ActionMembershipLeave, and (v0.34.0) the baseline,
+	// ActionMembershipRequest and ActionMembershipWithdraw, which require it.
 	MembershipGroup string
+	// MembershipOrigin is what asked for the membership (v0.34.0, the controller
+	// writer's, on membership.join and membership.leave; also, never "direct", on
+	// membership.request and membership.withdraw): "invitation",
+	// "access_request" or "direct" -> krateo.audit.membership.origin. "direct" ONLY when it is
+	// known that neither an invitation nor an access request stands behind it. Empty is not
+	// known: the key is left out and the marker membership_origin names it, never direct. An
+	// invitation or an access request with no OriginRefAPIGroup, OriginRefResource or OriginRefUID
+	// is not known either (origin and reference are both left out). The controller reads the
+	// invitation or request, compares the uid and checks that it asks for this person and group
+	// before it sets any of these; it never trusts the reference on the membership object alone.
+	MembershipOrigin string
+	// OriginRefAPIGroup, OriginRefResource and OriginRefUID are the object behind the
+	// membership (krateo.audit.membership.origin_ref.*). OriginRefNamespace and
+	// OriginRefName only for an invitation (its name is always the username); never the
+	// name of an access request (a hash of a mail address).
+	OriginRefAPIGroup, OriginRefResource, OriginRefUID, OriginRefNamespace, OriginRefName string
+	// BaselineGroups is the number of groups of a baseline of memberships (v0.34.0)
+	// -> krateo.audit.baseline.groups, on the closing record of the list (action
+	// membership.baseline, no group, no person). nil is left out.
+	BaselineGroups *int64
+	// HelmHook is true for the records of objects a Helm hook creates or deletes (v0.34.0, the
+	// controller writer's) -> krateo.audit.helm_hook. One record per creation and one per
+	// deletion, a replacement both, each with its own uid. false is left out.
+	HelmHook bool
+	// AccountGroups, AccountGroupsBefore and InvitationGroups (v0.34.0, the request writer's) are
+	// the groups of a local account after and before a write to it, and the groups an invitation
+	// asks for. Like the lists of the right (see AccessRecipients): nil is not known (left out and
+	// marked account_groups or invitation_groups; the "before" list is never marked), empty is
+	// none, and Emit removes repeats, sorts, cuts at 50 and counts. A request, not a membership.
+	AccountGroups, AccountGroupsBefore, InvitationGroups []string
 	// CRMProvider is the CRM system the action talked to, as a lowercase
 	// provider token chosen by the writer (krateo.audit.crm.provider,
 	// v0.23.0), for example "hubspot". Never free text, never personal data.
@@ -377,6 +408,17 @@ type Event struct {
 	// pointer to 0 is written, because 0 is the answer of a good day. Only on
 	// ActionAuditCompare without a reason; a negative count is left out.
 	CompareAtSource, CompareInTrail, CompareFetchedAgain, CompareStillMissing, CompareOnlyInTrail, CompareRefused, CompareUnknownType *int64
+	// GapCount, GapFirst, GapLast and GapReason are the record of what could not be sent
+	// (krateo.audit.gap.*, v0.34.0): how many records, the time of the first and of the last, and
+	// why (GapQueueFull, GapRefused, GapTooLarge or GapShutdown). Only on ActionAuditGap, where
+	// all four are required; see GapEvent.
+	GapCount          int64
+	GapFirst, GapLast time.Time
+	GapReason         string
+	// Items is how many items one record stands for (krateo.audit.items, v0.34.0): 2 or more, written
+	// only when the outcome says that nothing was executed (OutcomeDenied, or the denial reason
+	// dry_run_not_executed); otherwise it is left out, as 0 and 1 are.
+	Items int64
 	// LookupIdentityClaim is the identity claim a caller of
 	// ActionAuthnUsernameLookup asked about
 	// (krateo.audit.lookup.identity_claim, v0.31.0), of format identity_claim,
@@ -433,6 +475,16 @@ type Event struct {
 	// record; a read never carries the key. The action literal is the
 	// caller's either way (snowplow writes call.dryRun).
 	DryRun bool
+	// DryRunUnknown says that the request writer does not know whether the write was a dry run
+	// (v0.34.0): the key krateo.audit.dry_run is left out and the record names the marker dry_run.
+	// DryRun true wins over it. Only the request writer marks; any other writer ignores it.
+	DryRunUnknown bool
+	// SourceIPsOmitted says that the gateway left the chain of forwarded addresses out whole, because
+	// it was longer than the gateway records (v0.34.0): SourceIPs holds what the gateway kept (the last
+	// hop alone, or nothing), Emit writes it as given, and the record names the marker source_ips: the
+	// rest of the chain is missing. Check accepts the key and the marker together on this writer. Only
+	// the gateway writer; any other writer ignores it.
+	SourceIPsOmitted bool
 
 	// The Kubernetes object acted on: for a controller, the object it wrote
 	// (the apiserver's objectRef of that write). During W1 each is also
@@ -454,7 +506,7 @@ type Event struct {
 	ObjectGeneration      int64  // krateo.audit.object_ref.generation (0 => omitted)
 	ObjectResourceVersion string // krateo.audit.object_ref.resource_version
 
-	// ContentSHA256 is the tamper-evidence anchor of a write that creates or
+	// ContentSHA256 is the content fingerprint of a write that creates or
 	// replaces an object's content (Verb create or update) ->
 	// krateo.audit.object_ref.content_sha256. Compute it with the package's
 	// ContentSHA256 before the write, from the object the write sends. It is
@@ -952,19 +1004,41 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		return timeErr
 	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
-	accessLost, accessCut := false, false
+	if ev.Action == ActionAuditGap && e.writer != "" {
+		// The record of a gap names no actor, no verb and no request (v0.34.0): whatever the schema
+		// calls unexpected on it is not written, whatever the Emitter would add by default.
+		bad := map[string]bool{}
+		for _, v := range Check(e.writer, attrs) {
+			if v.Reason == ReasonUnexpected {
+				bad[v.Key] = true
+			}
+		}
+		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return bad[string(kv.Key)] })
+	}
+	accessLeftOut, accessCut := false, false
 	if e.writer == "" || e.writer == WriterRequest || e.writer == WriterController {
 		// The right a write to a role binding or a role gave (v0.33.0): the
 		// lists are made here, so that every writer writes them the same way.
 		var extra []attribute.KeyValue
-		extra, accessLost, accessCut = accessAttributes(ev)
+		extra, accessLeftOut, accessCut = accessAttributes(ev)
 		attrs = append(attrs, extra...)
+		more, leftOut2, cut2 := groupListAttributes(ev)
+		attrs = append(attrs, more...)
+		accessLeftOut = accessLeftOut || leftOut2
+		accessCut = accessCut || cut2
 	}
 	if e.writer == "" || e.writer == WriterRequest {
 		attrs = append(attrs, authenticationAttributes(ev)...)
 	}
 	if e.writer != "" && e.writer != WriterRequest && e.writer != WriterController {
 		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return accessKeys[string(kv.Key)] })
+	}
+	if e.writer != "" && e.writer != WriterController {
+		// The controller's only (v0.34.0): where a membership came from, the baseline's count, the hook.
+		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return controllerOnlyKeys[string(kv.Key)] })
+	}
+	if e.writer != "" && e.writer != WriterRequest {
+		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return accountKeys[string(kv.Key)] })
 	}
 	if e.writer == WriterGateway || e.writer == WriterPAM || e.writer == WriterIdentityProvider {
 		// The scope of the object (v0.33.0) is the request, controller and action writers'.
@@ -1008,6 +1082,10 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	roleTotals := roleCounts(attrs)
 	cutByKey := map[string][]string{}
 	limitValuesBy(attrs, func(k, m string) { cutByKey[k] = append(cutByKey[k], m) })
+	if ev.UserAgentCut() {
+		// the apiserver's own bound: the value ends with the suffix, and the record says it was cut
+		cutByKey[KeyUserAgent] = append(cutByKey[KeyUserAgent], MarkerUserAgentCut)
+	}
 	var extraMarkers []string
 	if accessCut {
 		// an access list above its total limit (entries or bytes): the list is made, and cut, in
@@ -1060,20 +1138,31 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 			cutMarkers = append(cutMarkers, m)
 		}
 	}
-	markers := missingMarkers(e.markingWriters(attrs), attrs)
+	var explicit []string
+	if ev.SourceIPsOmitted {
+		explicit = append(explicit, "source_ips")
+	}
+	if ev.DryRunUnknown {
+		explicit = append(explicit, "dry_run")
+	}
+	markers := missingMarkers(e.markingWriters(attrs), attrs, explicit...)
+	if ev.SourceIPsOmitted && e.writer == WriterGateway {
+		// the key may be there, with what the gateway kept: the mark says that the rest of the chain is not
+		markers = insertMarker(markers, "source_ips")
+	}
 	for _, m := range cutMarkers {
 		if e.writer == "" || MarkerAllowed(m, e.writer) {
 			markers = insertMarker(markers, m)
 		}
 	}
-	if accessLost && (e.writer == "" || MarkerAllowed(MarkerAccessListEntry, e.writer)) {
+	if accessLeftOut && (e.writer == "" || MarkerAllowed(MarkerAccessListEntry, e.writer)) {
 		markers = insertMarker(markers, MarkerAccessListEntry)
 	}
 	if methodsUnreadable(ev) && (e.writer == "" || e.writer == WriterRequest) {
 		markers = insertMarker(markers, "authentication_methods")
 	}
 	if ev.MembershipGroup != "" && !ValidGroupPath(ev.MembershipGroup) &&
-		(ev.Action == ActionMembershipJoin || ev.Action == ActionMembershipLeave) &&
+		(ev.Action == ActionMembershipJoin || ev.Action == ActionMembershipLeave || ev.Action == ActionMembershipRequest || ev.Action == ActionMembershipWithdraw) &&
 		(e.writer == "" || MarkerAllowed("membership_group", e.writer)) {
 		// A group the Event names that is not a full path: omitted above, and
 		// the gap is named. An absent group is no gap (the key is optional).
@@ -1100,6 +1189,11 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// not marked: the controller records the creation of the object and
 		// looks the person up later.
 		markers = insertMarker(markers, "affected_user_uid")
+	}
+	if e.writer == WriterController && ev.Action == ActionMembershipLeave && ev.ActedByName == "" && MarkerAllowed("acted_by_name", e.writer) {
+		// Who caused a membership to end can be unknown (v0.34.0): the gap is
+		// named, never filled with the person who invited them.
+		markers = insertMarker(markers, "acted_by_name")
 	}
 	if e.writer != WriterPAM && ev.hasPAMFields(e.writer) {
 		// pam fields, but not the pam writer's rules: nothing withheld the v0.3
@@ -1183,6 +1277,9 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 func (e *Emitter) dryRun(ev Event, attrs []attribute.KeyValue) (value, write bool) {
 	if ev.DryRun {
 		return true, true
+	}
+	if ev.DryRunUnknown && e.writer == WriterRequest {
+		return false, false // the answer is not known: the key is absent and missingMarkers names it
 	}
 	if e.writer == "" {
 		return false, false
@@ -1320,6 +1417,13 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	if ev.GroupMemberCount != nil && *ev.GroupMemberCount >= 0 {
 		attrs = append(attrs, attribute.Int64(KeyGroupMemberCount, *ev.GroupMemberCount))
 	}
+	attrs = append(attrs, membershipOriginAttributes(ev)...)
+	if ev.BaselineGroups != nil && *ev.BaselineGroups >= 0 {
+		attrs = append(attrs, attribute.Int64(KeyBaselineGroups, *ev.BaselineGroups))
+	}
+	if ev.HelmHook {
+		attrs = append(attrs, attribute.Bool(KeyHelmHook, true))
+	}
 
 	add(KeyAction, ev.Action)
 	add(KeyVerb, ev.Verb)
@@ -1427,6 +1531,14 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 				}
 			}
 		}
+	}
+	if ev.Action == ActionAuditGap && validGap(ev) {
+		attrs = append(attrs, attribute.Int64(KeyGapCount, ev.GapCount), attribute.Int64(KeyGapFirst, ev.GapFirst.UnixNano()),
+			attribute.Int64(KeyGapLast, ev.GapLast.UnixNano()))
+		add(KeyGapReason, ev.GapReason)
+	}
+	if ev.Items >= 2 && (ev.Outcome == OutcomeDenied || ev.DenialReason == DenialReasonDryRunNotExecuted) {
+		attrs = append(attrs, attribute.Int64(KeyItems, ev.Items))
 	}
 	if ev.Action == ActionCampaignDecide {
 		if slices.Contains(reviewDecisions, ev.ReviewDecision) {
@@ -1620,6 +1732,10 @@ const (
 	maxUserAgentLength      = 1024
 	userAgentTruncateSuffix = "...TRUNCATED"
 )
+
+// UserAgentCut reports whether Emit cuts the Event's user agent (it is longer than the bound): the
+// record then carries the marker user_agent_cut.
+func (ev Event) UserAgentCut() bool { return len(validUTF8(ev.UserAgent)) > maxUserAgentLength }
 
 // truncateUserAgent is the apiserver's maybeTruncateUserAgent, on characters:
 // a User-Agent longer than maxUserAgentLength bytes keeps at most that many
@@ -2030,7 +2146,7 @@ func keyProbes(k string) []attribute.Value {
 		}
 	}
 	if k == KeyAction {
-		add(ActionPAMRequest, ActionPAMStream, ActionPAMReplay, ActionMembershipJoin, ActionMembershipLeave, ActionCRMRequestCopy, ActionCRMOutcomeUpdate, ActionAccessRequestCRMCleanup)
+		add(ActionAuditGap, ActionPAMRequest, ActionPAMStream, ActionPAMReplay, ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline, ActionCRMRequestCopy, ActionCRMOutcomeUpdate, ActionCRMNewsletterSubscribe, ActionAccessRequestCRMCleanup, ActionAccessRequestExpire, ActionUserDelete, ActionMembershipRequest, ActionMembershipWithdraw)
 	}
 	if k == KeyObjectSubresource {
 		add(streamSubresources...)

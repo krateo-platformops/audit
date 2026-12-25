@@ -545,6 +545,7 @@ func TestDifferential_V0190(t *testing.T) {
 		}
 		if n > 0 {
 			t.Errorf("%s: %d of %d records differ from v0.19.0", k, n, compared)
+			diffReport(t, k, w, g)
 		}
 		// The records with a value above its key's limit are a separate count: they are outside the
 		// comparison by the limits of v0.33.0, so 3/4 is asked of the rest (the old minimum, for the

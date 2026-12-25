@@ -10,12 +10,17 @@ const (
 	ActionCRMRequestCopy = "crm.request_copy"
 	// ActionCRMOutcomeUpdate: a request's outcome was updated in a CRM system.
 	ActionCRMOutcomeUpdate = "crm.outcome_update"
+	// ActionCRMNewsletterSubscribe (v0.34.0): a person was subscribed to a newsletter in a CRM
+	// system. One record per write really sent (success, failure or unknown), with the same
+	// fields as ActionCRMOutcomeUpdate. No address and no text of the subscription is ever in
+	// the record. There is no counterpart for unsubscribing: it never goes from us to the CRM.
+	ActionCRMNewsletterSubscribe = "crm.newsletter_subscribe"
 	// ActionAccessRequestCRMCleanup: a request's CRM object was cleaned up.
 	ActionAccessRequestCRMCleanup = "accessrequest.crm_cleanup"
 )
 
 // crmActions are the actions of condition crm_action.
-var crmActions = []string{ActionCRMRequestCopy, ActionCRMOutcomeUpdate, ActionAccessRequestCRMCleanup}
+var crmActions = []string{ActionCRMRequestCopy, ActionCRMOutcomeUpdate, ActionCRMNewsletterSubscribe, ActionAccessRequestCRMCleanup}
 
 // grantUnreadReasons are the denial reasons of condition grant_unread: the
 // refusal came before the verified token named a grant.

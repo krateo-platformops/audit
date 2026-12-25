@@ -1235,6 +1235,8 @@ controller writer emits today stays valid.
   write it, and a later release may require it. In this release it is
   optional: a `membership.join` or `membership.leave` record without it
   conforms, and Emit does not mark an absent group.
+  `membership.leave` and `membership.join` carry `object_ref.uid` when the writer knows it; the check does
+  not demand it.
 - **The format.** A full path: a leading `/`, non-empty segments, no trailing
   `/`, no `//`, valid UTF-8, at most 1000 characters, and no control, format
   (soft hyphen, zero-width, bidirectional and tag characters) or line or
@@ -1574,7 +1576,10 @@ four access lists is at most `audit.MaxAccessEntryBytes` (512) bytes and a list 
 most `audit.MaxAccessListBytes` (32,768) bytes in all: an entry that is too long is
 left out (never cut), counted and named `access_list_entry`, and a list stops at the
 first entry that no longer fits or at its number of entries (50 recipients, 200
-permissions): the record then names `value_left_out`, and the count has the real number. A writer that cuts a value itself, for a field of its
+permissions): the record then names `value_left_out`, and the count has the real number. Any other list of strings keeps its first 50 entries and 8,192 bytes; an entry above 512 bytes is left out
+(never cut); the record names `value_left_out`. `krateo.request.source_ips` keeps its last 32
+entries (fewer when 2,048 bytes are reached first); an entry above 512 bytes is cut and keeps its
+place; both are named `source_ips_cut`. A writer that cuts a value itself, for a field of its
 own, cuts at the same place by using these constants. Check reports `too-long` for a
 value above the limits on a record that shows v0.33.0 only.
 
@@ -1589,6 +1594,107 @@ how many groups there are. A step of `Event.Delegation` is cut the same way
 format that is compared as a whole (a claim, a hash, an id, a time) is never cut: above
 `audit.StringLimit` it is not written and the record names `value_left_out`. The record as a whole is at most
 `audit.MaxRecordBytes` bytes whatever the values are.
+
+## The export queue (v0.34.0)
+
+`audit.NewQueue(exporter, options...)` is a log processor to use in place of the batch
+processor: `sdklog.NewLoggerProvider(sdklog.WithProcessor(audit.NewQueue(exp)))`. It holds the
+records in a queue limited by number and by bytes (`WithQueueLimits`, 64 MiB and 100,000 by
+default); when the queue is full `Emit` waits up to `WithQueueWait` (2 s) for room, and a record
+that still does not fit is counted. The wait is in the goroutine that calls `Emit`, so a request
+handler that emits waits too; it ends when the context of the call ends (the record is then counted
+as not sent), and `WithQueueWait(0)` turns it off (`Emit` returns at once and the record is
+counted). The byte limit counts the estimated size of what a record holds (keys, values and body),
+not the memory Go uses for it, and the encoding of one request is held on top of it. A request has
+at most `audit.QueueMaxRecords` (512) records and `audit.QueueMaxRequestBytes` (7.5 MiB) encoded
+bytes.
+
+What the queue does with the answer of the receiver follows the OTLP specification:
+
+- A network fault (a refused connection, a reset, no endpoint, a timeout) and an answer that says to
+  try again are repeated, with a growing wait, without a limit. Over HTTP those are 429, 502, 503 and
+  504 (408 too); over gRPC `Canceled`, `DeadlineExceeded`, `Aborted`, `OutOfRange`, `Unavailable` and
+  `DataLoss`, and `ResourceExhausted` only when the answer carries `RetryInfo`.
+- Every other answer is final (`audit.IsFinalRefusal`): over HTTP every other status (500 and 501
+  too), over gRPC every other code (`ResourceExhausted` for the size of the message is a final answer
+  for size), a request above the size the exporter takes, and an error while encoding. The request is
+  cut in two and the parts are sent, so that one refused record does not take the others with it; a
+  record that is refused on its own is counted.
+- An answer that says a request was partly accepted (HTTP 200 or gRPC OK with `partial_success`) is
+  never repeated and never cut: the records the receiver names as rejected are counted as refused (at
+  most the size of the request), and the request is released. A message with no rejected record
+  counts nothing. A 2xx whose answer cannot be read means that the receiver took the request: it is
+  not repeated.
+- An error that says nothing about what the receiver did is repeated, but only for
+  `WithQueueUnknownLimit` (5 minutes by default); after that the request is cut in two and counted, so
+  that one record cannot block the queue.
+
+The exporter repeats a request by itself before it gives the queue an error (`otlploghttp` by default,
+with a first pause of 5 s, inside the 30 s of one try). Switch that off, so that the queue is the one
+that repeats: `otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false})`, and the same for
+`otlploggrpc` (`otlploggrpc.WithRetry(otlploggrpc.RetryConfig{Enabled: false})`). The queue classifies
+the errors with the exporter's own repeats on and off.
+
+`Queue.NotSent()` is the number counted, and the metric `krateo.audit.queue.not_sent` counts the
+same by `reason` (`queue_full`, `refused`, `too_large` or `shutdown`, and nothing else).
+`WithQueueGapReporter` is called, with no lock held, once there is room again, with a `Gap` (the
+number, the time of the first and of the last record, the reason, the writer): pass it to
+`Emit(ctx, audit.GapEvent(gap))` of the writer that uses the queue. The record, action `audit.gap`,
+says how many records could not be sent, since when and why (`krateo.audit.gap.count`,
+`.first_unix_nano`, `.last_unix_nano`, `.reason`); it has the outcome `failure`, names no person and
+no request, and holds nothing of the records it counts. There is one record per reason, and what is
+counted in between is added up (`WithQueueGapInterval`, one minute by default). The call is made
+with a context that lets the queue take that record when it is full. One queue can serve two writers
+(for example the request and the controller writer of one process): the record of a gap is written by
+the writer the reporter uses, and it counts the whole queue, not one writer. A record of a gap that is not
+sent (refused, too large, or left when the queue shuts down) gives its numbers back to the queue: the
+records are not counted a second time, the record itself is not counted, and the next report of that
+reason waits twice as long as the last one, up to an hour. A request that was partly accepted gives the
+numbers back only when all of its records were refused. The numbers come back only if the reporter emits the gap record into the same queue. A gap whose record was not sent is reported again with its numbers; a reporter that also counts or logs them itself should use `Queue.NotSentBy(reason)` and write only the difference. With no reporter given, the numbers stay in the
+queue and `Shutdown` names them. Once `Shutdown` has begun no gap record is reported any more: it
+writes one log line (a number only, same message, keys `count`, `reason` and `metric`) for each reason
+that has something no gap record has reported, and `Queue.NotSentBy(reason)` is `Queue.NotSent()` for
+one reason. Shut the metrics provider down after the log provider, so that the last counts are exported. The queue is held in memory only: what waits in it does not
+survive a process that is killed, and `WithQueueLimits` decides how much can wait. `Shutdown` sends what is
+in the queue until its context ends and counts the rest: pass it a context with a deadline shorter
+than the grace period of the pod (`terminationGracePeriodSeconds`), or the process is stopped before
+the queue has given up.
+
+## Adopting v0.34.0: from a person to a group
+
+Additive: a record that was valid stays valid. The chain a membership goes
+through, and the record of each step (the controller writer's):
+
+person, `invitation` or access request, `membership.request` (the controller
+created the GroupMembership object), `membership.join` (the membership took
+effect), group. The other way: `membership.withdraw` (the controller deleted the
+object), `membership.leave`.
+
+- **`membership.request` and `membership.withdraw`** record the object only, and
+  only its result: nothing is written before the call. `krateo.audit.verb` is
+  `create` or `delete`; `krateo.audit.object_ref.*` names the GroupMembership,
+  with its uid when the outcome is `success`; on a `failure` or `unknown` the
+  key `error.type` says why instead. `krateo.audit.membership.group` (a full
+  path) and `krateo.audit.affected_user.name` are required, and
+  `krateo.audit.membership.origin` is `invitation` or `access_request`, with its
+  `origin_ref.*` (`direct` is refused on these two actions, and no mark excuses
+  the origin or the person's name there: the controller has the object in hand).
+  `krateo.audit.user.name` is the controller's own service account; the person who
+  invited or approved is reached through `cause_ref.*`. The controller deletes the
+  object only when an invitation is withdrawn before the first sign-in: when
+  someone deletes the object or its namespace by hand, only the later
+  `membership.leave` is recorded, and a `membership.leave` long after the request
+  usually carries the mark `membership_origin`.
+  `krateo.audit.cause_ref.*`, with its generation, is the object the controller
+  reconciled, the invitation or the access request.
+- **They are not a membership.** Ask for a person's memberships with
+  `membership.join` and `membership.leave`. The two new actions show that the
+  object was asked for and when, and `cause_ref.uid` joins them to the record of
+  the write that caused them.
+- **The person's name** is written as stored, with the same rule as every other
+  controller action (no format check of its own). A mail address is not
+  recorded as an access request's name: `origin_ref.name` is refused with an
+  access request.
 
 ## Adopting v0.32.0: the link between a sign-in's two records
 

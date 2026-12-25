@@ -45,7 +45,20 @@ var accessKeys = map[string]bool{
 	KeyAccessRecipients: true, KeyAccessRecipientsCount: true, KeyAccessRecipientsBefore: true, KeyAccessRecipientsBeforeCount: true,
 	KeyAccessBasis: true, KeyAccessRulesAdded: true, KeyAccessRulesRemoved: true, KeyAccessRulesAddedCount: true,
 	KeyAccessRulesRemovedCount: true, KeyAccessRuleNamesChanged: true, KeyAccessRoleKind: true, KeyAccessRoleName: true,
-	KeyApprovalState: true,
+	KeyApprovalState: true, KeyAccountGroups: true, KeyAccountGroupsCount: true, KeyAccountGroupsBefore: true,
+	KeyAccountGroupsBeforeCount: true, KeyInvitationGroups: true, KeyInvitationGroupsCount: true,
+}
+
+// controllerOnlyKeys are written by the controller writer only (v0.34.0).
+var controllerOnlyKeys = map[string]bool{
+	KeyMembershipOrigin: true, KeyMembershipOriginRefAPIGroup: true, KeyMembershipOriginRefResource: true, KeyMembershipOriginRefUID: true,
+	KeyMembershipOriginRefNamespace: true, KeyMembershipOriginRefName: true, KeyBaselineGroups: true, KeyHelmHook: true,
+}
+
+// accountKeys are the request writer's lists of local accounts and invitations.
+var accountKeys = map[string]bool{
+	KeyAccountGroups: true, KeyAccountGroupsCount: true, KeyAccountGroupsBefore: true, KeyAccountGroupsBeforeCount: true,
+	KeyInvitationGroups: true, KeyInvitationGroupsCount: true,
 }
 
 // accessBasisValues are the values of krateo.audit.access.basis.
@@ -74,6 +87,11 @@ func accessBindingWriteRec(p *record.Record) bool {
 	return accessBindingWriteOf(strOf(p, KeyAction), strOf(p, KeyObjectAPIGroup), strOf(p, KeyObjectResource), strOf(p, KeyVerb))
 }
 
+// accessWriteRec is the condition access_write.
+func accessWriteRec(p *record.Record) bool {
+	return accessBindingWriteRec(p) || accessRoleWriteRec(p) || accountWriteRec(p) || invitationWriteRec(p)
+}
+
 func accessRoleWriteRec(p *record.Record) bool {
 	return accessRoleWriteOf(strOf(p, KeyObjectAPIGroup), strOf(p, KeyObjectResource), strOf(p, KeyVerb))
 }
@@ -100,23 +118,38 @@ var v33SignalKeys = []string{
 }
 var v33SignalMarkers = []string{"access_role", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", MarkerAccessListEntry, "authentication_methods", MarkerValueLength, MarkerSourceIPsCut, MarkerNameCut, MarkerValueLeftOut, MarkerRolesCut}
 
-// v33Signal is the condition v33_signal: the record shows that its writer knows v0.33.0 (or Check is strict).
-func v33Signal(p *record.Record) bool {
+// v34SignalKeys and v34SignalMarkers are what a record carries that only v0.34.0 writes (condition v34_signal). The
+// scope of the object (krateo.audit.object_ref.scope) is in neither list: a v0.34.0 writer writes it on any record.
+var v34SignalKeys = []string{
+	KeyAccountGroups, KeyAccountGroupsCount, KeyAccountGroupsBefore, KeyAccountGroupsBeforeCount, KeyInvitationGroups, KeyInvitationGroupsCount,
+	KeyMembershipOrigin, KeyMembershipOriginRefAPIGroup, KeyMembershipOriginRefResource, KeyMembershipOriginRefUID, KeyMembershipOriginRefNamespace,
+	KeyMembershipOriginRefName, KeyBaselineGroups, KeyHelmHook,
+}
+var v34SignalMarkers = []string{"account_groups", "invitation_groups", "membership_origin", "acted_by_name", MarkerUserAgentCut}
+
+// signalOf reports whether the record carries one of the keys or markers (or Check is strict).
+func signalOf(p *record.Record, keys, markers []string) bool {
 	if p.Has(strictSentinel) {
 		return true
 	}
-	for _, k := range v33SignalKeys {
+	for _, k := range keys {
 		if p.Has(k) {
 			return true
 		}
 	}
-	for _, m := range v33SignalMarkers {
+	for _, m := range markers {
 		if hasMarkerRec(p, m) {
 			return true
 		}
 	}
 	return false
 }
+
+// v33Signal is the condition v33_signal: the record shows that its writer knows v0.34.0 (or Check is strict).
+func v33Signal(p *record.Record) bool { return signalOf(p, v33SignalKeys, v33SignalMarkers) }
+
+// v34Signal is the condition v34_signal: the record shows that its writer knows v0.34.0 (or Check is strict).
+func v34Signal(p *record.Record) bool { return signalOf(p, v34SignalKeys, v34SignalMarkers) }
 
 // accessCreatedByUpdate is the condition access_created_by_update.
 func accessCreatedByUpdate(p *record.Record) bool {
@@ -133,10 +166,11 @@ func accessBeforeExpected(p *record.Record) bool {
 
 // accessBasisNeeded is the condition access_basis_needed.
 func accessBasisNeeded(p *record.Record) bool {
-	if !accessBindingWriteRec(p) && !accessRoleWriteRec(p) {
+	if !accessWriteRec(p) {
 		return false
 	}
-	for _, k := range []string{KeyAccessRoleKind, KeyAccessRoleName, KeyAccessRecipients, KeyAccessRecipientsBefore, KeyAccessRulesAdded, KeyAccessRulesRemoved} {
+	for _, k := range []string{KeyAccessRoleKind, KeyAccessRoleName, KeyAccessRecipients, KeyAccessRecipientsBefore, KeyAccessRulesAdded, KeyAccessRulesRemoved,
+		KeyAccountGroups, KeyAccountGroupsBefore, KeyInvitationGroups} {
 		if p.Has(k) {
 			return true
 		}
@@ -154,6 +188,9 @@ func accessBasisContradicts(p *record.Record) bool {
 		dry := false
 		if v, ok := p.Get(KeyDryRun); ok {
 			dry = v.Emit() == "true" // a bool in a record, its text in a stored row: the same answer
+		}
+		if hasMarkerRec(p, "dry_run") {
+			dry = true // not known whether it was a dry run: a success is no contradiction
 		}
 		return outcome == OutcomeSuccess && !dry
 	}
@@ -258,10 +295,10 @@ func validAccessPermission(v string) bool {
 
 // listResult is what Emit made of a list the writer handed over.
 type listResult struct {
-	kept  []string
-	count int64
-	lost  bool // an entry did not fit the format (or was above MaxAccessEntryBytes) and was left out
-	cut   bool // an entry that could be written was not, because of the list's entries or bytes (value_left_out)
+	kept    []string
+	count   int64
+	leftOut bool // an entry did not fit the format (or was above MaxAccessEntryBytes) and was left out
+	cut     bool // an entry that could be written was not, because of the list's entries or bytes (value_left_out)
 }
 
 // buildAccessList removes the repeats of items, counts them (the real
@@ -279,7 +316,7 @@ func buildAccessList(items []string, valid func(string) bool, max int, wildcardF
 		if len(it) > MaxAccessEntryBytes || !valid(it) {
 			// An entry too long is left out like one that does not fit the format: never cut,
 			// counted, and the marker access_list_entry says so.
-			r.lost = true
+			r.leftOut = true
 			continue
 		}
 		r.kept = append(r.kept, it)
@@ -306,10 +343,11 @@ func buildAccessList(items []string, valid func(string) bool, max int, wildcardF
 // was cut at its total limit (the marker value_left_out). It writes nothing for a record that is no write to a
 // role binding or a role. A list the Event leaves nil is not known: no key,
 // and Emit marks it; an empty one is none.
-func accessAttributes(ev Event) (attrs []attribute.KeyValue, entryLost, listCut bool) {
+func accessAttributes(ev Event) (attrs []attribute.KeyValue, entryLeftOut, listCut bool) {
 	binding := accessBindingWriteOf(ev.Action, ev.Group, ev.Resource, ev.Verb)
 	role := accessRoleWriteOf(ev.Group, ev.Resource, ev.Verb)
-	if !binding && !role {
+	account := accountWriteOf(ev.Group, ev.Resource, ev.Verb) || invitationWriteOf(ev.Group, ev.Resource, ev.Verb)
+	if !binding && !role && !account {
 		return nil, false, false
 	}
 	str := func(k, v string) { attrs = append(attrs, attribute.String(k, v)) }
@@ -319,7 +357,7 @@ func accessAttributes(ev Event) (attrs []attribute.KeyValue, entryLost, listCut 
 		}
 		r := buildAccessList(items, valid, max, wild)
 		attrs = append(attrs, attribute.StringSlice(k, r.kept), attribute.Int64(kc, r.count))
-		entryLost = entryLost || r.lost
+		entryLeftOut = entryLeftOut || r.leftOut
 		listCut = listCut || r.cut
 	}
 	anyAccess := false
@@ -361,10 +399,13 @@ func accessAttributes(ev Event) (attrs []attribute.KeyValue, entryLost, listCut 
 			attrs = append(attrs, attribute.Bool(KeyAccessRuleNamesChanged, true))
 		}
 	}
+	if account && (ev.AccountGroups != nil || ev.AccountGroupsBefore != nil || ev.InvitationGroups != nil) {
+		anyAccess = true
+	}
 	if anyAccess && slices.Contains(accessBasisValues, ev.AccessBasis) {
 		str(KeyAccessBasis, ev.AccessBasis)
 	}
-	return attrs, entryLost, listCut
+	return attrs, entryLeftOut, listCut
 }
 
 // authenticationAttributes are the second-factor keys of v0.33.0 that are not
@@ -406,6 +447,83 @@ func strVal(v attribute.Value) string {
 		return v.AsString()
 	}
 	return ""
+}
+
+// membershipOriginAttributes are krateo.audit.membership.origin and its reference (v0.34.0). Only on
+// membership.join, membership.leave, membership.request and membership.withdraw. An origin the writer cannot back with a reference (an invitation or an
+// access request with no group, resource or uid) is not known: nothing is written and the key's own marker names it,
+// never "direct". The name and the namespace go only with an invitation.
+func membershipOriginAttributes(ev Event) []attribute.KeyValue {
+	object := ev.Action == ActionMembershipRequest || ev.Action == ActionMembershipWithdraw
+	if ev.Action != ActionMembershipJoin && ev.Action != ActionMembershipLeave && !object {
+		return nil
+	}
+	switch ev.MembershipOrigin {
+	case "direct":
+		if object {
+			// membership.request and membership.withdraw always stand behind an invitation or an
+			// access request: direct is not a value of theirs.
+			return nil
+		}
+		return []attribute.KeyValue{attribute.String(KeyMembershipOrigin, "direct")}
+	case "invitation", "access_request":
+		if ev.OriginRefAPIGroup == "" || ev.OriginRefResource == "" || ev.OriginRefUID == "" {
+			return nil
+		}
+		out := []attribute.KeyValue{attribute.String(KeyMembershipOrigin, ev.MembershipOrigin),
+			attribute.String(KeyMembershipOriginRefAPIGroup, ev.OriginRefAPIGroup),
+			attribute.String(KeyMembershipOriginRefResource, ev.OriginRefResource),
+			attribute.String(KeyMembershipOriginRefUID, ev.OriginRefUID)}
+		if ev.MembershipOrigin == "invitation" {
+			if ev.OriginRefNamespace != "" {
+				out = append(out, attribute.String(KeyMembershipOriginRefNamespace, ev.OriginRefNamespace))
+			}
+			if ev.OriginRefName != "" && ValidPrintableText(ev.OriginRefName) {
+				out = append(out, attribute.String(KeyMembershipOriginRefName, ev.OriginRefName))
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// accountWriteOf and invitationWriteOf are the conditions account_group_write and invitation_write.
+func accountWriteOf(group, resource, verb string) bool {
+	return group == "basic.authn.krateo.io" && resource == "users" && slices.Contains(accessWriteVerbs, verb)
+}
+
+func invitationWriteOf(group, resource, verb string) bool {
+	return group == "identity.krateo.io" && resource == "accountinvitations" && verb == "create"
+}
+
+func accountWriteRec(p *record.Record) bool {
+	return accountWriteOf(strOf(p, KeyObjectAPIGroup), strOf(p, KeyObjectResource), strOf(p, KeyVerb))
+}
+
+func invitationWriteRec(p *record.Record) bool {
+	return invitationWriteOf(strOf(p, KeyObjectAPIGroup), strOf(p, KeyObjectResource), strOf(p, KeyVerb))
+}
+
+// groupListAttributes are the lists of local accounts and invitations (v0.34.0), made like the lists of the
+// right: repeats removed, counted, entries that do not fit left out (and reported), sorted, cut.
+func groupListAttributes(ev Event) (attrs []attribute.KeyValue, entryLeftOut, listCut bool) {
+	list := func(k, kc string, items []string, valid func(string) bool) {
+		if items == nil {
+			return
+		}
+		r := buildAccessList(items, valid, maxAccessRecipients, false)
+		attrs = append(attrs, attribute.StringSlice(k, r.kept), attribute.Int64(kc, r.count))
+		entryLeftOut = entryLeftOut || r.leftOut
+		listCut = listCut || r.cut
+	}
+	if accountWriteOf(ev.Group, ev.Resource, ev.Verb) && ev.Verb != "deletecollection" {
+		list(KeyAccountGroups, KeyAccountGroupsCount, ev.AccountGroups, ValidPrintableText)
+		list(KeyAccountGroupsBefore, KeyAccountGroupsBeforeCount, ev.AccountGroupsBefore, ValidPrintableText)
+	}
+	if invitationWriteOf(ev.Group, ev.Resource, ev.Verb) {
+		list(KeyInvitationGroups, KeyInvitationGroupsCount, ev.InvitationGroups, ValidGroupPath)
+	}
+	return attrs, entryLeftOut, listCut
 }
 
 // Values of krateo.audit.object_ref.scope.

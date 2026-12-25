@@ -49,6 +49,8 @@ func TestV28_ErrorTypeListIsTheSchemasList(t *testing.T) {
 			if r.Level != LevelNotApplicable {
 				t.Errorf("writer %s: level %v", w, r.Level)
 			}
+		} else if w == WriterController && r.Level == LevelConditional && r.Check == CondMembershipObjectFailed && slices.Equal(r.Values, want) {
+			// v0.34.0: optional, and required on a membership.request or membership.withdraw that failed.
 		} else if r.Level != LevelOptional || !slices.Equal(r.Values, want) {
 			t.Errorf("writer %s: level %v, values %v, want optional %v", w, r.Level, r.Values, want)
 		}

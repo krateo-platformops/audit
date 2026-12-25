@@ -649,3 +649,41 @@ func TestRC2_NoMarkerForAKeyTheRecordDoesNotHave(t *testing.T) {
 		}
 	}
 }
+
+// An entry left out of a list sets the marker value_left_out and no number: left_out_bytes is for a
+// value that is missing completely. A list of the general rule (here krateo.audit.changed_fields)
+// keeps an entry of 512 bytes, leaves out one of 513 bytes (never cut), and leaves out the entries
+// that do not fit in its 8,192 bytes: the marker each time, and never a number. Read from the
+// finished record.
+func TestRC2_EntriesLeftOutOfAListHaveNoNumber(t *testing.T) {
+	short, edge, over := "short", strings.Repeat("a", MaxAccessEntryBytes), strings.Repeat("b", MaxAccessEntryBytes+1)
+	var many []string
+	for i := 0; i < 20; i++ {
+		many = append(many, strings.Repeat("c", 500))
+	}
+	for _, c := range []struct {
+		name   string
+		in     []string
+		want   []string
+		marked bool
+	}{
+		{"512 bytes stays", []string{short, edge}, []string{short, edge}, false},
+		{"513 bytes is left out", []string{short, over}, []string{short}, true},
+		{"above the bytes of the list", many, many[:16], true},
+	} {
+		a := emitAccess(t, WriterRequest, bindingWithPeople(func(e *Event) { e.ChangedFields = c.in }))
+		if got := listIn(t, a, KeyChangedFields); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %d entries kept, want %d", c.name, len(got), len(c.want))
+		}
+		m := incompleteMarkers(a)
+		if slices.Contains(m, MarkerValueLeftOut) != c.marked {
+			t.Errorf("%s: markers %v, want value_left_out %v", c.name, m, c.marked)
+		}
+		if slices.Contains(m, MarkerValueLength) {
+			t.Errorf("%s: markers %v name value_length", c.name, m)
+		}
+		if _, ok := valOf(a, KeyLeftOutBytes); ok {
+			t.Errorf("%s: %s was written for entries left out of a list", c.name, KeyLeftOutBytes)
+		}
+	}
+}

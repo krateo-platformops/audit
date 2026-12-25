@@ -296,6 +296,7 @@ func differentialAgainst(t *testing.T, tag string) {
 		}
 		if g != w {
 			t.Errorf("%s differs from %s", k, tag)
+			diffReport(t, k, w, g)
 		}
 		if strings.Count(w, "--------") > len(w)/8/4 {
 			t.Errorf("%s: %d of %d records are outside the differential", k, strings.Count(w, "--------"), len(w)/8)

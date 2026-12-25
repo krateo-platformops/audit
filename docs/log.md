@@ -9,6 +9,88 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-24**: v0.34.0 (in preparation, not tagged). Everything is additive.
+  - **Two actions of the controller writer.** `accessrequest.expire` (an access
+    request ran out of time) and `user.delete` (a user was deleted). On both
+    `krateo.audit.affected_user.name` is required (the condition `person_named`);
+    on `user.delete` the object the controller reconciled is required too
+    (`krateo.audit.cause_ref.*`, the condition `caused`). Both are new, so no
+    older record is judged by them.
+  - **Two actions of the GroupMembership object.** `membership.request` (the
+    controller created the object, after an invitation or an approved access
+    request) and `membership.withdraw` (it deleted the object). The object is not
+    yet a membership: `membership.join` stays the record that it took effect.
+    A result only. Required: `krateo.audit.verb` (`create`, or `delete`),
+    `outcome`, the object (`object_ref.*`, its uid on a success, and on a failure
+    `error.type`), `membership.group`, `affected_user.name`, `membership.origin`
+    (`invitation` or `access_request`, with its `origin_ref.*`; no mark excuses the
+    origin there) and the object the
+    controller reconciled (`cause_ref.*`, with its generation). The conditions
+    `membership_object_step` and `membership_origin_allowed` are new; the
+    origin's rules of `membership.join` and `membership.leave` are unchanged.
+  - **Where a membership came from.** `krateo.audit.membership.origin`
+    (`invitation`, `access_request` or `direct`), with `origin_ref.api_group`,
+    `resource` and `uid`, and `namespace` and `name` for an invitation only,
+    written by the controller on `membership.join` and `membership.leave`.
+    `direct` only when it is known that nothing stands behind the membership;
+    without a whole reference the origin is not written and the marker
+    `membership_origin` is named. A `membership.leave` names the marker
+    `acted_by_name` when the person who caused it is not given.
+  - **A baseline of memberships.** The action `membership.baseline`
+    (controller writer): one record per person and group, one for an empty
+    group, one shared `request_id`, and a closing record with no group that
+    carries `krateo.audit.baseline.groups`. `group.member_count` is also allowed
+    on a group of the baseline. That a list is complete is a rule of the query.
+  - **Local accounts and invitations.** `account.groups`,
+    `account.groups_before` and `invitation.groups` with a count each (request
+    writer, markers `account_groups` and `invitation_groups`): a request, not a
+    membership. Entries are removed of repeats, sorted, cut at 50 and counted.
+  - **Two more.** `krateo.audit.helm_hook` (controller writer, true only: the
+    records of objects a Helm hook creates or deletes), and the action
+    `crm.newsletter_subscribe` (same fields as `crm.outcome_update`, no address and no
+    text).
+  - **An export queue.** `audit.NewQueue` is a log processor to use in place of
+    the batch processor: it holds records up to a number and a size, sends them
+    in requests limited by number and encoded size, repeats a request the
+    receiver did not get to see (a refused connection, a reset, no endpoint, a
+    timeout, 408, 429, 502, 503, 504) with a growing wait, cuts a request the
+    receiver refused in two until one record is left, and counts the records it
+    could not send, by reason (`queue_full`, `refused`, `too_large`, `shutdown`),
+    in the metric `krateo.audit.queue.not_sent` and in `Queue.NotSent()`.
+    The answer of the receiver is read by the OTLP rules: a network fault and an answer
+    that says to try again are repeated without a limit; every other answer is final and cuts the
+    request in two; an answer that says a request was partly accepted is never repeated or cut (the
+    records it names are counted as refused); an error that says nothing about the receiver is
+    repeated for `WithQueueUnknownLimit` (5 minutes), then cut in two. The wait for room ends with the
+    context of the caller. `Queue` holds its records in memory only. A gap record that is
+    not sent gives its numbers back, and at shutdown one line per reason names what no gap record
+    has reported; `Queue.NotSentBy(reason)` counts for one reason.
+  - **A record of what could not be sent.** The action `audit.gap` (writers
+    request, gateway, action and controller; outcome `failure`; no person, no
+    verb and no request keys): `krateo.audit.gap.count`, `first_unix_nano`,
+    `last_unix_nano` and `reason`. A record says how many records could not be
+    sent, since when and why. `audit.GapEvent` makes it; the queue hands a `Gap`
+    to the function given with `WithQueueGapReporter`.
+  - **One record for several items.** `krateo.audit.items` (2 or more), only when
+    the outcome says that nothing was executed (`denied`, or the denial reason
+    `dry_run_not_executed`); `Check` reports it as unexpected on any other record.
+  - **Three marks.** `user_agent_cut` (the user agent was cut at 1,024 bytes and
+    ends with `...TRUNCATED`); `source_ips` for the gateway writer
+    (`Event.SourceIPsOmitted`: the chain of forwarded addresses was left
+    out of the record: the key holds the last hop alone or is absent, and the
+    mark says the rest is missing, which `Check` answers with `incomplete`); and
+    `dry_run` for the request writer (`Event.DryRunUnknown`: it is not known
+    whether the write was a dry run, so `krateo.audit.dry_run` is left out).
+    The two markers of the gateway and the request writer are raised only when
+    the Event says so; a record that simply lacks the key is still missing it.
+  - **A name.** `krateo.audit.content_sha256` is called a content fingerprint in
+    the texts.
+  - **Older records stay valid.** The rules above judge a record only if it shows
+    that its writer knows v0.34.0: it carries one of the new keys or markers (the
+    condition `v34_signal`), as v33_signal does for v0.33.0. A record of v0.33.0 is
+    never judged by them: `krateo.audit.object_ref.scope` is no signal, a v0.33.0
+    writer writes it on any record. `Emit` always writes the key or the marker, and
+    `audit.CheckStrict` judges every record as if it showed both signals.
 - **2026-12-24**: v0.33.0 (in preparation, not tagged). Everything is additive.
   - **Keys for changes to role bindings and roles.** The request writer and
     the controller writer can now say who got a right and what a role allows:
@@ -53,11 +135,13 @@ timestamp: 2026-12-22T00:00:00Z
     `value_left_out`. The writers cut at the same place by using the
     constants. `krateo.request.source_ips` has its own limit
     (`audit.MaxSourceIPs`, 32 entries, and `MaxSourceIPsBytes`, 2,048 bytes): a long
-    list keeps its last entries, in order, the last one always, and the record names
+    list keeps its last 32 entries (fewer when 2,048 bytes are reached first), in order, the
+    last one always; an entry above 512 bytes is cut and keeps its place; both are named by
     the new marker `source_ips_cut` (the marker `source_ips` keeps its meaning, the
     addresses are not known). Every other list of strings has a general limit
-    (`MaxListEntries`, 50, and `MaxListBytes`, 8,192): the first entries are kept and
-    the record names `value_length`; a test goes over every list key of the schema.
+    (`MaxListEntries`, 50, and `MaxListBytes`, 8,192): the first entries are kept, an
+    entry above 512 bytes is left out (never cut), and the record names `value_left_out`; a test
+    goes over every list key of the schema.
     In a list every entry counts as its text plus 6 bytes (`audit.MaxAccessListBytes`,
     `MaxSourceIPsBytes`, `MaxListBytes` are counted so). The 4,096-byte rule covers every
     text the caller can set, names and the record's body included. A name that was

@@ -27,7 +27,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondWrite:                       attr(audit.KeyVerb) + " IN " + inList(audit.WriteVerbs()),
 	audit.CondDelegated:                   "(" + attr(audit.KeyDelegation) + " != '' OR " + attr(audit.KeyOnBehalfOf) + " != '')",
 	audit.CondImpersonated:                "(" + attr(audit.KeyImpersonatedUser) + " != '' OR " + attr(audit.KeyImpersonatedRoles) + " != '')",
-	audit.CondCaused:                      "arrayExists(k -> startsWith(k, 'krateo.audit.cause_ref.'), mapKeys(LogAttributes))",
+	audit.CondCaused:                      "(arrayExists(k -> startsWith(k, 'krateo.audit.cause_ref.'), mapKeys(LogAttributes)) OR " + attr(audit.KeyAction) + " = " + lit(audit.ActionUserDelete) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + ")",
 	audit.CondDenied:                      "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + ")",
 	audit.CondContentWrite:                attr(audit.KeyVerb) + " IN " + inList(audit.ContentWriteVerbs()),
 	audit.CondClientRejected:              "(" + attr(audit.KeyClientRejected) + " != '')",
@@ -39,8 +39,8 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPublicActor:                 "(" + attr(audit.KeyActorClass) + " = " + lit(string(audit.ClassPublic)) + ")",
 	audit.CondCallerKnown:                 "(" + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.CallerUnknownReasons()) + ")",
 	audit.CondCallerOptional:              callerOptionalSQL,
-	audit.CondCallerRequired:              "(" + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.CallerUnknownReasons()) + " AND NOT " + callerOptionalSQL + ")",
-	audit.CondIndividual:                  "(NOT " + repeatedSQL + ")",
+	audit.CondCallerRequired:              "(" + "(" + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.CallerUnknownReasons()) + " AND NOT " + callerOptionalSQL + ")" + " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionAuditGap) + ")",
+	audit.CondIndividual:                  "(NOT " + repeatedSQL + " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionAuditGap) + ")",
 	audit.CondRepeated:                    repeatedSQL,
 	audit.CondAccountNamed:                "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonBadCredentials) + ")",
 	audit.CondPolicyRefused:               "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonPolicyRefused) + ")",
@@ -60,12 +60,14 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondGroupDeleteCounted:          "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupDelete) + " AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeDenied) + ")",
 	audit.CondPhasePresent:                "(" + attr(audit.KeyRecordPhase) + " != '')",
 	audit.CondCompareAction:               "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuditCompare) + ")",
+	audit.CondItemsNothingExecuted:        "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + " OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonDryRunNotExecuted) + ")",
+	audit.CondAuditGap:                    "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuditGap) + ")",
 	audit.CondCampaignDecide:              "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + ")",
-	audit.CondReviewActorMismatch:         "((" + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + " AND " + attr(audit.KeyActorClass) + " != '' AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassController)) + ") OR " + "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewDecidedBy) + " != '' AND " + attr(audit.KeyActorClass) + " != '' AND ((" + attr(audit.KeyReviewDecidedBy) + " = 'person' AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassHuman)) + ") OR (" + attr(audit.KeyReviewDecidedBy) + " IN ('deadline', 'person_unattested') AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassController)) + "))))",
+	audit.CondReviewActorMismatch:         "(" + "((" + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + " AND " + attr(audit.KeyActorClass) + " != '' AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassController)) + ") OR " + "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewDecidedBy) + " != '' AND " + attr(audit.KeyActorClass) + " != '' AND ((" + attr(audit.KeyReviewDecidedBy) + " = 'person' AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassHuman)) + ") OR (" + attr(audit.KeyReviewDecidedBy) + " IN ('deadline', 'person_unattested') AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassController)) + "))))" + " OR " + attr(audit.KeyAction) + " = " + lit(audit.ActionAuditGap) + ")",
 	audit.CondReviewDecidedByPerson:       "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewDecidedBy) + " = 'person')",
 	audit.CondReviewDecidedByNoPerson:     "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewDecidedBy) + " IN ('deadline', 'person_unattested'))",
 	audit.CondReviewSubjectServiceAccount: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewSubjectKind) + " = 'ServiceAccount')",
-	audit.CondPersonNamed:                 "(" + accessPersonRecipientSQL + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.AccessMarkActions()) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewSubjectKind) + " = 'User'))",
+	audit.CondPersonNamed:                 "(" + accessPersonRecipientSQL + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.AccessMarkActions()) + " OR " + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionAccessRequestExpire, audit.ActionUserDelete}) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewSubjectKind) + " = 'User'))",
 	audit.CondReviewPersonUnexpected:      "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewSubjectKind) + " != '' AND ((" + attr(audit.KeyReviewSubjectKind) + " != 'User') OR (" + attr(audit.KeyReviewSubjectKind) + " = 'User' AND " + attr(audit.KeyAffectedUser) + " != '' AND " + attr(audit.KeyReviewSubjectName) + " != '' AND " + attr(audit.KeyAffectedUser) + " != " + attr(audit.KeyReviewSubjectName) + ")))",
 	audit.CondCompareComparable:           "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuditCompare) + " AND " + attr(audit.KeyCompareNotComparableReason) + " = '')",
 	audit.CondRESTActionCalled:            "(" + attr(audit.KeyRESTActionName) + " != '')",
@@ -159,15 +161,35 @@ var conditionSQL = map[audit.Condition]string{
 	// v0.33.0: the right a write to a role binding or a role gave.
 	audit.CondAccessBindingWrite:            accessBindingWriteSQL,
 	audit.CondAccessRoleWrite:               accessRoleWriteSQL,
+	audit.CondAccessWrite:                   "(" + accessBindingWriteSQL + " OR " + accessRoleWriteSQL + " OR " + accountWriteSQL + " OR " + invitationWriteSQL + ")",
+	audit.CondAccountGroupWrite:             accountWriteSQL,
+	audit.CondInvitationWrite:               invitationWriteSQL,
+	audit.CondMembershipOrBaseline:          "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.baseline', 'membership.request', 'membership.withdraw'))",
+	audit.CondMembershipOriginReferenced:    "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.request', 'membership.withdraw') AND " + attr(audit.KeyMembershipOrigin) + " IN ('invitation', 'access_request'))",
+	audit.CondOriginRefNameAllowed:          "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.request', 'membership.withdraw') AND " + attr(audit.KeyMembershipOrigin) + " = 'invitation')",
+	audit.CondBaselineWithGroup:             "(" + attr(audit.KeyAction) + " = 'membership.baseline' AND " + attr(audit.KeyMembershipGroup) + " != '')",
+	audit.CondBaselineWithoutGroup:          "(" + attr(audit.KeyAction) + " = 'membership.baseline' AND " + attr(audit.KeyMembershipGroup) + " = '')",
+	audit.CondGroupNamedAllowed:             "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + " OR " + attr(audit.KeyAction) + " IN ('membership.baseline', 'membership.request', 'membership.withdraw'))",
+	audit.CondGroupCountAllowed:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupDelete) + " OR (" + attr(audit.KeyAction) + " = 'membership.baseline' AND " + attr(audit.KeyMembershipGroup) + " != ''))",
 	audit.CondV33Signal:                     v33SignalSQL,
+	audit.CondV34Signal:                     v34SignalSQL,
+	audit.CondAccountGroupExpected:          "(" + accountWriteSQL + " AND " + v34SignalSQL + ")",
+	audit.CondInvitationExpected:            "(" + invitationWriteSQL + " AND " + v34SignalSQL + ")",
+	audit.CondMembershipOriginExpected:      "((" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave') AND " + v34SignalSQL + ") OR " + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + ")",
+	audit.CondMembershipObjectStep:          "(" + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + ")",
+	audit.CondMembershipOriginAllowed:       "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.request', 'membership.withdraw'))",
+	audit.CondMembershipObjectDirect:        "(" + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + " AND " + attr(audit.KeyMembershipOrigin) + " = 'direct')",
+	audit.CondControllerVerbRefused:         "(" + "(" + attr(audit.KeyRESTActionName) + " != '' OR (" + attr(audit.KeyAction) + " = 'membership.request' AND " + attr(audit.KeyVerb) + " != '' AND " + attr(audit.KeyVerb) + " != 'create') OR (" + attr(audit.KeyAction) + " = 'membership.withdraw' AND " + attr(audit.KeyVerb) + " != '' AND " + attr(audit.KeyVerb) + " != 'delete'))" + " OR " + attr(audit.KeyAction) + " = " + lit(audit.ActionAuditGap) + ")",
+	audit.CondMembershipObjectNamed:         "(" + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + ")",
+	audit.CondMembershipObjectUIDExpected:   "(" + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + " OR (" + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + "))",
+	audit.CondMembershipObjectFailed:        "(" + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + " AND " + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeFailure) + ", " + lit(audit.OutcomeUnknown) + "))",
 	audit.CondAccessBindingExpected:         "(" + accessBindingWriteSQL + " AND " + v33SignalSQL + ")",
 	audit.CondAccessRoleExpected:            "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " OR (" + accessBindingWriteSQL + " AND " + v33SignalSQL + "))",
 	audit.CondAccessRulesExpected:           "(" + accessRoleWriteSQL + " AND " + v33SignalSQL + ")",
-	audit.CondAccessWrite:                   "(" + accessBindingWriteSQL + " OR " + accessRoleWriteSQL + ")",
 	audit.CondAccessRoleAllowed:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " OR " + accessBindingWriteSQL + ")",
 	audit.CondApprovalStepNoneAllowed:       accessBindingWriteSQL,
-	audit.CondAccessBasisNeeded:             "((" + accessBindingWriteSQL + " OR " + accessRoleWriteSQL + ") AND (" + accessAnyKeySQL + "))",
-	audit.CondAccessBasisContradictsOutcome: "((" + attr(audit.KeyAccessBasis) + " = 'result' AND " + attr(audit.KeyOutcome) + " IN " + inList([]string{audit.OutcomeFailure, audit.OutcomeDenied, audit.OutcomeUnknown}) + ") OR (" + attr(audit.KeyAccessBasis) + " = 'requested' AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyDryRun) + " != 'true'))",
+	audit.CondAccessBasisNeeded:             "((" + accessBindingWriteSQL + " OR " + accessRoleWriteSQL + " OR " + accountWriteSQL + " OR " + invitationWriteSQL + ") AND (" + accessAnyKeySQL + "))",
+	audit.CondAccessBasisContradictsOutcome: "((" + attr(audit.KeyAccessBasis) + " = 'result' AND " + attr(audit.KeyOutcome) + " IN " + inList([]string{audit.OutcomeFailure, audit.OutcomeDenied, audit.OutcomeUnknown}) + ") OR (" + attr(audit.KeyAccessBasis) + " = 'requested' AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyDryRun) + " != 'true' AND NOT " + marked("dry_run") + "))",
 	audit.CondAccessCreatedByUpdate:         accessCreatedByUpdateSQL,
 	audit.CondObjectScopeContradicts:        "(" + attr(audit.KeyObjectScope) + " = 'cluster' AND " + attr(audit.KeyNamespace) + " != '' AND NOT (" + attr(audit.KeyObjectAPIGroup) + " = '' AND " + attr(audit.KeyObjectResource) + " = 'namespaces'))",
 	audit.CondAccessBeforeExpected:          "(" + accessBindingWriteSQL + " AND " + attr(audit.KeyVerb) + " IN ('update', 'patch') AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyAccessBasis) + " IN ('result', 'cached') AND NOT " + accessCreatedByUpdateSQL + ")",
@@ -395,10 +417,11 @@ func rulesSQL(w audit.Writer) string {
 		// A summary of repeated attempts names no target (v0.26.0).
 		noTarget += " AND NOT " + repeatedSQL
 	}
+	notGap := " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionAuditGap) // the record of a gap names no target (v0.34.0)
 	if target.Writers[w] != audit.TargetNone {
 		// A writer whose records name no target (v0.27.0) has no target rule.
-		add("no_target", noTarget)
-		add("target_marked_incomplete", strings.Join(none, " AND ")+" AND "+marked(target.Marker))
+		add("no_target", noTarget+notGap)
+		add("target_marked_incomplete", strings.Join(none, " AND ")+" AND "+marked(target.Marker)+notGap)
 	}
 	if target.Writers[w] == audit.TargetExactlyOne {
 		add("two_targets", strings.Join(pairs, " OR "))
@@ -470,6 +493,10 @@ func rulesSQL(w audit.Writer) string {
 		}
 	}
 	add("not_in_schema", "arrayExists(k -> NOT has("+lits(allKeys)+", k), mapKeys(LogAttributes))")
+	if w == audit.WriterController {
+		// The origin of membership.request and membership.withdraw is never excused by a mark.
+		add("membership_object_origin_marked", attr(audit.KeyAction)+" IN "+inList(audit.MembershipObjectActions())+" AND "+marked("membership_origin"))
+	}
 	add("value_too_long", valueTooLongSQL())
 	if len(notForWriter) > 0 {
 		add("not_for_writer", "arrayExists(k -> has("+lits(notForWriter)+", k), mapKeys(LogAttributes))")
@@ -662,6 +689,18 @@ func pamNullDigestSQL() string {
 	return "(" + attr(audit.KeyContentSHA256) + " IN " + inList(audit.NullSHA256()) + " AND (" + strings.Join(counts, " OR ") + "))"
 }
 
+// signalSQL is a signal condition: one of the keys is stored, or one of the markers is named.
+func signalSQL(keys, markers []string) string {
+	var parts []string
+	for _, k := range keys {
+		parts = append(parts, attr(k)+" != ''")
+	}
+	for _, m := range markers {
+		parts = append(parts, marked(m))
+	}
+	return "(" + strings.Join(parts, " OR ") + ")"
+}
+
 // v0.33.0: pieces of the conditions of role bindings and roles. Lists are
 // stored as their JSON text and ints as text.
 var (
@@ -669,14 +708,20 @@ var (
 		attr(audit.KeyObjectResource) + " IN ('rolebindings', 'clusterrolebindings') AND " + attr(audit.KeyVerb) + " IN ('create', 'update', 'patch', 'delete', 'deletecollection'))"
 	accessRoleWriteSQL = "(" + attr(audit.KeyObjectAPIGroup) + " = 'rbac.authorization.k8s.io' AND " +
 		attr(audit.KeyObjectResource) + " IN ('roles', 'clusterroles') AND " + attr(audit.KeyVerb) + " IN ('create', 'update', 'patch', 'delete', 'deletecollection'))"
-	v33SignalSQL = "(" + attr(audit.KeyAccessRecipients) + " != '' OR " + attr(audit.KeyAccessRecipientsCount) + " != '' OR " + attr(audit.KeyAccessRecipientsBefore) + " != '' OR " +
+	accountWriteSQL    = "(" + attr(audit.KeyObjectAPIGroup) + " = 'basic.authn.krateo.io' AND " + attr(audit.KeyObjectResource) + " = 'users' AND " + attr(audit.KeyVerb) + " IN ('create', 'update', 'patch', 'delete', 'deletecollection'))"
+	invitationWriteSQL = "(" + attr(audit.KeyObjectAPIGroup) + " = 'identity.krateo.io' AND " + attr(audit.KeyObjectResource) + " = 'accountinvitations' AND " + attr(audit.KeyVerb) + " = 'create')"
+	v33SignalSQL       = "(" + attr(audit.KeyAccessRecipients) + " != '' OR " + attr(audit.KeyAccessRecipientsCount) + " != '' OR " + attr(audit.KeyAccessRecipientsBefore) + " != '' OR " +
 		attr(audit.KeyAccessRecipientsBeforeCount) + " != '' OR " + attr(audit.KeyAccessBasis) + " != '' OR " + attr(audit.KeyAccessRulesAdded) + " != '' OR " + attr(audit.KeyAccessRulesRemoved) + " != '' OR " +
 		attr(audit.KeyAccessRulesAddedCount) + " != '' OR " + attr(audit.KeyAccessRulesRemovedCount) + " != '' OR " + attr(audit.KeyAccessRuleNamesChanged) + " != '' OR " + attr(audit.KeyApprovalState) + " != '' OR " +
 		attr(audit.KeyAuthenticationTime) + " != '' OR " + attr(audit.KeyAuthenticationStepUp) + " != '' OR " + marked("access_role") + " OR " + marked("access_recipients") + " OR " + marked("access_recipients_before") +
 		" OR " + marked("access_rules_added") + " OR " + marked("access_rules_removed") + " OR " + marked("access_list_entry") + " OR " + marked("authentication_methods") + " OR " + marked(audit.MarkerValueLength) + " OR " + marked(audit.MarkerSourceIPsCut) + " OR " + marked(audit.MarkerValueLeftOut) + " OR " + marked(audit.MarkerRolesCut) + " OR " + marked(audit.MarkerNameCut) + ")"
+	v34SignalSQL = signalSQL([]string{audit.KeyAccountGroups, audit.KeyAccountGroupsCount, audit.KeyAccountGroupsBefore, audit.KeyAccountGroupsBeforeCount,
+		audit.KeyInvitationGroups, audit.KeyInvitationGroupsCount, audit.KeyMembershipOrigin, audit.KeyMembershipOriginRefAPIGroup, audit.KeyMembershipOriginRefResource,
+		audit.KeyMembershipOriginRefUID, audit.KeyMembershipOriginRefNamespace, audit.KeyMembershipOriginRefName, audit.KeyBaselineGroups, audit.KeyHelmHook},
+		[]string{"account_groups", "invitation_groups", "membership_origin", "acted_by_name", audit.MarkerUserAgentCut})
 	accessCreatedByUpdateSQL = "(" + accessBindingWriteSQL + " AND " + attr(audit.KeyVerb) + " IN ('update', 'patch') AND " + attr(audit.KeyHTTPStatusCode) + " = '201')"
 	accessAnyKeySQL          = attr(audit.KeyAccessRoleKind) + " != '' OR " + attr(audit.KeyAccessRoleName) + " != '' OR " + attr(audit.KeyAccessRecipients) + " != '' OR " +
-		attr(audit.KeyAccessRecipientsBefore) + " != '' OR " + attr(audit.KeyAccessRulesAdded) + " != '' OR " + attr(audit.KeyAccessRulesRemoved) + " != ''"
+		attr(audit.KeyAccessRecipientsBefore) + " != '' OR " + attr(audit.KeyAccessRulesAdded) + " != '' OR " + attr(audit.KeyAccessRulesRemoved) + " != ''" + " OR " + attr(audit.KeyAccountGroups) + " != '' OR " + attr(audit.KeyAccountGroupsBefore) + " != '' OR " + attr(audit.KeyInvitationGroups) + " != ''"
 	// One recipient, and it is `User/<name>` with a name that does not start with system:.
 	accessPersonRecipientSQL = "(" + attr(audit.KeyAccessRecipientsCount) + " = '1' AND match(" + attr(audit.KeyAccessRecipients) + ", " + reLit(`^\["User/`) + ") AND NOT match(" +
 		attr(audit.KeyAccessRecipients) + ", " + reLit(`^\["User/system:`) + ") AND NOT match(" + attr(audit.KeyAccessRecipients) + ", " + reLit(`","`) + "))"

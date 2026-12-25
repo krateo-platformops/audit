@@ -93,6 +93,13 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	"krateo.audit.access.recipients_before_count", "krateo.audit.access.basis", "krateo.audit.access.rules_added", "krateo.audit.access.rules_removed",
 	"krateo.audit.access.rules_added_count", "krateo.audit.access.rules_removed_count", "krateo.audit.access.rule_names_changed",
 	"krateo.audit.authentication.time", "krateo.audit.authentication.step_up", "krateo.audit.approval.state",
+	// v0.34.0: where a membership came from, the baseline, local accounts' groups, an invitation's groups, the helm hook.
+	"krateo.audit.membership.origin", "krateo.audit.membership.origin_ref.api_group", "krateo.audit.membership.origin_ref.resource",
+	"krateo.audit.membership.origin_ref.uid", "krateo.audit.membership.origin_ref.namespace", "krateo.audit.membership.origin_ref.name",
+	"krateo.audit.baseline.groups", "krateo.audit.helm_hook", "krateo.audit.account.groups", "krateo.audit.account.groups_count",
+	"krateo.audit.account.groups_before", "krateo.audit.account.groups_before_count", "krateo.audit.invitation.groups", "krateo.audit.invitation.groups_count",
+	// v0.34.0: the record of what could not be sent.
+	"krateo.audit.items", "krateo.audit.gap.count", "krateo.audit.gap.first_unix_nano", "krateo.audit.gap.last_unix_nano", "krateo.audit.gap.reason",
 	// v0.33.0-rc.2: how many groups a person has, written only where the list was cut.
 	"krateo.audit.user.roles_count", "krateo.audit.impersonated_user.roles_count", "krateo.audit.left_out_bytes",
 	// v0.32.0: a recording kept in pieces, the replay's check, the source of a step's time and the steps of a grant.
@@ -106,7 +113,8 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 func diffUsesNewAction(action string) bool {
 	return action == "grant.exchange" || action == "token.exchange" ||
 		action == "idp.account.provider_linked" || action == "idp.account.provider_unlinked" || action == "idp.account.created" || action == "authn.logout" || action == "authn.username.lookup" || // v0.31.0: new actions, written out so the file compiles against older tags
-		action == "pam.replay.list" || action == "grant.request" || action == "grant.approve" || action == "grant.deny" || action == "grant.revoke" || action == "grant.expire" // v0.32.0
+		action == "pam.replay.list" || action == "grant.request" || action == "grant.approve" || action == "grant.deny" || action == "grant.revoke" || action == "grant.expire" || // v0.32.0
+		action == "membership.baseline" || action == "crm.newsletter_subscribe" || action == "accessrequest.expire" || action == "user.delete" || action == "membership.request" || action == "membership.withdraw" // v0.34.0
 }
 
 // diffNonCanonicalPath reports whether a path has an empty segment, a `.` or
@@ -261,9 +269,33 @@ func shortDigest(parts ...string) string {
 // request writer); for the five writers and a writer-less Emitter, what Emit
 // writes for an Event. mutate, when set, rewrites each attribute record
 // before it is judged (the control of TestDifferential_DetectsAChange).
+// diffLast is, per check configuration, what the library says about each record of the last corpus
+// (the record's index, its action, Check's answer and the markers), so that a failing comparison
+// can say which records differ: the old answer exists only as a hash.
+var diffLast = map[string][]string{}
+
+// diffReport says, for the first five records where got differs from want (digests of 8 characters
+// each), what the library says now.
+func diffReport(t *testing.T, k, want, got string) {
+	t.Helper()
+	shown := 0
+	for i := 0; i+8 <= len(want) && i+8 <= len(got) && shown < 5; i += 8 {
+		if want[i:i+8] == got[i:i+8] || got[i:i+8] == diffLongEntryMark {
+			continue
+		}
+		shown++
+		if lines := diffLast[k]; i/8 < len(lines) {
+			t.Logf("%s differs at %s", k, lines[i/8])
+		} else {
+			t.Logf("%s differs at record %d", k, i/8)
+		}
+	}
+}
+
 func diffCorpus(t *testing.T, records, events int, mutate func([]attribute.KeyValue) []attribute.KeyValue) map[string]string {
 	t.Helper()
 	out := map[string]string{}
+	clear(diffLast)
 	rnd := rand.New(rand.NewSource(2020))
 	writers := []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM}
 	for _, w := range writers {
@@ -281,7 +313,16 @@ func diffCorpus(t *testing.T, records, events int, mutate func([]attribute.KeyVa
 			for _, v := range Check(w, attrs) {
 				vs = append(vs, v.Key+":"+string(v.Reason))
 			}
-			b.WriteString(shortDigest(strings.Join(vs, ","), strings.Join(RequiredKeys(w, attrs), ","), strings.Join(missingMarkers([]Writer{w}, attrs), ",")))
+			markers := missingMarkers([]Writer{w}, attrs)
+			b.WriteString(shortDigest(strings.Join(vs, ","), strings.Join(RequiredKeys(w, attrs), ","), strings.Join(markers, ",")))
+			action := ""
+			for _, kv := range attrs {
+				if string(kv.Key) == KeyAction {
+					action = kv.Value.Emit()
+				}
+			}
+			diffLast["check/"+string(w)] = append(diffLast["check/"+string(w)],
+				fmt.Sprintf("record %d, action %q: Check %v, markers %v", i, action, vs, markers))
 		}
 		out["check/"+string(w)] = b.String()
 	}

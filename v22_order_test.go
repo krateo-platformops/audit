@@ -6,9 +6,12 @@ import (
 	"maps"
 	"math/rand"
 	"os"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -60,22 +63,27 @@ func TestEmitPAM_TheOmitRuleDoesNotDependOnTheOrderOfTheAttributes(t *testing.T)
 	}
 	audit.ResetFixedPointCycles()
 	ctx := emitCtx(t)
-	shown := 0
-	for i, ev := range events {
+	var shown atomic.Int64
+	// The events are independent (the library's counters are atomic), so the work is shared among
+	// the machine's CPUs; every event shuffles with a generator of its own, so the result does not
+	// depend on which worker takes it.
+	parallelEach(len(events), func(i int) {
+		ev := events[i]
+		pr := rand.New(rand.NewSource(int64(i) + 1000))
 		wantKept, wantRefused := strictOutcome(ctx, ev, func([]attribute.KeyValue) {})
 		for p := 0; p < 6; p++ {
-			gotKept, gotRefused := strictOutcome(ctx, ev, func(a []attribute.KeyValue) { r.Shuffle(len(a), func(x, y int) { a[x], a[y] = a[y], a[x] }) })
+			gotKept, gotRefused := strictOutcome(ctx, ev, func(a []attribute.KeyValue) { pr.Shuffle(len(a), func(x, y int) { a[x], a[y] = a[y], a[x] }) })
 			if !slices.Equal(wantKept, gotKept) || !slices.Equal(wantRefused, gotRefused) {
-				if shown++; shown <= 5 {
+				if shown.Add(1) <= 5 {
 					t.Errorf("%s: the result depends on the order of the attributes\n kept    %v\n refused %v\n versus\n kept    %v\n refused %v", names[i], wantKept, wantRefused, gotKept, gotRefused)
 				}
 				break
 			}
 		}
-	}
-	t.Logf("ORDER events=%d permutations_each=6 differing=%d fixed_point_cycles=%d", len(events), shown, audit.FixedPointCycles())
-	if shown > 0 {
-		t.Errorf("%d events gave a different result under a different attribute order", shown)
+	})
+	t.Logf("ORDER events=%d permutations_each=6 differing=%d fixed_point_cycles=%d", len(events), shown.Load(), audit.FixedPointCycles())
+	if shown.Load() > 0 {
+		t.Errorf("%d events gave a different result under a different attribute order", shown.Load())
 	}
 }
 
@@ -89,4 +97,25 @@ func strictOutcome(ctx context.Context, ev audit.Event, order func([]attribute.K
 	sort.Strings(kept)
 	sort.Strings(refused)
 	return kept, refused
+}
+
+// parallelEach calls f(0) ... f(n-1) on as many goroutines as the machine has CPUs and waits for
+// them. f must be safe to call concurrently.
+func parallelEach(n int, f func(i int)) {
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for w := 0; w < runtime.GOMAXPROCS(0); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= n {
+					return
+				}
+				f(i)
+			}
+		}()
+	}
+	wg.Wait()
 }

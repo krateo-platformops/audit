@@ -46,13 +46,19 @@ var notAllowedActions = []string{
 	"helm.install", "helm.upgrade", "helm.reconcile", "helm.rollback", "helm.uninstall",
 	"campaign.decide", "access.mark.set", "access.mark.remove",
 	"rbac.apply", "rbac.delete", "secret.apply", "authn.mapping.apply", "composition.mirror", "composition.hub.delete", "composition.migrate",
-	"authn.username.check", "authn.username.lookup", "authn.logout", "audit.compare",
+	"authn.username.check", "authn.username.lookup", "authn.logout", "audit.compare", "audit.gap",
 }
 
 // notAllowedConstants are the Action constants of the package.
 var notAllowedConstants = []string{
 	ActionCRMRequestCopy,
+	ActionMembershipBaseline,
+	ActionAccessRequestExpire,
+	ActionUserDelete,
+	ActionMembershipRequest,
+	ActionMembershipWithdraw,
 	ActionCRMOutcomeUpdate,
+	ActionCRMNewsletterSubscribe,
 	ActionAccessRequestCRMCleanup,
 	ActionGrantRequest,
 	ActionGrantApprove,
