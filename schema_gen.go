@@ -833,6 +833,32 @@ const (
 	// that a batch refused before its first write is one record and not one per
 	// item. Never written for a write that was executed; absent means one item.
 	KeyItems = "krateo.audit.items"
+	// KeyConsentKind is "krateo.audit.consent.kind". What the person consented to
+	// (v0.35.0), from a closed list: newsletter. The controller writer's, together
+	// with krateo.audit.consent.text_version and krateo.audit.consent.given_at:
+	// all three or none. Required on consent.record, optional on every other
+	// action of the controller (a consent.withdraw, or the record of a write to a
+	// CRM that also records a consent), and no mark excuses it: one or two of the
+	// three present means the others are missing. Not allowed on any other writer.
+	// A later release may add a value to the list.
+	KeyConsentKind = "krateo.audit.consent.kind"
+	// KeyConsentTextVersion is "krateo.audit.consent.text_version". The version of
+	// the text the consent was given to (v0.35.0): an id of 1 to 64 characters of
+	// `[A-Za-z0-9._-]` starting with a letter or a digit, optionally followed by a
+	// slash and 1 to 31 of `[A-Za-z0-9-]` (for example `2026-12/it`), 96
+	// characters at most. A value that does not fit is a bad value, never cut:
+	// Emit leaves it out and Check reports the key as missing. The rules of
+	// krateo.audit.consent.kind are its rules.
+	KeyConsentTextVersion = "krateo.audit.consent.text_version"
+	// KeyConsentGivenAt is "krateo.audit.consent.given_at". When the person gave
+	// the consent (v0.35.0), RFC 3339 in UTC (offset Z). On consent.withdraw it is
+	// the time of the consent that is withdrawn; the time of the record itself is
+	// the time of the withdrawal. Not later than the time of the record itself:
+	// Emit leaves a later time out and Check reports the key as missing where it
+	// is required. Check sees the attributes only, not the time of the record, so
+	// a reader that has both compares them. The rules of krateo.audit.consent.kind
+	// are its rules.
+	KeyConsentGivenAt = "krateo.audit.consent.given_at"
 	// KeyGapCount is "krateo.audit.gap.count". How many records could not be sent,
 	// for the reason in krateo.audit.gap.reason, between
 	// krateo.audit.gap.first_unix_nano and krateo.audit.gap.last_unix_nano
@@ -1349,9 +1375,17 @@ const (
 	// this is the person the program carries the step out for, so it is read from
 	// the object and says nothing alone: krateo.audit.acted_by.source says whether
 	// anybody verified it. Required on grant.request, grant.approve and
-	// grant.deny, optional on grant.revoke (absent when the program revoked it
-	// itself) and on the controller's other actions, refused on grant.expire
-	// (nobody did that step). The controller's only.
+	// grant.deny, optional on the controller's other actions, refused on
+	// grant.expire (nobody did that step: the time of the grant ran out). On the
+	// three steps a person did, a name that is not known is named in
+	// krateo.audit.incomplete (marker acted_by_name, v0.35.0) and the key is
+	// absent, with krateo.audit.acted_by.source: the step stays visible as one
+	// without a named person. On grant.revoke (somebody took the grant away) the
+	// same: a revoke with a name has it, a revoke whose name is not known has the
+	// marker, and a revoke the program did itself has neither the name nor the
+	// marker. The name and the marker together on a step a person did, or on a
+	// revoke, are a finding; the marker on grant.expire is refused. The
+	// controller's only.
 	KeyActedByName = "krateo.audit.acted_by.name"
 	// KeyActedBySource is "krateo.audit.acted_by.source". How far
 	// krateo.audit.acted_by.name can be trusted (v0.32.0). admission: an admission
@@ -2024,6 +2058,17 @@ const (
 	// the id's origin, accepts and mints (audit#32): its minted ids, a trace id, a
 	// UUID all fit.
 	FormatSessionID = "session_id"
+	// FormatConsentTextVersion is the format "consent_text_version": An id of 1 to
+	// 64 characters of `[A-Za-z0-9._-]` that starts with a letter or a digit, and
+	// optionally a slash and 1 to 31 of `[A-Za-z0-9-]` (for example `2026-12/it`:
+	// one text per language), so 96 characters at most and no space: the version
+	// of a text a person agreed to. A value that does not fit is refused as a bad
+	// value, never cut.
+	FormatConsentTextVersion = "consent_text_version"
+	// FormatRFC3339UTC is the format "rfc3339_utc": A time in RFC 3339 written in
+	// UTC, with the offset `Z` (for example `2026-12-25T10:00:00Z`; fractions of a
+	// second are allowed).
+	FormatRFC3339UTC = "rfc3339_utc"
 	// FormatUUIDRFC4122 is the format "uuid_rfc4122": a lowercase UUID of RFC
 	// 4122's variant and of version 1 to 8 (8-4-4-4-12 hex digits): the nil UUID,
 	// and any value that is not one a generator minted, are refused (v0.19.0:
@@ -2200,7 +2245,7 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatISODay, FormatPolicyCode, FormatAuthenticationMethod, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatIPAddressOrNetwork, FormatUpperToken, FormatErrorCode, FormatRealmName, FormatResourcePath, FormatFieldName, FormatRequiredAction, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatAccessRecipient, FormatAccessPermission, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatConsentTextVersion, FormatRFC3339UTC, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatISODay, FormatPolicyCode, FormatAuthenticationMethod, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatIPAddressOrNetwork, FormatUpperToken, FormatErrorCode, FormatRealmName, FormatResourcePath, FormatFieldName, FormatRequiredAction, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatAccessRecipient, FormatAccessPermission, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
@@ -2209,6 +2254,7 @@ var formatPatterns = map[string]*regexp.Regexp{
 	FormatUUID:                 regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
 	FormatOpaqueID:             regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$"),
 	FormatSessionID:            regexp.MustCompile("^[A-Za-z0-9._-]{1,128}$"),
+	FormatConsentTextVersion:   regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9-]{1,31})?$"),
 	FormatUUIDRFC4122:          regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"),
 	FormatPAMObjectKey:         regexp.MustCompile("^sessions/(?:(?:0{3}[1-9]|0{2}[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})/(?:(?:0[13578]|1[02])/(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)/(?:0[1-9]|[12][0-9]|30)|02/(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:0[48]|[2468][048]|[13579][26])00)/02/29)/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?:\\.(?:cast|pfwd)|/)$"),
 	FormatK8sObjectName:        regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9.]{0,251}[a-z0-9])$"),
@@ -2260,6 +2306,19 @@ func ValidOpaqueID(s string) bool { return ValidFormat(FormatOpaqueID, s) }
 // log line. The shape snowplow, the id's origin, accepts and mints (audit#32):
 // its minted ids, a trace id, a UUID all fit.
 func ValidSessionID(s string) bool { return ValidFormat(FormatSessionID, s) }
+
+// ValidConsentTextVersion reports whether s is of format consent_text_version, as Check enforces it:
+// An id of 1 to 64 characters of `[A-Za-z0-9._-]` that starts with a letter or
+// a digit, and optionally a slash and 1 to 31 of `[A-Za-z0-9-]` (for example
+// `2026-12/it`: one text per language), so 96 characters at most and no space:
+// the version of a text a person agreed to. A value that does not fit is
+// refused as a bad value, never cut.
+func ValidConsentTextVersion(s string) bool { return ValidFormat(FormatConsentTextVersion, s) }
+
+// ValidRFC3339UTC reports whether s is of format rfc3339_utc, as Check enforces it:
+// A time in RFC 3339 written in UTC, with the offset `Z` (for example
+// `2026-12-25T10:00:00Z`; fractions of a second are allowed).
+func ValidRFC3339UTC(s string) bool { return ValidFormat(FormatRFC3339UTC, s) }
 
 // ValidUUIDRFC4122 reports whether s is of format uuid_rfc4122, as Check enforces it:
 // a lowercase UUID of RFC 4122's variant and of version 1 to 8 (8-4-4-4-12 hex
@@ -2481,6 +2540,8 @@ var formatValidators = map[string]func(string) bool{
 	FormatUUID:                 ValidUUID,
 	FormatOpaqueID:             ValidOpaqueID,
 	FormatSessionID:            ValidSessionID,
+	FormatConsentTextVersion:   ValidConsentTextVersion,
+	FormatRFC3339UTC:           ValidRFC3339UTC,
 	FormatUUIDRFC4122:          ValidUUIDRFC4122,
 	FormatPAMObjectKey:         ValidPAMObjectKey,
 	FormatK8sObjectName:        ValidK8sObjectName,
@@ -2890,6 +2951,11 @@ const (
 	// v0.34.0. krateo.audit.membership.origin is required of it (or marked
 	// membership_origin). An earlier record stays valid.
 	CondMembershipOriginExpected Condition = "membership_origin_expected"
+	// CondConsentExpected: krateo.action is consent.record, or any of the keys
+	// krateo.audit.consent.kind, text_version and given_at is present with a value
+	// (v0.35.0): then all three are required, since they are always all written or
+	// none.
+	CondConsentExpected Condition = "consent_expected"
 	// CondMembershipObjectStep: krateo.action is membership.request or
 	// membership.withdraw (v0.34.0): the controller created or deleted the
 	// GroupMembership object, after an invitation or an approved access request.
@@ -3207,8 +3273,14 @@ const (
 	// out and nobody did the step.
 	CondGrantExpire Condition = "grant_expire"
 	// CondGrantPersonStep: krateo.action is grant.request, grant.approve or
-	// grant.deny: a step a person did, so krateo.audit.acted_by.name is required.
+	// grant.deny: a step a person did, so krateo.audit.acted_by.name is required,
+	// or marked acted_by_name (v0.35.0) when the name is not known.
 	CondGrantPersonStep Condition = "grant_person_step"
+	// CondActedByExpected: grant_person_step, or krateo.action is grant.revoke and
+	// the marker acted_by_name is in krateo.audit.incomplete (v0.35.0): the record
+	// is of a step that has a person, or says that the person is not known;
+	// krateo.audit.acted_by.name is required, or marked.
+	CondActedByExpected Condition = "acted_by_expected"
 	// CondActedByNamed: krateo.audit.acted_by.name is present.
 	CondActedByNamed Condition = "acted_by_named"
 	// CondGrantTimesAllowed: krateo.action is grant.approve, grant.revoke or
@@ -3431,9 +3503,9 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM, WriterIdentityProvider}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondCompareAction, CondAuditGap, CondItemsNothingExecuted, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondReviewDecidedByPerson, CondReviewDecidedByNoPerson, CondPersonNamed, CondReviewPersonUnexpected, CondAccessBindingWrite, CondAccessRoleWrite, CondAccessWrite, CondAccessRoleAllowed, CondAccessBasisNeeded, CondAccessBasisContradictsOutcome, CondObjectScopeContradicts, CondAccessCreatedByUpdate, CondAccessBeforeExpected, CondAccessPersonRecipient, CondAccessRecipientsCountMismatch, CondApprovalStepNoneAllowed, CondAffectedUserRequired, CondMembershipOrBaseline, CondMembershipOriginReferenced, CondOriginRefNameAllowed, CondBaselineWithGroup, CondBaselineWithoutGroup, CondGroupNamedAllowed, CondGroupCountAllowed, CondAccountGroupWrite, CondInvitationWrite, CondV33Signal, CondV34Signal, CondAccessBindingExpected, CondAccessRoleExpected, CondAccessRulesExpected, CondAccountGroupExpected, CondInvitationExpected, CondMembershipOriginExpected, CondMembershipObjectStep, CondMembershipOriginAllowed, CondMembershipObjectDirect, CondControllerVerbRefused, CondMembershipObjectNamed, CondMembershipObjectUIDExpected, CondMembershipObjectFailed, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPLinkActions, CondIDPSessionLinkActions, CondIDPSessionActions, CondIDPSessionHashNull, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProviderLinkSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondLookupSucceeded, CondAffectedClaimAllowed, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionRemovalSucceeded, CondLogoutSucceeded, CondLogoutActorNotHuman, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMAuthorisedByGrant, CondPAMReplayListing, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondGrantExpire, CondGrantPersonStep, CondActedByNamed, CondGrantTimesAllowed, CondGrantTimesRequired, CondGrantTimesUnpaired, CondGrantTargetWithoutScope, CondGrantObjectMismatch, CondGrantRequestIDMismatch, CondGrantPhaseMismatch, CondGrantStep, CondPAMReplayAnswered, CondPAMReplayPerson, CondPAMReplayOwnSession, CondPAMCheckContradictsOutcome, CondPAMCheckGiven, CondPAMNullGivenHead, CondPAMStatusExpected, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMCapturePartial, CondPAMCaptureReasoned, CondPAMNotStartedPartial, CondPAMNullHead, CondPAMKeyContradictsPieces, CondPAMInPieces, CondPAMWholeStored, CondPAMObjectStored, CondPAMPiecesAllowed, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondCompareAction, CondAuditGap, CondItemsNothingExecuted, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondReviewDecidedByPerson, CondReviewDecidedByNoPerson, CondPersonNamed, CondReviewPersonUnexpected, CondAccessBindingWrite, CondAccessRoleWrite, CondAccessWrite, CondAccessRoleAllowed, CondAccessBasisNeeded, CondAccessBasisContradictsOutcome, CondObjectScopeContradicts, CondAccessCreatedByUpdate, CondAccessBeforeExpected, CondAccessPersonRecipient, CondAccessRecipientsCountMismatch, CondApprovalStepNoneAllowed, CondAffectedUserRequired, CondMembershipOrBaseline, CondMembershipOriginReferenced, CondOriginRefNameAllowed, CondBaselineWithGroup, CondBaselineWithoutGroup, CondGroupNamedAllowed, CondGroupCountAllowed, CondAccountGroupWrite, CondInvitationWrite, CondV33Signal, CondV34Signal, CondAccessBindingExpected, CondAccessRoleExpected, CondAccessRulesExpected, CondAccountGroupExpected, CondInvitationExpected, CondMembershipOriginExpected, CondConsentExpected, CondMembershipObjectStep, CondMembershipOriginAllowed, CondMembershipObjectDirect, CondControllerVerbRefused, CondMembershipObjectNamed, CondMembershipObjectUIDExpected, CondMembershipObjectFailed, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPLinkActions, CondIDPSessionLinkActions, CondIDPSessionActions, CondIDPSessionHashNull, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProviderLinkSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondLookupSucceeded, CondAffectedClaimAllowed, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionRemovalSucceeded, CondLogoutSucceeded, CondLogoutActorNotHuman, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMAuthorisedByGrant, CondPAMReplayListing, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondGrantExpire, CondGrantPersonStep, CondActedByExpected, CondActedByNamed, CondGrantTimesAllowed, CondGrantTimesRequired, CondGrantTimesUnpaired, CondGrantTargetWithoutScope, CondGrantObjectMismatch, CondGrantRequestIDMismatch, CondGrantPhaseMismatch, CondGrantStep, CondPAMReplayAnswered, CondPAMReplayPerson, CondPAMReplayOwnSession, CondPAMCheckContradictsOutcome, CondPAMCheckGiven, CondPAMNullGivenHead, CondPAMStatusExpected, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMCapturePartial, CondPAMCaptureReasoned, CondPAMNotStartedPartial, CondPAMNullHead, CondPAMKeyContradictsPieces, CondPAMInPieces, CondPAMWholeStored, CondPAMObjectStored, CondPAMPiecesAllowed, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
-var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "dry_run", "authentication_methods", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "access_role", "membership_origin", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", "account_groups", "invitation_groups", "stream_id", "grant_id", "content_object_key", "content_hash", "content_head_hash", "grant_scope_name", "refused_value", "writer", "value_length", "value_left_out", "roles_cut", "name_cut", "source_ips_cut", "user_agent_cut", "acted_by_name", "access_list_entry", "target"}
+var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "dry_run", "authentication_methods", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "access_role", "membership_origin", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", "account_groups", "invitation_groups", "stream_id", "grant_id", "content_object_key", "content_hash", "content_head_hash", "acted_by_name", "grant_scope_name", "refused_value", "writer", "value_length", "value_left_out", "roles_cut", "name_cut", "source_ips_cut", "user_agent_cut", "access_list_entry", "target"}
 
 var schemaTarget = TargetRule{
 	Marker: "target",
@@ -3522,7 +3594,6 @@ var schemaMarkerWriters = map[string][]Writer{
 	"grant_scope_name":    {WriterController},
 	"refused_value":       {WriterPAM, WriterIdentityProvider},
 	"writer":              {WriterPAM},
-	"acted_by_name":       {WriterController},
 	"access_list_entry":   {WriterRequest, WriterController},
 }
 
@@ -6316,6 +6387,93 @@ var schemaKeys = []KeySpec{
 		},
 	},
 	{
+		Name:           KeyConsentKind,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"newsletter"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "What the person consented to (v0.35.0), from a closed list: newsletter. The controller writer's, together with krateo.audit.consent.text_version and krateo.audit.consent.given_at: all three or none. Required on consent.record, optional on every other action of the controller (a consent.withdraw, or the record of a write to a CRM that also records a consent), and no mark excuses it: one or two of the three present means the others are missing. Not allowed on any other writer. A later release may add a value to the list.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the action is consent.record, or one of the three consent keys is present with a value (all three or none)", Check: CondConsentExpected},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyConsentTextVersion,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "consent_text_version",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "The version of the text the consent was given to (v0.35.0): an id of 1 to 64 characters of `[A-Za-z0-9._-]` starting with a letter or a digit, optionally followed by a slash and 1 to 31 of `[A-Za-z0-9-]` (for example `2026-12/it`), 96 characters at most. A value that does not fit is a bad value, never cut: Emit leaves it out and Check reports the key as missing. The rules of krateo.audit.consent.kind are its rules.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the action is consent.record, or one of the three consent keys is present with a value (all three or none)", Check: CondConsentExpected},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyConsentGivenAt,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "rfc3339_utc",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "When the person gave the consent (v0.35.0), RFC 3339 in UTC (offset Z). On consent.withdraw it is the time of the consent that is withdrawn; the time of the record itself is the time of the withdrawal. Not later than the time of the record itself: Emit leaves a later time out and Check reports the key as missing where it is required. Check sees the attributes only, not the time of the record, so a reader that has both compares them. The rules of krateo.audit.consent.kind are its rules.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the action is consent.record, or one of the three consent keys is present with a value (all three or none)", Check: CondConsentExpected},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
 		Name:           KeyGapCount,
 		Type:           TypeInt,
 		Semconv:        "none",
@@ -8380,7 +8538,7 @@ var schemaKeys = []KeySpec{
 		Semconv:        "none",
 		Values:         nil,
 		Format:         "printable_text",
-		Marker:         "",
+		Marker:         "acted_by_name",
 		Identity:       false,
 		Asserted:       false,
 		ReplacedBy:     "",
@@ -8393,12 +8551,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The person who did the step (v0.32.0): the requester, the approver, the one who denied, the one who revoked. The actor of the record is the controller's own service account; this is the person the program carries the step out for, so it is read from the object and says nothing alone: krateo.audit.acted_by.source says whether anybody verified it. Required on grant.request, grant.approve and grant.deny, optional on grant.revoke (absent when the program revoked it itself) and on the controller's other actions, refused on grant.expire (nobody did that step). The controller's only.",
+		Description:    "The person who did the step (v0.32.0): the requester, the approver, the one who denied, the one who revoked. The actor of the record is the controller's own service account; this is the person the program carries the step out for, so it is read from the object and says nothing alone: krateo.audit.acted_by.source says whether anybody verified it. Required on grant.request, grant.approve and grant.deny, optional on the controller's other actions, refused on grant.expire (nobody did that step: the time of the grant ran out). On the three steps a person did, a name that is not known is named in krateo.audit.incomplete (marker acted_by_name, v0.35.0) and the key is absent, with krateo.audit.acted_by.source: the step stays visible as one without a named person. On grant.revoke (somebody took the grant away) the same: a revoke with a name has it, a revoke whose name is not known has the marker, and a revoke the program did itself has neither the name nor the marker. The name and the marker together on a step a person did, or on a revoke, are a finding; the marker on grant.expire is refused. The controller's only.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
-			WriterController:       {Level: LevelConditional, When: "the action is grant.request, grant.approve or grant.deny (required); optional on the controller's other actions except grant.expire", Check: CondGrantPersonStep},
+			WriterController:       {Level: LevelConditional, When: "the action is grant.request, grant.approve or grant.deny (required, or marked acted_by_name), or grant.revoke marked acted_by_name; optional on the controller's other actions except grant.expire", Check: CondActedByExpected, Markable: true},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},

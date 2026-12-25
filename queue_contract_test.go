@@ -46,7 +46,7 @@ func TestQueue_TheWordingOfTheAlertContractIsPinned(t *testing.T) {
 	} {
 		exp := &qExporter{before: func(int, []int64) error { return &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED} }}
 		q := NewQueue(exp, WithQueueBackoff(time.Millisecond, 5*time.Millisecond), WithQueueWait(time.Millisecond),
-			WithQueueMeterProvider(mp), WithQueueLogger(c.lg))
+			WithQueueMeterProvider(mp), WithQueueStateLog(false), WithQueueLogger(c.lg))
 		lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(q))
 		for n := 0; n < 5; n++ {
 			lp.Logger("t").Emit(context.Background(), qRecord(n, 10))

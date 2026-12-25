@@ -34,7 +34,7 @@ component ──Emit(ctx, Event)──▶ OTel Logs SDK ──OTLP──▶ node
                                                                │
                                                                ▼
                                                    ClickHouse krateo_audit
-                                                   (365-day retention; sealed by
+                                                   (retention set at the table; sealed by
                                                     krateo-audit-worm)
 ```
 

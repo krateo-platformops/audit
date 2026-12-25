@@ -95,6 +95,7 @@ var conditionSQL = map[audit.Condition]string{
 	// The steps of a grant (v0.32.0).
 	audit.CondGrantStep:               "(" + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + ")",
 	audit.CondGrantExpire:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantExpire) + ")",
+	audit.CondActedByExpected:         "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionGrantRequest, audit.ActionGrantApprove, audit.ActionGrantDeny}) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantRevoke) + " AND " + marked("acted_by_name") + "))",
 	audit.CondGrantPersonStep:         "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionGrantRequest, audit.ActionGrantApprove, audit.ActionGrantDeny}) + ")",
 	audit.CondActedByNamed:            "(" + attr(audit.KeyActedByName) + " != '')",
 	audit.CondGrantTimesAllowed:       "(" + attr(audit.KeyAction) + " IN " + inList(audit.GrantTimesActions()) + ")",
@@ -176,6 +177,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondAccountGroupExpected:          "(" + accountWriteSQL + " AND " + v34SignalSQL + ")",
 	audit.CondInvitationExpected:            "(" + invitationWriteSQL + " AND " + v34SignalSQL + ")",
 	audit.CondMembershipOriginExpected:      "((" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave') AND " + v34SignalSQL + ") OR " + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + ")",
+	audit.CondConsentExpected:               "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionConsentRecord) + " OR " + attr(audit.KeyConsentKind) + " != '' OR " + attr(audit.KeyConsentTextVersion) + " != '' OR " + attr(audit.KeyConsentGivenAt) + " != '')",
 	audit.CondMembershipObjectStep:          "(" + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + ")",
 	audit.CondMembershipOriginAllowed:       "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.request', 'membership.withdraw'))",
 	audit.CondMembershipObjectDirect:        "(" + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + " AND " + attr(audit.KeyMembershipOrigin) + " = 'direct')",

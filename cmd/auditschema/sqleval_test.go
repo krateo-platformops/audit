@@ -843,6 +843,7 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 	rows = append(rows, []attribute.KeyValue{s(audit.KeyClientSource, "portal"), s(audit.KeyClientConfirmationID, "00000000-0000-4000-8000-0000000000aa")})
 	rows = append(rows, v32Rows()...)
 	rows = append(rows, v33Rows()...)
+	rows = append(rows, v35Rows()...)
 	for _, c := range audit.Conditions() {
 		pred := conditionSQL[c]
 		trues, falses := 0, 0

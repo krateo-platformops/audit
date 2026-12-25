@@ -314,7 +314,7 @@ var formatMayBeCut = map[string]bool{
 	FormatMarkerList: false, FormatSHA256Hex: false, FormatContentHash: false, FormatUUID: false, FormatOpaqueID: false, FormatSessionID: false,
 	FormatUUIDRFC4122: false, FormatPAMObjectKey: false, FormatProviderToken: false, FormatISODay: false, FormatPolicyCode: false,
 	FormatAuthenticationMethod: false, FormatIPAddress: false, FormatCanonicalIPAddress: false, FormatIPAddressOrNetwork: false,
-	FormatUpperToken: false, FormatErrorCode: false, FormatRequiredAction: false, FormatRFC3339: false, FormatAccessRecipient: false,
+	FormatUpperToken: false, FormatErrorCode: false, FormatRequiredAction: false, FormatRFC3339: false, FormatRFC3339UTC: false, FormatConsentTextVersion: false, FormatAccessRecipient: false,
 	FormatAccessPermission: false, FormatIdentityClaim: false, FormatTokenAudience: false,
 }
 

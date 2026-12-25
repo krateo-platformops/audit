@@ -72,6 +72,8 @@ func formatRule(format string) (rule func(string) bool, ok bool) {
 			_, err := time.Parse(time.RFC3339, v)
 			return err == nil
 		}, true
+	case FormatRFC3339UTC:
+		return ValidConsentTime, true
 	case FormatGroupPath:
 		return validGroupPath, true
 	case FormatIdentityClaim:

@@ -119,6 +119,16 @@ func classifyAnswer(err error) answer {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return answer{kind: answerRepeat}
 	}
+	// The exporter's own marker for an answer that says to try again (429, 502, 503, 504) stands first,
+	// before the text of a body that cannot be read: its error is "retry-able request failure", with the
+	// body after it and no status. By the start of a line, so that a refusal whose body quotes it stays final.
+	// A non-2xx answer whose body is above the limit of the exporter comes only as "response body too
+	// large", with no status: it cannot be told from a 2xx, and is judged as one.
+	for _, line := range strings.Split(msg, "\n") {
+		if l := strings.TrimSpace(line); strings.HasPrefix(l, "retry-able request failure") || strings.HasPrefix(l, "max retry time") {
+			return answer{kind: answerRepeat}
+		}
+	}
 	// the receiver answered 2xx and the answer could not be read: it took the request
 	if strings.Contains(msg, "cannot parse invalid wire-format data") || strings.Contains(msg, "response body too large") {
 		return answer{kind: answerTaken}
@@ -165,4 +175,31 @@ func networkFault(err error, msg string) bool {
 		}
 	}
 	return false
+}
+
+// errorClass is the class of the fault of a try that was not answered, from a fixed list: the text of
+// the error never reaches a log line.
+func errorClass(err error) string {
+	msg := err.Error()
+	var dns *net.DNSError
+	var ne net.Error
+	if s, ok := status.FromError(err); ok && s.Code() != codes.OK {
+		switch s.Code() {
+		case codes.Unavailable:
+			return ErrorClassUnavailable
+		case codes.DeadlineExceeded:
+			return ErrorClassTimeout
+		}
+	}
+	switch {
+	case errors.As(err, &dns) || strings.Contains(msg, "no such host"):
+		return ErrorClassNoSuchHost
+	case errors.Is(err, syscall.ECONNREFUSED) || strings.Contains(msg, "connection refused"):
+		return ErrorClassRefusedConnection
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) || strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline exceeded"):
+		return ErrorClassTimeout
+	case strings.Contains(msg, "retry-able request failure") || strings.Contains(msg, "no endpoint"):
+		return ErrorClassUnavailable
+	}
+	return ErrorClassOther
 }

@@ -245,7 +245,7 @@ func TestGrant_Conditions(t *testing.T) {
 		want  bool
 	}{
 		{CondGrantExpire, act(ActionGrantExpire), true}, {CondGrantExpire, act(ActionGrantRevoke), false},
-		{CondGrantPersonStep, act(ActionGrantDeny), true}, {CondGrantPersonStep, act(ActionGrantRevoke), false}, {CondGrantPersonStep, act(ActionGrantExpire), false},
+		{CondGrantPersonStep, act(ActionGrantDeny), true}, {CondGrantPersonStep, act(ActionGrantRequest), true}, {CondGrantPersonStep, act(ActionGrantApprove), true}, {CondActedByExpected, act(ActionGrantRequest), true}, {CondActedByExpected, act(ActionGrantRevoke), false}, {CondGrantPersonStep, act(ActionGrantRevoke), false}, {CondGrantPersonStep, act(ActionGrantExpire), false},
 		{CondActedByNamed, []attribute.KeyValue{attribute.String(KeyActedByName, "x")}, true}, {CondActedByNamed, act(ActionGrantApprove), false},
 		{CondGrantTimesAllowed, act(ActionGrantRevoke), true}, {CondGrantTimesAllowed, act(ActionGrantDeny), false}, {CondGrantTimesAllowed, act(ActionGrantRequest), false},
 		{CondGrantTimesRequired, grantRecord(ActionGrantApprove), true},

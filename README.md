@@ -9,7 +9,8 @@ through this package, whichever runtime it is built on (`provider-runtime` or
 
 Each event is an OTLP LogRecord with EventName `audit` and the attribute
 `event.name="audit"`. The shared OTel collector routes those records to the
-ClickHouse `krateo_audit` table, which keeps them for 365 days. The
+ClickHouse `krateo_audit` table, which keeps them for as long as the table's
+retention is set (krateo-observability, `global.otelRetention.auditDays`). The
 `krateo-audit-worm` chart makes that table tamper-evident.
 
 The record contract is [schema/v1.yaml](schema/v1.yaml) (installer#716): every

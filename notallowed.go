@@ -57,6 +57,8 @@ var notAllowedConstants = []string{
 	ActionUserDelete,
 	ActionMembershipRequest,
 	ActionMembershipWithdraw,
+	ActionConsentRecord,
+	ActionConsentWithdraw,
 	ActionCRMOutcomeUpdate,
 	ActionCRMNewsletterSubscribe,
 	ActionAccessRequestCRMCleanup,

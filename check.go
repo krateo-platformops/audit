@@ -205,12 +205,17 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 		// excuses nothing on membership.request and membership.withdraw (v0.34.0).
 		out = append(out, Violation{Key: KeyMembershipOrigin, Reason: ReasonMissing})
 	}
+	if marked[MarkerActedByName] && actionIs(view, ActionGrantExpire) {
+		// Nobody does the step of an expiry, so there is no name to be unknown (v0.35.0): the mark is
+		// refused, reported where the list is.
+		out = append(out, Violation{Key: KeyIncomplete, Reason: ReasonBadFormat})
+	}
 	for _, m := range schemaMarkers {
 		if !marked[m] {
 			continue
 		}
 		if k, ok := markerKey[m]; ok {
-			if _, here := present[k]; here {
+			if _, here := present[k]; here && markerExcludesKey(m, view) {
 				if markWithKeyAllowed[explicitKey{w, m}] {
 					// the key holds what the writer kept, the mark says the rest is missing: the same
 					// answer as for the mark without the key
@@ -606,7 +611,9 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondGrantExpire:
 		return actionIs(present, ActionGrantExpire), true
 	case CondGrantPersonStep:
-		return actionIs(present, ActionGrantRequest, ActionGrantApprove, ActionGrantDeny), true
+		return grantPersonStep(present), true
+	case CondActedByExpected:
+		return grantPersonStep(present) || actionIs(present, ActionGrantRevoke) && actedByMarked(present), true
 	case CondActedByNamed:
 		_, ok := present.Get(KeyActedByName)
 		return ok, true
@@ -760,6 +767,8 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return invitationWriteRec(present) && v34Signal(present), true
 	case CondMembershipOriginExpected:
 		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave) && v34Signal(present) || membershipObjectStep(present), true
+	case CondConsentExpected:
+		return consentExpected(present), true
 	case CondMembershipObjectStep:
 		return membershipObjectStep(present), true
 	case CondControllerVerbRefused:
@@ -889,6 +898,14 @@ func targets(w Writer, present map[string]attribute.Value) int {
 		}
 	}
 	return n
+}
+
+// markerExcludesKey reports whether the marker m and its key together on one record are a finding. They
+// are for every marker but acted_by_name, whose key is also written beside the marker on a
+// membership.leave (v0.34.0): there the name and the marker stay valid, and only the three steps a
+// person did (v0.35.0) take the pair as a finding.
+func markerExcludesKey(m string, present *record.Record) bool {
+	return m != MarkerActedByName || grantPersonStep(present) || actionIs(present, ActionGrantRevoke)
 }
 
 // markerKey maps each key marker to its key.

@@ -9,6 +9,29 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-25**: v0.35.0 (in preparation), the queue. It says when the receiver cannot be reached and when it can again, and how many
+  records wait: the lines `OTLP export failed` and `OTLP export works again` through `WithQueueLogger` (off with
+  `WithQueueStateLog(false)`), `Queue.Waiting()`, and the gauges `krateo.audit.queue.waiting` and
+  `krateo.audit.queue.waiting.oldest_age`. An HTTP answer with the status 408, 429, 502, 503 or 504 is repeated
+  whatever its body says.
+- **2026-12-25**: v0.35.0 (in preparation, not tagged). Additive, except two rules that are stricter: the marker
+  `acted_by_name` on `grant.expire`, and together with a name on a grant step a person did or on a revoke, was accepted and is now refused;
+  and a `grant.revoke` with no name and without the new field `Event.ActedByProgram` is now written with the marker (the bytes of
+  that one case change; no program writes it live yet).
+  - **Keys for a recorded consent.** The controller writer's actions `consent.record` and
+    `consent.withdraw` and three keys, `krateo.audit.consent.kind` (a closed list: `newsletter`),
+    `krateo.audit.consent.text_version` (an id of 1 to 64 characters, optionally a slash and 1 to 31 more,
+    96 at most, never cut) and `krateo.audit.consent.given_at` (RFC 3339 in UTC, not later than the
+    record). All three or none: required on `consent.record` with no mark to excuse them, optional on the
+    controller's other actions (`consent.withdraw`, or the record of a write to a CRM that records the consent
+    too), not allowed on other writers. Two formats are new: `consent_text_version` and
+    `rfc3339_utc`. A record without these keys is as in v0.34.0.
+  - **The person of a grant step, when the name is not known.** On `grant.request`, `grant.approve` and
+    `grant.deny` the marker `acted_by_name` excuses `krateo.audit.acted_by.name` (Check answers
+    `incomplete`); Emit raises it when the name is empty or cannot be written. The name and the marker
+    together are a finding, and the marker on `grant.expire` is refused. `grant.revoke` has three forms: a name; no name and
+    the marker (somebody did it, the name is not known); neither, when the writer sets `Event.ActedByProgram` (the program
+    did it itself). With a name and `ActedByProgram` together Emit writes the name and returns `ErrActedByProgramHasName`.
 - **2026-12-24**: v0.34.0 (in preparation, not tagged). Everything is additive.
   - **Two actions of the controller writer.** `accessrequest.expire` (an access
     request ran out of time) and `user.delete` (a user was deleted). On both

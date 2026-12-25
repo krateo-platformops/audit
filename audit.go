@@ -419,6 +419,16 @@ type Event struct {
 	// only when the outcome says that nothing was executed (OutcomeDenied, or the denial reason
 	// dry_run_not_executed); otherwise it is left out, as 0 and 1 are.
 	Items int64
+	// ConsentKind, ConsentTextVersion and ConsentGivenAt are the keys of a recorded consent
+	// (krateo.audit.consent.kind, text_version and given_at, v0.35.0), the controller writer's, on
+	// ActionConsentRecord, where all three are required and no mark excuses them, and optional on the
+	// controller's other actions (ActionConsentWithdraw, or the record of a write to a CRM that records the
+	// consent too), where they are all three or none. A kind is one of ConsentKinds, a text version is an id
+	// of 1 to 64 characters, optionally a slash and 1 to 31 more (96 at most), a time is written in UTC and is
+	// not later than the time of the record itself. A value that does not fit is not written and not cut;
+	// Check then reports the key as missing.
+	ConsentKind, ConsentTextVersion string
+	ConsentGivenAt                  time.Time
 	// LookupIdentityClaim is the identity claim a caller of
 	// ActionAuthnUsernameLookup asked about
 	// (krateo.audit.lookup.identity_claim, v0.31.0), of format identity_claim,
@@ -639,7 +649,12 @@ type Event struct {
 	// On a grant step Emit sets krateo.audit.request_id from ObjectUID
 	// (GrantRequestID), the phase result, and the object's api group and resource
 	// when the Event leaves them empty.
-	ActedByName, ActedBySource       string
+	ActedByName, ActedBySource string
+	// ActedByProgram says, on ActionGrantRevoke with no ActedByName, that the program revoked the grant itself
+	// (v0.35.0): the record then has no name and no marker. Without it a revoke with no name is marked
+	// acted_by_name, "not known": a writer that does not say it did it itself claims nothing. With a name the
+	// field is ignored, and Emit returns ErrActedByProgramHasName after it wrote the record.
+	ActedByProgram                   bool
 	GrantScope, GrantTargetNamespace string
 	GrantNotBefore, GrantExpiresAt   time.Time
 	GrantJustificationGiven          *bool
@@ -1004,6 +1019,14 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		return timeErr
 	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
+	{
+		// The time of the record itself: the time of the step for a controller that gives one, else the time of the call.
+		recordAt := now
+		if stepTime(e.writer, ev.TimeSource) {
+			recordAt = ev.Time
+		}
+		attrs = append(attrs, consentAttributes(ev, recordAt)...)
+	}
 	if ev.Action == ActionAuditGap && e.writer != "" {
 		// The record of a gap names no actor, no verb and no request (v0.34.0): whatever the schema
 		// calls unexpected on it is not written, whatever the Emitter would add by default.
@@ -1195,6 +1218,12 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// named, never filled with the person who invited them.
 		markers = insertMarker(markers, "acted_by_name")
 	}
+	if e.writer == WriterController && ev.Action == ActionGrantRevoke && !(ev.ActedByName != "" && ValidPrintableText(ev.ActedByName)) &&
+		!(ev.ActedByProgram && ev.ActedByName == "") && MarkerAllowed(MarkerActedByName, e.writer) {
+		// A revoke with no name that the writer did not say the program did itself (v0.35.0): the person is not
+		// known, and the gap is named. The honest default is "not known", never "the program".
+		markers = insertMarker(markers, MarkerActedByName)
+	}
 	if e.writer != WriterPAM && ev.hasPAMFields(e.writer) {
 		// pam fields, but not the pam writer's rules: nothing withheld the v0.3
 		// keys and no gap of pam's own was marked. Say so.
@@ -1214,6 +1243,10 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		}
 	}
 	result := timeErr
+	if result == nil && ev.Action == ActionGrantRevoke && ev.ActedByProgram && ev.ActedByName != "" {
+		// the Event says both that somebody revoked it and that the program did: the name is written, the field is ignored
+		result = ErrActedByProgramHasName
+	}
 	if StrictEmit(e.writer) {
 		var bad []Violation
 		for _, v := range Check(e.writer, attrs) {
@@ -2146,7 +2179,7 @@ func keyProbes(k string) []attribute.Value {
 		}
 	}
 	if k == KeyAction {
-		add(ActionAuditGap, ActionPAMRequest, ActionPAMStream, ActionPAMReplay, ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline, ActionCRMRequestCopy, ActionCRMOutcomeUpdate, ActionCRMNewsletterSubscribe, ActionAccessRequestCRMCleanup, ActionAccessRequestExpire, ActionUserDelete, ActionMembershipRequest, ActionMembershipWithdraw)
+		add(ActionAuditGap, ActionPAMRequest, ActionPAMStream, ActionPAMReplay, ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline, ActionCRMRequestCopy, ActionCRMOutcomeUpdate, ActionCRMNewsletterSubscribe, ActionAccessRequestCRMCleanup, ActionAccessRequestExpire, ActionUserDelete, ActionMembershipRequest, ActionMembershipWithdraw, ActionConsentRecord, ActionConsentWithdraw)
 	}
 	if k == KeyObjectSubresource {
 		add(streamSubresources...)

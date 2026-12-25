@@ -635,6 +635,12 @@ conditions:
       membership_change and v34_signal: a membership.join or membership.leave of the
       controller writer that shows v0.34.0. krateo.audit.membership.origin is required
       of it (or marked membership_origin). An earlier record stays valid.
+  - id: consent_expected
+    go: CondConsentExpected
+    description: >-
+      krateo.action is consent.record, or any of the keys
+      krateo.audit.consent.kind, text_version and given_at is present with a value (v0.35.0):
+      then all three are required, since they are always all written or none.
   - id: membership_object_step
     go: CondMembershipObjectStep
     description: >-
@@ -1030,7 +1036,10 @@ conditions:
     description: "krateo.action is grant.expire: the time of the grant ran out and nobody did the step."
   - id: grant_person_step
     go: CondGrantPersonStep
-    description: "krateo.action is grant.request, grant.approve or grant.deny: a step a person did, so krateo.audit.acted_by.name is required."
+    description: "krateo.action is grant.request, grant.approve or grant.deny: a step a person did, so krateo.audit.acted_by.name is required, or marked acted_by_name (v0.35.0) when the name is not known."
+  - id: acted_by_expected
+    go: CondActedByExpected
+    description: "grant_person_step, or krateo.action is grant.revoke and the marker acted_by_name is in krateo.audit.incomplete (v0.35.0): the record is of a step that has a person, or says that the person is not known; krateo.audit.acted_by.name is required, or marked."
   - id: acted_by_named
     go: CondActedByNamed
     description: "krateo.audit.acted_by.name is present."
@@ -1206,6 +1215,21 @@ formats:
       1 to 128 of `[A-Za-z0-9._-]`: a correlation id safe in W3C baggage and on
       a log line. The shape snowplow, the id's origin, accepts and mints
       (audit#32): its minted ids, a trace id, a UUID all fit.
+  # v0.35.0.
+  - id: consent_text_version
+    go: ConsentTextVersion
+    pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9-]{1,31})?$'
+    description: >-
+      An id of 1 to 64 characters of `[A-Za-z0-9._-]` that starts with a letter
+      or a digit, and optionally a slash and 1 to 31 of `[A-Za-z0-9-]` (for
+      example `2026-12/it`: one text per language), so 96 characters at most
+      and no space: the version of a text a person agreed to. A value that does
+      not fit is refused as a bad value, never cut.
+  - id: rfc3339_utc
+    go: RFC3339UTC
+    description: >-
+      A time in RFC 3339 written in UTC, with the offset `Z` (for example
+      `2026-12-25T10:00:00Z`; fractions of a second are allowed).
   # v0.19.0.
   - id: uuid_rfc4122
     go: UUIDRFC4122
@@ -1607,13 +1631,6 @@ standalone_markers:
       user_agent.original was cut (v0.34.0): the caller sent more than
       1,024 bytes, and the value is its first part followed by ...TRUNCATED. The
       key is present with the beginning of it; it is not the whole user agent.
-  - id: acted_by_name
-    only: [controller]
-    description: >-
-      the controller wrote a membership.leave and does not know who caused it
-      (v0.34.0): krateo.audit.acted_by.name is absent. It can be unknown.
-      Never the person who invited them. The key has no marker of its own, because
-      the grant steps require it.
   - id: access_list_entry
     only: [request, controller]
     description: >-
@@ -4284,6 +4301,70 @@ keys:
       pam: not_applicable
       identity_provider: not_applicable
 
+  # v0.35.0: keys for a recorded consent.
+  - name: krateo.audit.consent.kind
+    go: ConsentKind
+    type: string
+    semconv: none
+    values: [newsletter]
+    description: >-
+      What the person consented to (v0.35.0), from a closed list: newsletter.
+      The controller writer's, together with krateo.audit.consent.text_version
+      and krateo.audit.consent.given_at: all three or none. Required on
+      consent.record, optional on every other action of the controller (a
+      consent.withdraw, or the record of a write to a CRM that also records a
+      consent), and no mark excuses it: one or two of the three present means
+      the others are missing. Not allowed on any other writer. A later release
+      may add a value to the list.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: "the action is consent.record, or one of the three consent keys is present with a value (all three or none)", check: consent_expected}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.consent.text_version
+    go: ConsentTextVersion
+    type: string
+    semconv: none
+    format: consent_text_version
+    description: >-
+      The version of the text the consent was given to (v0.35.0): an id of 1 to
+      64 characters of `[A-Za-z0-9._-]` starting with a letter or a digit,
+      optionally followed by a slash and 1 to 31 of `[A-Za-z0-9-]` (for example
+      `2026-12/it`), 96 characters at most. A value that does not fit is a bad
+      value, never cut: Emit leaves it out and Check reports the key as missing.
+      The rules of krateo.audit.consent.kind are its rules.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: "the action is consent.record, or one of the three consent keys is present with a value (all three or none)", check: consent_expected}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.consent.given_at
+    go: ConsentGivenAt
+    type: string
+    semconv: none
+    format: rfc3339_utc
+    description: >-
+      When the person gave the consent (v0.35.0), RFC 3339 in UTC (offset Z). On
+      consent.withdraw it is the time of the consent that is withdrawn; the time
+      of the record itself is the time of the withdrawal. Not later than the time
+      of the record itself: Emit leaves a later time out and Check reports the key
+      as missing where it is required. Check sees the attributes only, not the
+      time of the record, so a reader that has both compares them. The rules of
+      krateo.audit.consent.kind are its rules.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: "the action is consent.record, or one of the three consent keys is present with a value (all three or none)", check: consent_expected}
+      pam: not_applicable
+      identity_provider: not_applicable
+
   # v0.34.0: the record that says how many records could not be sent.
   - name: krateo.audit.gap.count
     go: GapCount
@@ -5689,11 +5770,18 @@ keys:
       carries the step out for, so it is read from the object and says
       nothing alone: krateo.audit.acted_by.source says whether anybody
       verified it. Required on grant.request, grant.approve and grant.deny,
-      optional on grant.revoke (absent when the program revoked it itself) and
-      on the controller's other actions, refused on grant.expire (nobody did
-      that step). The controller's only.
+      optional on the controller's other actions, refused on grant.expire (nobody
+      did that step: the time of the grant ran out). On the three steps a person did, a name
+      that is not known is named in krateo.audit.incomplete (marker acted_by_name,
+      v0.35.0) and the key is absent, with krateo.audit.acted_by.source: the step stays
+      visible as one without a named person. On grant.revoke (somebody took the grant
+      away) the same: a revoke with a name has it, a revoke whose name is not known has
+      the marker, and a revoke the program did itself has neither the name nor the
+      marker. The name and the marker together on a step a person did, or on a revoke, are
+      a finding; the marker on grant.expire is refused. The controller's only.
+    marker: acted_by_name
     not_when: grant_expire
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: {level: conditional, when: "the action is grant.request, grant.approve or grant.deny (required); optional on the controller's other actions except grant.expire", check: grant_person_step}, pam: not_applicable, identity_provider: not_applicable}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: {level: conditional, when: "the action is grant.request, grant.approve or grant.deny (required, or marked acted_by_name), or grant.revoke marked acted_by_name; optional on the controller's other actions except grant.expire", check: acted_by_expected, markable: true}, pam: not_applicable, identity_provider: not_applicable}
 
   - name: krateo.audit.acted_by.source
     go: ActedBySource

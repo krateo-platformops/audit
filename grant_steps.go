@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/krateo-platformops/audit/internal/record"
@@ -73,6 +74,20 @@ func GrantRequestID(uid string) string {
 func FormatGrantTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
 func grantStep(present *record.Record) bool { return actionIs(present, GrantStepActions...) }
+
+// grantPersonStep is condition grant_person_step: grant.request, grant.approve or grant.deny, the steps a
+// person did (a name is required, or marked acted_by_name when it is not known).
+func grantPersonStep(present *record.Record) bool {
+	return actionIs(present, ActionGrantRequest, ActionGrantApprove, ActionGrantDeny)
+}
+
+// actedByMarked reports whether krateo.audit.incomplete names acted_by_name.
+func actedByMarked(present *record.Record) bool {
+	return slices.Contains(strings.Split(strOf(present, KeyIncomplete), ","), MarkerActedByName)
+}
+
+// MarkerActedByName is the marker that says the person who did a step is not known (krateo.audit.incomplete).
+const MarkerActedByName = "acted_by_name"
 
 // grantTimesUnpaired is condition grant_times_unpaired: exactly one of
 // not_before and expires_at is present.

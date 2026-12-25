@@ -149,6 +149,18 @@ var formatCases = map[string][]struct {
 		{"00000000-0000-9000-8000-0000000000aa", false}, // version 9
 		{"00000000-0000-4000-8000-0000000000AA", false}, {"alice", false}, {"", false}, {"00000000-0000-4000-8000-0000000000aa\n", false},
 	},
+	// v0.35.0: the id of the text a person agreed to, with an optional language after one slash.
+	FormatConsentTextVersion: {
+		{"a", true}, {"2026-12.v1", true}, {"v1.2-rc_3", true}, {"a/b", true}, {"2026-12/it", true}, {strings.Repeat("a", 64), true}, {strings.Repeat("a", 64) + "/" + strings.Repeat("b", 31), true},
+		{"", false}, {strings.Repeat("a", 65), false}, {"a/" + strings.Repeat("b", 32), false}, {"a/b/c", false}, {"a/", false}, {"/b", false}, {".a", false}, {"a/b.c", false}, {"a/b_c", false},
+		{"a b", false}, {"p\u00e9", false}, {"a\n", false}, {"a/b\n", false}, {"a\x00", false},
+	},
+	// v0.35.0: an RFC 3339 time in UTC, written with Z.
+	FormatRFC3339UTC: {
+		{"2026-12-25T10:00:00Z", true}, {"2026-12-25T10:00:00.123456789Z", true}, {"1970-01-01T00:00:00Z", true},
+		{"", false}, {"Z", false}, {"2026-12-25T11:00:00+01:00", false}, {"2026-12-25T10:00:00+00:00", false}, {"2026-12-25T10:00:00", false},
+		{"2026-12-25", false}, {"2026-13-25T10:00:00Z", false}, {"2026-12-25T10:00:00Z\n", false}, {" 2026-12-25T10:00:00Z", false}, {"2026-12-25t10:00:00z", false},
+	},
 	// v0.19.0: the name of an object as one URL path segment.
 	FormatK8sNameSegment: {
 		{"web-0", true}, {"system:node", true}, {"a", true}, {"Web.v1", true}, {"user@example.com", true}, {strings.Repeat("a", 253), true}, {strings.Repeat("a", 254), false},

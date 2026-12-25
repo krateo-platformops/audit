@@ -53,6 +53,9 @@ var eventFieldKeys = map[string][]string{
 	"SourceIPsOmitted":                 nil, // not a key: the marker source_ips
 	"DryRunUnknown":                    nil, // not a key: the marker dry_run
 	"Items":                            {KeyItems},
+	"ConsentKind":                      {KeyConsentKind},
+	"ConsentTextVersion":               {KeyConsentTextVersion},
+	"ConsentGivenAt":                   {KeyConsentGivenAt},
 	"GapCount":                         {KeyGapCount},
 	"GapFirst":                         {KeyGapFirst},
 	"GapLast":                          {KeyGapLast},
@@ -170,6 +173,7 @@ var eventFieldKeys = map[string][]string{
 	"TimeSource":                       {KeyTimeSource},
 	"GrantScopeName":                   {KeyGrantScopeName},
 	"ActedByName":                      {KeyActedByName},
+	"ActedByProgram":                   nil, // not a key: it decides whether a revoke without a name is marked acted_by_name
 	"ActedBySource":                    {KeyActedBySource},
 	"GrantScope":                       {KeyGrantScope},
 	"GrantTargetNamespace":             {KeyGrantTargetNamespace},

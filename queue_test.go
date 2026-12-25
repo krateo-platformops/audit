@@ -334,7 +334,7 @@ func TestQueue_ShutdownCountsWhatItCouldNotSend(t *testing.T) {
 	lg := slog.New(slog.NewTextHandler(&logged, nil))
 	exp := &qExporter{before: func(int, []int64) error { return &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED} }}
 	q := NewQueue(exp, WithQueueBackoff(time.Millisecond, 5*time.Millisecond), WithQueueWait(time.Millisecond),
-		WithQueueMeterProvider(mp), WithQueueLogger(lg))
+		WithQueueMeterProvider(mp), WithQueueStateLog(false), WithQueueLogger(lg))
 	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(q))
 	logger := lp.Logger("t")
 	for n := 0; n < 50; n++ {
