@@ -135,6 +135,14 @@ func keyContradictsPieces(present *record.Record) bool {
 	return (recordedStream(present) || servedReplay(present)) && k != "" && strings.HasSuffix(k, "/") != keptInPieces(present)
 }
 
+// outputBehindAllowed is condition pam_output_behind_allowed: the close record
+// of a recorded exec or attach stream whose capture is complete. Nothing reports
+// an absent krateo.audit.content.output_behind_at_end: it says "not stated".
+func outputBehindAllowed(present *record.Record) bool {
+	return actionIs(present, ActionPAMStream) && recordedStream(present) &&
+		subresourceIs(present, "exec", "attach") && captureIs(present, ContentCaptureComplete)
+}
+
 // replayAnswered is condition pam_replay_answered: a pam.replay that succeeded
 // or failed.
 func replayAnswered(present *record.Record) bool {

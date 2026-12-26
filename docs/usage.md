@@ -1807,6 +1807,25 @@ Two values more for the pam writer. A record that uses neither is as in v0.35.0,
   refusal, it is `unexpected`. `content.given_head_sha256` is not written with it, `content.pieces` may be, as with
   the other failures. It says nothing about whether the recording is intact.
 
+## The end of the output may be missing (v0.36.0)
+
+`krateo.audit.content.output_behind_at_end` (`Event.Content.OutputBehindAtEnd`, a `*bool`) is an optional key of the
+pam writer only. For a person who reads a record with `true`: the end of the output may be missing. To be sure,
+compare the size or checksum.
+
+- **`true`.** When the session ended, the recorder's read-ahead was full and it had received at least 8,000,000 bytes
+  of output. The writer decides this: neither the library nor `auditschema check` checks the number.
+- **Absent, and `false`.** Absent means not stated; the key has no marker, and `Check` never reports it missing.
+  Neither absent nor `false` says that the output is whole.
+- **Where it may be.** Only on the close record of a recorded exec or attach stream (`pam.stream`, answered) whose
+  `content.capture` is `complete` (condition `pam_output_behind_allowed`). With any other capture, on an open record,
+  on a port-forward and on a `pam.replay` it is `unexpected`; for another writer it is `not-for-writer`. It is a
+  boolean: the string `"true"` is `bad-type`.
+- **Emit.** `nil` writes nothing. A value on a record that may not carry it is left out, `refused_value` is marked and
+  `EmitChecked` returns an error.
+- **Reading it from the store.** The attributes are stored as text: `'true'`, `'false'`, and an absent key reads as
+  `''`. Compare with `= 'true'` or `= 'false'`; `!= 'true'` also counts the records that do not state it.
+
 ## Adopting v0.32.0: the link between a sign-in's two records
 
 A sign-in leaves two records: the identity provider's (`idp.signin`, written by

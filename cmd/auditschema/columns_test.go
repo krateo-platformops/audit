@@ -235,6 +235,8 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyGrantNotBefore:          attribute.StringValue("2026-12-24T10:00:00Z"),
 	audit.KeyGrantExpiresAt:          attribute.StringValue("2026-12-24T11:00:00Z"),
 	audit.KeyGrantJustificationGiven: attribute.BoolValue(true),
+	// whether the end of the output may be missing.
+	audit.KeyContentOutputBehindAtEnd: attribute.BoolValue(true),
 }
 
 // firstActionValue is the first action, in sorted order, that declares a set
@@ -1144,11 +1146,11 @@ func pamRows(rich []attribute.KeyValue) []fixtureRow {
 		return dropKeys(attrs, func(k string) bool { return slices.Contains(keys, k) })
 	}
 	whole := drop(rich, audit.KeyContentPieces, audit.KeyContentHeadSHA256, audit.KeyContentCaptureReason)
-	partial := setKey(drop(rich, audit.KeyContentSHA256, audit.KeyContentCaptureReason), s(audit.KeyContentCapture, audit.ContentCapturePartial),
+	partial := setKey(drop(rich, audit.KeyContentSHA256, audit.KeyContentCaptureReason, audit.KeyContentOutputBehindAtEnd), s(audit.KeyContentCapture, audit.ContentCapturePartial),
 		s(audit.KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb/"))
 	replay := drop(setKey(rich, s(audit.KeyAction, audit.ActionPAMReplay), s(audit.KeyRecordPhase, audit.RecordPhaseRequest), s(audit.KeyVerb, "get"),
 		s(audit.KeyHTTPMethod, "GET"), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyContentCheck, audit.ContentCheckOk)), audit.KeyContentCapture,
-		audit.KeyContentSHA256, audit.KeyContentPieces, audit.KeyContentHeadSHA256, audit.KeyContentCaptureReason)
+		audit.KeyContentSHA256, audit.KeyContentPieces, audit.KeyContentHeadSHA256, audit.KeyContentCaptureReason, audit.KeyContentOutputBehindAtEnd)
 	failedReplay := drop(setKey(replay, s(audit.KeyOutcome, audit.OutcomeFailure), s(audit.KeyContentCheck, audit.ContentCheckMismatch)), audit.KeyContentObjectKey)
 	rows = append(rows,
 		fixtureRow{"a whole recording", whole},
@@ -1191,6 +1193,17 @@ func pamRows(rich []attribute.KeyValue) []fixtureRow {
 		fixtureRow{"a replay, too_large", setKey(replay, s(audit.KeyContentCheck, audit.ContentCheckTooLarge))},
 		fixtureRow{"a replay that failed, too_large", drop(setKey(failedReplay, s(audit.KeyContentCheck, audit.ContentCheckTooLarge)), audit.KeyContentGivenHeadSHA256)},
 		fixtureRow{"a replay that failed, too_large, with a given hash", setKey(failedReplay, s(audit.KeyContentCheck, audit.ContentCheckTooLarge))},
+		// whether the end of the output may be missing: absent, true and false, and on each record that may not say it.
+		fixtureRow{"a whole recording, behind not stated", drop(whole, audit.KeyContentOutputBehindAtEnd)},
+		fixtureRow{"a whole recording, behind", setKey(whole, attribute.Bool(audit.KeyContentOutputBehindAtEnd, true))},
+		fixtureRow{"a whole recording, not behind", setKey(whole, attribute.Bool(audit.KeyContentOutputBehindAtEnd, false))},
+		fixtureRow{"an attach, not behind", setKey(whole, s(audit.KeyObjectSubresource, "attach"), attribute.Bool(audit.KeyContentOutputBehindAtEnd, false))},
+		fixtureRow{"a port-forward, not behind", setKey(whole, s(audit.KeyObjectSubresource, "portforward"), attribute.Bool(audit.KeyContentOutputBehindAtEnd, false))},
+		fixtureRow{"an open record, not behind", setKey(whole, s(audit.KeyRecordPhase, audit.RecordPhaseOpen), attribute.Bool(audit.KeyContentOutputBehindAtEnd, false))},
+		fixtureRow{"terminated at the cap, not behind", setKey(whole, s(audit.KeyContentCapture, audit.ContentCaptureTerminatedAtCap), attribute.Bool(audit.KeyContentOutputBehindAtEnd, false))},
+		fixtureRow{"stream_cut, behind", setKey(whole, s(audit.KeyContentCapture, audit.ContentCaptureStreamCut), attribute.Bool(audit.KeyContentOutputBehindAtEnd, true))},
+		fixtureRow{"a partial recording, behind", setKey(partial, attribute.Bool(audit.KeyContentOutputBehindAtEnd, true))},
+		fixtureRow{"a replay, not behind", setKey(replay, attribute.Bool(audit.KeyContentOutputBehindAtEnd, false))},
 		fixtureRow{"a given hash on a stream close", setKey(rich, s(audit.KeyContentGivenHeadSHA256, "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069"))},
 	)
 	return rows

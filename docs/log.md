@@ -22,6 +22,12 @@ timestamp: 2026-12-22T00:00:00Z
     end piece was not stored, or nothing was. No rule changes.
   - **`auditschema check -accept-marked-gaps`.** Off by default. With it, a key that is absent and named by its marker in
     `krateo.audit.incomplete` is accepted and counted on a line of its own; every other violation stays one.
+  - **The end of the output may be missing.** `krateo.audit.content.output_behind_at_end`
+    (`Event.Content.OutputBehindAtEnd`), an optional boolean of the pam writer. `true`: when the session ended, the
+    recorder's read-ahead was full and it had received at least 8,000,000 bytes of output, so the end of the output may
+    be missing. Absent means not stated and is never reported; neither absent nor `false` says that the output is whole.
+    Only on the close record of a recorded exec or attach stream with the capture `complete`: the new condition
+    `pam_output_behind_allowed` joins the pam conditions, so the schema now evaluates the forty-four conditions of pam.
 - **2026-12-25**: v0.35.0 (in preparation), the queue. It says when the receiver cannot be reached and when it can again, and how many
   records wait: the lines `OTLP export failed` and `OTLP export works again` through `WithQueueLogger` (off with
   `WithQueueStateLog(false)`), `Queue.Waiting()`, and the gauges `krateo.audit.queue.waiting` and

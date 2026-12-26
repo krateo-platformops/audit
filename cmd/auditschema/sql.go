@@ -84,6 +84,7 @@ var conditionSQL = map[audit.Condition]string{
 		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + " AND " + attr(audit.KeyContentCheck) + " IN " + inList([]string{audit.ContentCheckOk, audit.ContentCheckUnconfirmed, audit.ContentCheckIncomplete}) + "))",
 	audit.CondPAMStatusExpected:       "(" + pamAnsweredSQL + " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionPAMReplay) + ")",
 	audit.CondPAMCapturePartial:       "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyContentCapture) + " = " + lit(audit.ContentCapturePartial) + ")",
+	audit.CondPAMOutputBehindAllowed:  "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMStream) + " AND " + pamRecordedStreamSQL + " AND " + attr(audit.KeyObjectSubresource) + " IN ('exec', 'attach') AND " + attr(audit.KeyContentCapture) + " = " + lit(audit.ContentCaptureComplete) + ")",
 	audit.CondPAMCaptureReasoned:      "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyContentCapture) + " IN (" + lit(audit.ContentCapturePartial) + ", " + lit(audit.ContentCaptureFailed) + "))",
 	audit.CondPAMNotStartedPartial:    "(" + attr(audit.KeyContentCapture) + " = " + lit(audit.ContentCapturePartial) + " AND " + attr(audit.KeyContentCaptureReason) + " = " + lit(audit.ContentCaptureReasonNotStarted) + ")",
 	audit.CondPAMNullHead:             "(" + attr(audit.KeyContentHeadSHA256) + " IN " + inList(audit.NullSHA256()) + ")",

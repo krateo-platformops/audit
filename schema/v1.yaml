@@ -1133,6 +1133,9 @@ conditions:
   - id: pam_stdio_stream
     go: CondPAMStdioStream
     description: "pam_recorded_stream, with krateo.audit.object_ref.subresource exec or attach: a stream that has standard input and output."
+  - id: pam_output_behind_allowed
+    go: CondPAMOutputBehindAllowed
+    description: "krateo.action is pam.stream, pam_stdio_stream holds and krateo.audit.content.capture is complete: the close record of a recorded exec or attach stream whose recording is complete may carry krateo.audit.content.output_behind_at_end."
   - id: pam_forward_stream
     go: CondPAMForwardStream
     description: "pam_recorded_stream, with krateo.audit.object_ref.subresource portforward: a stream that carries forwarded bytes."
@@ -5773,6 +5776,20 @@ keys:
     only_when: pam_capture_reasoned
     not_when: pam_not_started_partial
     writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the capture was partial, check: pam_capture_partial}, identity_provider: not_applicable}
+
+  - name: krateo.audit.content.output_behind_at_end
+    go: ContentOutputBehindAtEnd
+    type: bool
+    semconv: none
+    description: >-
+      Optional, only on the close record of a recorded exec or attach and
+      only with krateo.audit.content.capture complete (v0.36.0). true: when
+      the session ended, the recorder's read-ahead was full and it had
+      received at least 8,000,000 bytes of output; the end of the output may
+      be missing. Absent means not stated. Neither absent nor false says
+      that the output is whole.
+    only_when: pam_output_behind_allowed
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: optional, identity_provider: not_applicable}
 
   # v0.32.0: the steps of an emergency-access grant (controller writer).
   - name: krateo.audit.acted_by.name

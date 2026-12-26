@@ -162,6 +162,7 @@ var eventFieldKeys = map[string][]string{
 	"Content.SHA256":                   {KeyContentSHA256},
 	"Content.Capture":                  {KeyContentCapture},
 	"Content.CaptureReason":            {KeyContentCaptureReason},
+	"Content.OutputBehindAtEnd":        {KeyContentOutputBehindAtEnd},
 	"Content.Check":                    {KeyContentCheck},
 	"Content.Pieces":                   {KeyContentPieces},
 	"Content.HeadSHA256":               {KeyContentHeadSHA256},
