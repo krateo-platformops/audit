@@ -135,7 +135,7 @@ func TestPAM_WriterAndActions(t *testing.T) {
 	// The action set krateo.audit.record_phase declares is the literals' set,
 	// and the phases are per action.
 	cc, _ := LookupKey(KeyContentCapture)
-	if !slices.Equal(cc.Values, []string{ContentCaptureComplete, ContentCaptureTerminatedAtCap, ContentCaptureFailed, ContentCapturePartial}) {
+	if !slices.Equal(cc.Values, []string{ContentCaptureComplete, ContentCaptureTerminatedAtCap, ContentCaptureFailed, ContentCapturePartial, ContentCaptureStreamCut}) {
 		t.Errorf("capture values %v", cc.Values)
 	}
 	d, _ := LookupKey(KeyRecordPhase)

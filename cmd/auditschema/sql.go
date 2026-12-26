@@ -80,7 +80,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPAMReplayAnswered:           pamReplayAnsweredSQL,
 	audit.CondPAMReplayPerson:             pamServedReplaySQL,
 	audit.CondPAMReplayOwnSession:         "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " AND " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonReplayOwnSession) + ")",
-	audit.CondPAMCheckContradictsOutcome: "((" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyContentCheck) + " IN " + inList([]string{audit.ContentCheckMismatch, audit.ContentCheckBroken, audit.ContentCheckNotFound, audit.ContentCheckUnavailable}) + ") OR (" +
+	audit.CondPAMCheckContradictsOutcome: "((" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyContentCheck) + " IN " + inList([]string{audit.ContentCheckMismatch, audit.ContentCheckBroken, audit.ContentCheckNotFound, audit.ContentCheckUnavailable, audit.ContentCheckTooLarge}) + ") OR (" +
 		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + " AND " + attr(audit.KeyContentCheck) + " IN " + inList([]string{audit.ContentCheckOk, audit.ContentCheckUnconfirmed, audit.ContentCheckIncomplete}) + "))",
 	audit.CondPAMStatusExpected:       "(" + pamAnsweredSQL + " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionPAMReplay) + ")",
 	audit.CondPAMCapturePartial:       "(" + pamRecordedStreamSQL + " AND " + attr(audit.KeyContentCapture) + " = " + lit(audit.ContentCapturePartial) + ")",
@@ -234,7 +234,7 @@ var (
 	pamRecordedStreamSQL         = "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseClose) + " AND " + pamSubresourceSQL + " AND " + pamAnsweredSQL + ")"
 	pamReplayAnsweredSQL         = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " AND " + pamAnsweredSQL + ")"
 	pamServedReplaySQL           = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionPAMReplay) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")"
-	pamCaptureStoredSQL          = attr(audit.KeyContentCapture) + " IN (" + lit(audit.ContentCaptureComplete) + ", " + lit(audit.ContentCaptureTerminatedAtCap) + ", " + lit(audit.ContentCapturePartial) + ")"
+	pamCaptureStoredSQL          = attr(audit.KeyContentCapture) + " IN (" + lit(audit.ContentCaptureComplete) + ", " + lit(audit.ContentCaptureTerminatedAtCap) + ", " + lit(audit.ContentCapturePartial) + ", " + lit(audit.ContentCaptureStreamCut) + ")"
 )
 
 var k8sTargetSQL = "(" + attr(audit.KeyNamespace) + " != '' OR arrayExists(k -> startsWith(k, 'krateo.audit.object_ref.'), mapKeys(LogAttributes)))"

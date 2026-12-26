@@ -31,7 +31,10 @@ const (
 // The values of krateo.audit.content.capture (v0.19.0): how the capture of a
 // stream's recording ended.
 const (
-	// ContentCaptureComplete: the whole session was recorded.
+	// ContentCaptureComplete: everything the proxy received until the session's
+	// end is stored, the end piece included; it does not say that the proxy
+	// received everything the command wrote. For large outputs, compare the size
+	// or checksum with the source.
 	ContentCaptureComplete = "complete"
 	// ContentCaptureTerminatedAtCap: the proxy TERMINATED the session when it
 	// reached the recording's size cap.
@@ -39,13 +42,18 @@ const (
 	// ContentCaptureFailed: the recording could not be stored.
 	ContentCaptureFailed = "failed"
 	// ContentCapturePartial (v0.32.0): pieces of the recording were stored and
-	// the end piece was not. Complete and terminated_at_cap mean the end piece
-	// is stored.
+	// the end piece was not. Complete, terminated_at_cap and stream_cut mean the
+	// end piece is stored.
 	ContentCapturePartial = "partial"
+	// ContentCaptureStreamCut (v0.36.0): everything the proxy received was
+	// stored, the end piece included, but the stream from the API server ended
+	// without its status message or a close frame, so the end of the session's
+	// output may be missing.
+	ContentCaptureStreamCut = "stream_cut"
 )
 
-// The values of krateo.audit.content.capture_reason (v0.32.0): why a capture
-// did not end whole.
+// The values of krateo.audit.content.capture_reason (v0.32.0): why the end
+// piece was not stored, or nothing was.
 const (
 	// ContentCaptureReasonRecordingFailed: the store failed while recording.
 	ContentCaptureReasonRecordingFailed = "recording_failed"
@@ -65,6 +73,10 @@ const (
 	ContentCheckBroken      = "broken"
 	ContentCheckNotFound    = "not_found"
 	ContentCheckUnavailable = "unavailable"
+	// ContentCheckTooLarge (a failure's, v0.36.0): the recording is larger than
+	// the service is set to open, so it was not served. It says nothing about
+	// whether the recording is intact.
+	ContentCheckTooLarge = "too_large"
 	// ContentCaptureReasonNotStarted: the recording never started.
 	ContentCaptureReasonNotStarted = "not_started"
 )
@@ -93,10 +105,10 @@ func subresourceIs(present *record.Record, subs ...string) bool {
 }
 
 // captureStored reports whether krateo.audit.content.capture says a recording,
-// or the pieces of one, were stored: complete, terminated at the cap, or
-// partial (v0.32.0).
+// or the pieces of one, were stored: complete, terminated at the cap, partial
+// (v0.32.0) or cut off by the stream (v0.36.0).
 func captureStored(present *record.Record) bool {
-	return captureIs(present, ContentCaptureComplete, ContentCaptureTerminatedAtCap, ContentCapturePartial)
+	return captureIs(present, ContentCaptureComplete, ContentCaptureTerminatedAtCap, ContentCapturePartial, ContentCaptureStreamCut)
 }
 
 // captureIs reports whether krateo.audit.content.capture is one of values.
@@ -131,13 +143,13 @@ func replayAnswered(present *record.Record) bool {
 }
 
 // checkContradictsOutcome is condition pam_check_contradicts_outcome (v0.32.0):
-// ok, unconfirmed and incomplete are a success's, mismatch, broken, not_found
-// and unavailable a failure's. A value outside the set is bad-enum on its own.
+// ok, unconfirmed and incomplete are a success's, mismatch, broken, not_found,
+// unavailable and too_large a failure's. A value outside the set is bad-enum on its own.
 func checkContradictsOutcome(present *record.Record) bool {
 	c := strOf(present, KeyContentCheck)
 	switch strOf(present, KeyOutcome) {
 	case OutcomeSuccess:
-		return slices.Contains([]string{ContentCheckMismatch, ContentCheckBroken, ContentCheckNotFound, ContentCheckUnavailable}, c)
+		return slices.Contains([]string{ContentCheckMismatch, ContentCheckBroken, ContentCheckNotFound, ContentCheckUnavailable, ContentCheckTooLarge}, c)
 	case OutcomeFailure:
 		return slices.Contains([]string{ContentCheckOk, ContentCheckUnconfirmed, ContentCheckIncomplete}, c)
 	}

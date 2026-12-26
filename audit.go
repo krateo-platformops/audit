@@ -756,10 +756,10 @@ type Content struct {
 	// only when it is of format sha256_hex (ValidSHA256Hex).
 	SHA256 string
 	// Capture is how the capture ended -> krateo.audit.content.capture:
-	// ContentCaptureComplete, ContentCaptureTerminatedAtCap or
-	// ContentCaptureFailed.
+	// ContentCaptureComplete, ContentCaptureTerminatedAtCap,
+	// ContentCaptureFailed, ContentCapturePartial or ContentCaptureStreamCut.
 	Capture string
-	// CaptureReason is why a capture did not end whole ->
+	// CaptureReason is why the end piece was not stored, or nothing was ->
 	// krateo.audit.content.capture_reason (v0.32.0): ContentCaptureReason*.
 	// Set with ContentCapturePartial (required there) or ContentCaptureFailed.
 	CaptureReason string

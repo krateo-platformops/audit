@@ -1181,6 +1181,16 @@ func pamRows(rich []attribute.KeyValue) []fixtureRow {
 		fixtureRow{"a replay in pieces, no pieces", setKey(replay, s(audit.KeyContentObjectKey, "sessions/2026/12/17/00000000-0000-4000-8000-0000000000bb/"))},
 		fixtureRow{"a replay of one object, with pieces", setKey(replay, attribute.Int64(audit.KeyContentPieces, 18))},
 		fixtureRow{"a failed replay with pieces", setKey(failedReplay, attribute.Int64(audit.KeyContentPieces, 18))},
+		// v0.36.0: the capture stream_cut and the check too_large.
+		fixtureRow{"a recording in pieces, stream_cut", setKey(partial, s(audit.KeyContentCapture, audit.ContentCaptureStreamCut))},
+		fixtureRow{"a recording in pieces, stream_cut, no head hash", drop(setKey(partial, s(audit.KeyContentCapture, audit.ContentCaptureStreamCut)), audit.KeyContentHeadSHA256)},
+		fixtureRow{"a recording in pieces, stream_cut, no key", drop(setKey(partial, s(audit.KeyContentCapture, audit.ContentCaptureStreamCut)), audit.KeyContentObjectKey)},
+		fixtureRow{"a recording in pieces, stream_cut, no counts", drop(setKey(partial, s(audit.KeyContentCapture, audit.ContentCaptureStreamCut)), audit.KeyContentBytesStdin, audit.KeyContentBytesStdout, audit.KeyContentBytesStderr)},
+		fixtureRow{"a recording in pieces, stream_cut, a reason", setKey(partial, s(audit.KeyContentCapture, audit.ContentCaptureStreamCut), s(audit.KeyContentCaptureReason, audit.ContentCaptureReasonProtocol))},
+		fixtureRow{"a whole recording, stream_cut, no hash", drop(setKey(whole, s(audit.KeyContentCapture, audit.ContentCaptureStreamCut)), audit.KeyContentSHA256)},
+		fixtureRow{"a replay, too_large", setKey(replay, s(audit.KeyContentCheck, audit.ContentCheckTooLarge))},
+		fixtureRow{"a replay that failed, too_large", drop(setKey(failedReplay, s(audit.KeyContentCheck, audit.ContentCheckTooLarge)), audit.KeyContentGivenHeadSHA256)},
+		fixtureRow{"a replay that failed, too_large, with a given hash", setKey(failedReplay, s(audit.KeyContentCheck, audit.ContentCheckTooLarge))},
 		fixtureRow{"a given hash on a stream close", setKey(rich, s(audit.KeyContentGivenHeadSHA256, "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069"))},
 	)
 	return rows

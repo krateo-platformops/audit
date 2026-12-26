@@ -52,7 +52,7 @@ func v32Rows() [][]attribute.KeyValue {
 	for _, a := range []string{audit.ActionPAMReplay, audit.ActionPAMReplayList, audit.ActionPAMRequest} {
 		for _, o := range []string{audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeDenied} {
 			add(s(audit.KeyAction, a), s(audit.KeyOutcome, o))
-			for _, c := range []string{audit.ContentCheckOk, audit.ContentCheckUnconfirmed, audit.ContentCheckIncomplete, audit.ContentCheckMismatch, audit.ContentCheckBroken, audit.ContentCheckNotFound, audit.ContentCheckUnavailable} {
+			for _, c := range []string{audit.ContentCheckOk, audit.ContentCheckUnconfirmed, audit.ContentCheckIncomplete, audit.ContentCheckMismatch, audit.ContentCheckBroken, audit.ContentCheckNotFound, audit.ContentCheckUnavailable, audit.ContentCheckTooLarge} {
 				add(s(audit.KeyAction, a), s(audit.KeyOutcome, o), s(audit.KeyContentCheck, c))
 			}
 			for _, r := range []string{audit.DenialReasonReplayOwnSession, audit.DenialReasonReplayNotAllowed} {

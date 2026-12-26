@@ -339,5 +339,7 @@ go run github.com/krateo-platformops/audit/cmd/auditschema sql
 array of them) and prints one line per violation, key and reason only. An
 input it cannot decode is reported by position, field or key and a reason,
 never by its value. Exit 1 when a record breaks the schema, 2 on a usage or
-input error. `sql` prints the
+input error. With `-accept-marked-gaps` (v0.36.0, off by default) an
+`incomplete` key is accepted and counted on a line of its own; see
+[usage](./usage.md#testing-a-writer). `sql` prints the
 `krateo_audit` conformance queries; see [usage](./usage.md#checking-the-live-table).
