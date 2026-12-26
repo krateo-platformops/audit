@@ -1375,16 +1375,15 @@ const (
 	// this is the person the program carries the step out for, so it is read from
 	// the object and says nothing alone: krateo.audit.acted_by.source says whether
 	// anybody verified it. Required on grant.request, grant.approve and
-	// grant.deny, optional on the controller's other actions, refused on
-	// grant.expire (nobody did that step: the time of the grant ran out). On the
-	// three steps a person did, a name that is not known is named in
-	// krateo.audit.incomplete (marker acted_by_name, v0.35.0) and the key is
-	// absent, with krateo.audit.acted_by.source: the step stays visible as one
-	// without a named person. On grant.revoke (somebody took the grant away) the
-	// same: a revoke with a name has it, a revoke whose name is not known has the
-	// marker, and a revoke the program did itself has neither the name nor the
-	// marker. The name and the marker together on a step a person did, or on a
-	// revoke, are a finding; the marker on grant.expire is refused. The
+	// grant.deny, and on a grant.revoke without krateo.audit.acted_by.program;
+	// optional on the controller's other actions, refused on grant.expire (nobody
+	// did that step: the time of the grant ran out). On these four steps a name
+	// that is not known is named in krateo.audit.incomplete (marker acted_by_name,
+	// v0.35.0) and the key is absent, with krateo.audit.acted_by.source: the step
+	// stays visible as one without a named person. A grant.revoke has exactly one
+	// of three: the name, the marker, or krateo.audit.acted_by.program (the
+	// program itself ended the grant). The name and the marker together on one of
+	// the four steps are a finding; the marker on grant.expire is refused. The
 	// controller's only.
 	KeyActedByName = "krateo.audit.acted_by.name"
 	// KeyActedBySource is "krateo.audit.acted_by.source". How far
@@ -1394,6 +1393,13 @@ const (
 	// Required when acted_by.name is there, refused without it. The same idea as
 	// krateo.audit.review.decided_by. The controller's only.
 	KeyActedBySource = "krateo.audit.acted_by.source"
+	// KeyActedByProgram is "krateo.audit.acted_by.program". true says that the
+	// program itself ended the grant (v0.35.0). Only the value true, only on
+	// grant.revoke, and only where neither krateo.audit.acted_by.name nor the
+	// marker acted_by_name (krateo.audit.incomplete) is on the record: a revoke
+	// has exactly one of the three. Left out on every other record; absent never
+	// means false. The controller's only.
+	KeyActedByProgram = "krateo.audit.acted_by.program"
 	// KeyGrantScope is "krateo.audit.grant.scope". The kind of right a grant
 	// releases (v0.32.0): view or change. Never required: when it is missing the
 	// right was removed or changed in the configuration after the request, and its
@@ -3277,12 +3283,17 @@ const (
 	// or marked acted_by_name (v0.35.0) when the name is not known.
 	CondGrantPersonStep Condition = "grant_person_step"
 	// CondActedByExpected: grant_person_step, or krateo.action is grant.revoke and
-	// the marker acted_by_name is in krateo.audit.incomplete (v0.35.0): the record
-	// is of a step that has a person, or says that the person is not known;
-	// krateo.audit.acted_by.name is required, or marked.
+	// krateo.audit.acted_by.program is absent (v0.35.0): the record does not say
+	// that the program itself ended the grant, so krateo.audit.acted_by.name is
+	// required, or marked acted_by_name when the name is not known.
 	CondActedByExpected Condition = "acted_by_expected"
 	// CondActedByNamed: krateo.audit.acted_by.name is present.
 	CondActedByNamed Condition = "acted_by_named"
+	// CondActedByProgramAllowed: krateo.action is grant.revoke,
+	// krateo.audit.acted_by.name is absent and the marker acted_by_name is not in
+	// krateo.audit.incomplete (v0.35.0): the record may say that the program
+	// itself ended the grant (krateo.audit.acted_by.program).
+	CondActedByProgramAllowed Condition = "acted_by_program_allowed"
 	// CondGrantTimesAllowed: krateo.action is grant.approve, grant.revoke or
 	// grant.expire: the steps that may carry the period of the grant (not_before
 	// and expires_at); a request and a denial never do.
@@ -3503,7 +3514,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM, WriterIdentityProvider}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondCompareAction, CondAuditGap, CondItemsNothingExecuted, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondReviewDecidedByPerson, CondReviewDecidedByNoPerson, CondPersonNamed, CondReviewPersonUnexpected, CondAccessBindingWrite, CondAccessRoleWrite, CondAccessWrite, CondAccessRoleAllowed, CondAccessBasisNeeded, CondAccessBasisContradictsOutcome, CondObjectScopeContradicts, CondAccessCreatedByUpdate, CondAccessBeforeExpected, CondAccessPersonRecipient, CondAccessRecipientsCountMismatch, CondApprovalStepNoneAllowed, CondAffectedUserRequired, CondMembershipOrBaseline, CondMembershipOriginReferenced, CondOriginRefNameAllowed, CondBaselineWithGroup, CondBaselineWithoutGroup, CondGroupNamedAllowed, CondGroupCountAllowed, CondAccountGroupWrite, CondInvitationWrite, CondV33Signal, CondV34Signal, CondAccessBindingExpected, CondAccessRoleExpected, CondAccessRulesExpected, CondAccountGroupExpected, CondInvitationExpected, CondMembershipOriginExpected, CondConsentExpected, CondMembershipObjectStep, CondMembershipOriginAllowed, CondMembershipObjectDirect, CondControllerVerbRefused, CondMembershipObjectNamed, CondMembershipObjectUIDExpected, CondMembershipObjectFailed, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPLinkActions, CondIDPSessionLinkActions, CondIDPSessionActions, CondIDPSessionHashNull, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProviderLinkSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondLookupSucceeded, CondAffectedClaimAllowed, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionRemovalSucceeded, CondLogoutSucceeded, CondLogoutActorNotHuman, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMAuthorisedByGrant, CondPAMReplayListing, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondGrantExpire, CondGrantPersonStep, CondActedByExpected, CondActedByNamed, CondGrantTimesAllowed, CondGrantTimesRequired, CondGrantTimesUnpaired, CondGrantTargetWithoutScope, CondGrantObjectMismatch, CondGrantRequestIDMismatch, CondGrantPhaseMismatch, CondGrantStep, CondPAMReplayAnswered, CondPAMReplayPerson, CondPAMReplayOwnSession, CondPAMCheckContradictsOutcome, CondPAMCheckGiven, CondPAMNullGivenHead, CondPAMStatusExpected, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMCapturePartial, CondPAMCaptureReasoned, CondPAMNotStartedPartial, CondPAMNullHead, CondPAMKeyContradictsPieces, CondPAMInPieces, CondPAMWholeStored, CondPAMObjectStored, CondPAMPiecesAllowed, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondCompareAction, CondAuditGap, CondItemsNothingExecuted, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondReviewDecidedByPerson, CondReviewDecidedByNoPerson, CondPersonNamed, CondReviewPersonUnexpected, CondAccessBindingWrite, CondAccessRoleWrite, CondAccessWrite, CondAccessRoleAllowed, CondAccessBasisNeeded, CondAccessBasisContradictsOutcome, CondObjectScopeContradicts, CondAccessCreatedByUpdate, CondAccessBeforeExpected, CondAccessPersonRecipient, CondAccessRecipientsCountMismatch, CondApprovalStepNoneAllowed, CondAffectedUserRequired, CondMembershipOrBaseline, CondMembershipOriginReferenced, CondOriginRefNameAllowed, CondBaselineWithGroup, CondBaselineWithoutGroup, CondGroupNamedAllowed, CondGroupCountAllowed, CondAccountGroupWrite, CondInvitationWrite, CondV33Signal, CondV34Signal, CondAccessBindingExpected, CondAccessRoleExpected, CondAccessRulesExpected, CondAccountGroupExpected, CondInvitationExpected, CondMembershipOriginExpected, CondConsentExpected, CondMembershipObjectStep, CondMembershipOriginAllowed, CondMembershipObjectDirect, CondControllerVerbRefused, CondMembershipObjectNamed, CondMembershipObjectUIDExpected, CondMembershipObjectFailed, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPLinkActions, CondIDPSessionLinkActions, CondIDPSessionActions, CondIDPSessionHashNull, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProviderLinkSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondLookupSucceeded, CondAffectedClaimAllowed, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionRemovalSucceeded, CondLogoutSucceeded, CondLogoutActorNotHuman, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMAuthorisedByGrant, CondPAMReplayListing, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondGrantExpire, CondGrantPersonStep, CondActedByExpected, CondActedByNamed, CondActedByProgramAllowed, CondGrantTimesAllowed, CondGrantTimesRequired, CondGrantTimesUnpaired, CondGrantTargetWithoutScope, CondGrantObjectMismatch, CondGrantRequestIDMismatch, CondGrantPhaseMismatch, CondGrantStep, CondPAMReplayAnswered, CondPAMReplayPerson, CondPAMReplayOwnSession, CondPAMCheckContradictsOutcome, CondPAMCheckGiven, CondPAMNullGivenHead, CondPAMStatusExpected, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMCapturePartial, CondPAMCaptureReasoned, CondPAMNotStartedPartial, CondPAMNullHead, CondPAMKeyContradictsPieces, CondPAMInPieces, CondPAMWholeStored, CondPAMObjectStored, CondPAMPiecesAllowed, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "dry_run", "authentication_methods", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "access_role", "membership_origin", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", "account_groups", "invitation_groups", "stream_id", "grant_id", "content_object_key", "content_hash", "content_head_hash", "acted_by_name", "grant_scope_name", "refused_value", "writer", "value_length", "value_left_out", "roles_cut", "name_cut", "source_ips_cut", "user_agent_cut", "access_list_entry", "target"}
 
@@ -8551,12 +8562,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The person who did the step (v0.32.0): the requester, the approver, the one who denied, the one who revoked. The actor of the record is the controller's own service account; this is the person the program carries the step out for, so it is read from the object and says nothing alone: krateo.audit.acted_by.source says whether anybody verified it. Required on grant.request, grant.approve and grant.deny, optional on the controller's other actions, refused on grant.expire (nobody did that step: the time of the grant ran out). On the three steps a person did, a name that is not known is named in krateo.audit.incomplete (marker acted_by_name, v0.35.0) and the key is absent, with krateo.audit.acted_by.source: the step stays visible as one without a named person. On grant.revoke (somebody took the grant away) the same: a revoke with a name has it, a revoke whose name is not known has the marker, and a revoke the program did itself has neither the name nor the marker. The name and the marker together on a step a person did, or on a revoke, are a finding; the marker on grant.expire is refused. The controller's only.",
+		Description:    "The person who did the step (v0.32.0): the requester, the approver, the one who denied, the one who revoked. The actor of the record is the controller's own service account; this is the person the program carries the step out for, so it is read from the object and says nothing alone: krateo.audit.acted_by.source says whether anybody verified it. Required on grant.request, grant.approve and grant.deny, and on a grant.revoke without krateo.audit.acted_by.program; optional on the controller's other actions, refused on grant.expire (nobody did that step: the time of the grant ran out). On these four steps a name that is not known is named in krateo.audit.incomplete (marker acted_by_name, v0.35.0) and the key is absent, with krateo.audit.acted_by.source: the step stays visible as one without a named person. A grant.revoke has exactly one of three: the name, the marker, or krateo.audit.acted_by.program (the program itself ended the grant). The name and the marker together on one of the four steps are a finding; the marker on grant.expire is refused. The controller's only.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
-			WriterController:       {Level: LevelConditional, When: "the action is grant.request, grant.approve or grant.deny (required, or marked acted_by_name), or grant.revoke marked acted_by_name; optional on the controller's other actions except grant.expire", Check: CondActedByExpected, Markable: true},
+			WriterController:       {Level: LevelConditional, When: "the action is grant.request, grant.approve or grant.deny, or grant.revoke without krateo.audit.acted_by.program (required, or marked acted_by_name); optional on the controller's other actions except grant.expire", Check: CondActedByExpected, Markable: true},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
@@ -8586,6 +8597,35 @@ var schemaKeys = []KeySpec{
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelConditional, When: "krateo.audit.acted_by.name is present", Check: CondActedByNamed},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyActedByProgram,
+		Type:           TypeBool,
+		Semconv:        "none",
+		Values:         []string{"true"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondActedByProgramAllowed,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "true says that the program itself ended the grant (v0.35.0). Only the value true, only on grant.revoke, and only where neither krateo.audit.acted_by.name nor the marker acted_by_name (krateo.audit.incomplete) is on the record: a revoke has exactly one of the three. Left out on every other record; absent never means false. The controller's only.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the program itself ended the grant"},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},

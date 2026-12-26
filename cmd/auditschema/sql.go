@@ -95,9 +95,10 @@ var conditionSQL = map[audit.Condition]string{
 	// The steps of a grant (v0.32.0).
 	audit.CondGrantStep:               "(" + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + ")",
 	audit.CondGrantExpire:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantExpire) + ")",
-	audit.CondActedByExpected:         "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionGrantRequest, audit.ActionGrantApprove, audit.ActionGrantDeny}) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantRevoke) + " AND " + marked("acted_by_name") + "))",
+	audit.CondActedByExpected:         "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionGrantRequest, audit.ActionGrantApprove, audit.ActionGrantDeny}) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantRevoke) + " AND " + attr(audit.KeyActedByProgram) + " = ''))",
 	audit.CondGrantPersonStep:         "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionGrantRequest, audit.ActionGrantApprove, audit.ActionGrantDeny}) + ")",
 	audit.CondActedByNamed:            "(" + attr(audit.KeyActedByName) + " != '')",
+	audit.CondActedByProgramAllowed:   "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantRevoke) + " AND " + attr(audit.KeyActedByName) + " = '' AND NOT " + marked(audit.MarkerActedByName) + ")",
 	audit.CondGrantTimesAllowed:       "(" + attr(audit.KeyAction) + " IN " + inList(audit.GrantTimesActions()) + ")",
 	audit.CondGrantTimesRequired:      "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantApprove) + " AND " + attr(audit.KeyTimeSource) + " = " + lit(audit.TimeSourceStored) + ")",
 	audit.CondGrantTimesUnpaired:      "((" + attr(audit.KeyGrantNotBefore) + " != '' AND " + attr(audit.KeyGrantExpiresAt) + " = '') OR (" + attr(audit.KeyGrantNotBefore) + " = '' AND " + attr(audit.KeyGrantExpiresAt) + " != ''))",
@@ -498,6 +499,9 @@ func rulesSQL(w audit.Writer) string {
 	if w == audit.WriterController {
 		// The origin of membership.request and membership.withdraw is never excused by a mark.
 		add("membership_object_origin_marked", attr(audit.KeyAction)+" IN "+inList(audit.MembershipObjectActions())+" AND "+marked("membership_origin"))
+		// The name and the mark that says it is not known, together on a step a person did or on a revoke (v0.35.0).
+		add("acted_by_name_and_mark", attr(audit.KeyAction)+" IN "+inList([]string{audit.ActionGrantRequest, audit.ActionGrantApprove, audit.ActionGrantDeny, audit.ActionGrantRevoke})+
+			" AND "+attr(audit.KeyActedByName)+" != '' AND "+marked(audit.MarkerActedByName))
 	}
 	add("value_too_long", valueTooLongSQL())
 	if len(notForWriter) > 0 {

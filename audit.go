@@ -651,7 +651,7 @@ type Event struct {
 	// when the Event leaves them empty.
 	ActedByName, ActedBySource string
 	// ActedByProgram says, on ActionGrantRevoke with no ActedByName, that the program revoked the grant itself
-	// (v0.35.0): the record then has no name and no marker. Without it a revoke with no name is marked
+	// (v0.35.0) -> krateo.audit.acted_by.program, true. Without it a revoke with no name is marked
 	// acted_by_name, "not known": a writer that does not say it did it itself claims nothing. With a name the
 	// field is ignored, and Emit returns ErrActedByProgramHasName after it wrote the record.
 	ActedByProgram                   bool
@@ -1218,12 +1218,6 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// named, never filled with the person who invited them.
 		markers = insertMarker(markers, "acted_by_name")
 	}
-	if e.writer == WriterController && ev.Action == ActionGrantRevoke && !(ev.ActedByName != "" && ValidPrintableText(ev.ActedByName)) &&
-		!(ev.ActedByProgram && ev.ActedByName == "") && MarkerAllowed(MarkerActedByName, e.writer) {
-		// A revoke with no name that the writer did not say the program did itself (v0.35.0): the person is not
-		// known, and the gap is named. The honest default is "not known", never "the program".
-		markers = insertMarker(markers, MarkerActedByName)
-	}
 	if e.writer != WriterPAM && ev.hasPAMFields(e.writer) {
 		// pam fields, but not the pam writer's rules: nothing withheld the v0.3
 		// keys and no gap of pam's own was marked. Say so.
@@ -1605,6 +1599,11 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 		if slices.Contains(actedBySources, ev.ActedBySource) {
 			add(KeyActedBySource, ev.ActedBySource)
 		}
+	}
+	if ev.ActedByProgram && ev.ActedByName == "" && ev.Action == ActionGrantRevoke {
+		// The program itself ended the grant (v0.35.0). A revoke with neither this key nor a name is marked
+		// acted_by_name (condition acted_by_expected): the default is "not known", never "the program".
+		attrs = append(attrs, attribute.Bool(KeyActedByProgram, true))
 	}
 	if slices.Contains(GrantStepActions, ev.Action) {
 		if slices.Contains(grantScopes, ev.GrantScope) {

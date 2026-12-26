@@ -105,6 +105,8 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	"krateo.audit.items", "krateo.audit.gap.count", "krateo.audit.gap.first_unix_nano", "krateo.audit.gap.last_unix_nano", "krateo.audit.gap.reason",
 	// v0.35.0: the keys of a recorded consent.
 	"krateo.audit.consent.kind", "krateo.audit.consent.text_version", "krateo.audit.consent.given_at",
+	// v0.35.0: the program itself ended the grant.
+	"krateo.audit.acted_by.program",
 	// v0.33.0-rc.2: how many groups a person has, written only where the list was cut.
 	"krateo.audit.user.roles_count", "krateo.audit.impersonated_user.roles_count", "krateo.audit.left_out_bytes",
 	// v0.32.0: a recording kept in pieces, the replay's check, the source of a step's time and the steps of a grant.

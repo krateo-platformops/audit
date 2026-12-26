@@ -889,10 +889,12 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   `controller` (a human actor is refused); `affected_user.name` is the person
   the grant is for (required); `krateo.audit.acted_by.name` is the person who
   did the step (required on a request, an approval and a denial; absent on an
-  expiry, and on a revoke the program did itself) with
-  `krateo.audit.acted_by.source`, required with the name: `admission` (an
-  admission policy guarantees the name is the signed-in user who wrote it) or
-  `object_status` (the program read it from the object; nobody verified it).
+  expiry; a revoke has exactly one of the name, the marker `acted_by_name` and
+  `krateo.audit.acted_by.program`, which says that the program itself ended the
+  grant) with `krateo.audit.acted_by.source`, required with the name:
+  `admission` (an admission policy guarantees the name is the signed-in user who
+  wrote it) or `object_status` (the program read it from the object; nobody
+  verified it).
   The object is the Grant: `object_ref.api_group` `breakglass.krateo.io`,
   `resource` `grants`, `name` and `uid` (all required), `namespace` when it is
   namespaced; another group or resource is refused. `krateo.audit.request_id`
@@ -1761,14 +1763,24 @@ name and the marker together on one of the three steps are a finding (`marked-bu
 marker on `grant.expire`, which nobody does, is refused. A record with a name is as in v0.34.0.
 
 `grant.expire` means the time of the grant ran out: nobody did it, and it has no name and no marker.
-`grant.revoke` means somebody, or the program itself, took the grant away before that. A revoke has one of
-three forms: with `krateo.audit.acted_by.name` (a person did it); with no name and the marker `acted_by_name`
-(somebody did it and the name is not known: Check answers `incomplete` for the key); or with neither (the
-program did it itself). Emit writes the third form only when `Event.ActedByProgram` is true and
-`Event.ActedByName` is empty; with no name and nothing said it raises the marker, so a writer that does not
-say anything claims nothing. With a name, `ActedByProgram` is ignored and Emit returns
-`ErrActedByProgramHasName` after it wrote the record. A name and the marker together on a revoke are a
-finding (`marked-but-present`).
+`grant.revoke` means somebody, or the program itself, took the grant away before that. A revoke has exactly one
+of three:
+
+- `krateo.audit.acted_by.name`: a person did it.
+- The marker `acted_by_name` in `krateo.audit.incomplete`: the name is not known. Check answers `incomplete` for
+  the name.
+- `krateo.audit.acted_by.program`, a boolean that is only ever `true`: the program itself ended the grant.
+
+With none of the three, Check answers `missing` for the name. Two of them are a finding: the name and the marker
+together are `marked-but-present`, and the program key beside either is `unexpected`. The value `false` is
+`bad-enum`, and the key on any other action is `unexpected` (on any other writer, `not-for-writer`). A writer that
+does not use Emit writes the key itself, as a boolean.
+
+Emit writes the program key only when `Event.ActedByProgram` is true and `Event.ActedByName` is empty; with no
+name and nothing said it raises the marker, so a writer that does not say anything claims nothing. With a name,
+`ActedByProgram` is ignored and Emit returns `ErrActedByProgramHasName` after it wrote the record.
+
+Example: `Event{Action: audit.ActionGrantRevoke, ActedByProgram: true}`.
 
 ## Adopting v0.32.0: the link between a sign-in's two records
 

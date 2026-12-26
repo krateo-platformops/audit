@@ -613,10 +613,12 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondGrantPersonStep:
 		return grantPersonStep(present), true
 	case CondActedByExpected:
-		return grantPersonStep(present) || actionIs(present, ActionGrantRevoke) && actedByMarked(present), true
+		return grantPersonStep(present) || actionIs(present, ActionGrantRevoke) && !has(KeyActedByProgram), true
 	case CondActedByNamed:
 		_, ok := present.Get(KeyActedByName)
 		return ok, true
+	case CondActedByProgramAllowed:
+		return actionIs(present, ActionGrantRevoke) && !has(KeyActedByName) && !actedByMarked(present), true
 	case CondGrantTimesAllowed:
 		return actionIs(present, grantTimesActions...), true
 	case CondGrantTimesRequired:
@@ -903,7 +905,7 @@ func targets(w Writer, present map[string]attribute.Value) int {
 // markerExcludesKey reports whether the marker m and its key together on one record are a finding. They
 // are for every marker but acted_by_name, whose key is also written beside the marker on a
 // membership.leave (v0.34.0): there the name and the marker stay valid, and only the three steps a
-// person did (v0.35.0) take the pair as a finding.
+// person did and a revoke (v0.35.0) take the pair as a finding.
 func markerExcludesKey(m string, present *record.Record) bool {
 	return m != MarkerActedByName || grantPersonStep(present) || actionIs(present, ActionGrantRevoke)
 }

@@ -173,7 +173,7 @@ var eventFieldKeys = map[string][]string{
 	"TimeSource":                       {KeyTimeSource},
 	"GrantScopeName":                   {KeyGrantScopeName},
 	"ActedByName":                      {KeyActedByName},
-	"ActedByProgram":                   nil, // not a key: it decides whether a revoke without a name is marked acted_by_name
+	"ActedByProgram":                   {KeyActedByProgram},
 	"ActedBySource":                    {KeyActedBySource},
 	"GrantScope":                       {KeyGrantScope},
 	"GrantTargetNamespace":             {KeyGrantTargetNamespace},

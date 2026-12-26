@@ -557,7 +557,7 @@ var actionLiterals = []actionLiteral{
 	{"controller", "grant.request", "a person asked for a grant (v0.32.0): one record, phase result; the object is the Grant (breakglass.krateo.io, grants), krateo.audit.affected_user.name the person it is for, krateo.audit.acted_by.name the one who asked"},
 	{"controller", "grant.approve", "a grant was approved (v0.32.0): as grant.request; krateo.audit.acted_by.name the approver; the period of the grant in krateo.audit.grant.not_before and expires_at when the time stands on the object"},
 	{"controller", "grant.deny", "a grant was denied (v0.32.0): as grant.request; krateo.audit.acted_by.name the one who denied"},
-	{"controller", "grant.revoke", "a grant was revoked (v0.32.0): as grant.request; krateo.audit.acted_by.name the one who revoked, absent when the program did it itself"},
+	{"controller", "grant.revoke", "a grant was revoked (v0.32.0): as grant.request; exactly one of krateo.audit.acted_by.name (the one who revoked), the marker acted_by_name (the name is not known) and krateo.audit.acted_by.program (the program itself ended the grant)"},
 	{"controller", "grant.expire", "a grant ran out (v0.32.0): as grant.request, with no krateo.audit.acted_by.name: nobody did the step"},
 	{"controller", "access.mark.remove", "the mark of a namespace as without access was removed (v0.30.0), as access.mark.set"},
 	// core-provider's own writes (v0.14.0), at core-provider@b1f9b5f (core-provider#423, #464),

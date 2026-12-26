@@ -54,6 +54,7 @@ var controllerOnlyKeys = map[string]bool{
 	KeyMembershipOrigin: true, KeyMembershipOriginRefAPIGroup: true, KeyMembershipOriginRefResource: true, KeyMembershipOriginRefUID: true,
 	KeyMembershipOriginRefNamespace: true, KeyMembershipOriginRefName: true, KeyBaselineGroups: true, KeyHelmHook: true,
 	KeyConsentKind: true, KeyConsentTextVersion: true, KeyConsentGivenAt: true, // v0.35.0
+	KeyActedByProgram: true, // v0.35.0
 }
 
 // accountKeys are the request writer's lists of local accounts and invitations.

@@ -229,6 +229,7 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyGrantScopeName:          attribute.StringValue("example-right"),
 	audit.KeyActedByName:             attribute.StringValue("example-person"),
 	audit.KeyActedBySource:           attribute.StringValue("admission"),
+	audit.KeyActedByProgram:          attribute.BoolValue(true),
 	audit.KeyGrantScope:              attribute.StringValue("view"),
 	audit.KeyGrantTargetNamespace:    attribute.StringValue("example-ns"),
 	audit.KeyGrantNotBefore:          attribute.StringValue("2026-12-24T10:00:00Z"),
@@ -806,7 +807,7 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		uid := "00000000-0000-4000-8000-0000000000c1"
 		step := func(action string) []attribute.KeyValue {
 			row := dropKeys(rich, func(k string) bool {
-				return k == audit.KeyMembershipGroup || k == audit.KeyCRMProvider || k == audit.KeyDenialReason || k == audit.KeyRESTActionName || k == audit.KeyRESTActionNamespace
+				return k == audit.KeyMembershipGroup || k == audit.KeyCRMProvider || k == audit.KeyDenialReason || k == audit.KeyRESTActionName || k == audit.KeyRESTActionNamespace || k == audit.KeyActedByProgram
 			})
 			return setKey(row, s(audit.KeyAction, action), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyVerb, "update"), s(audit.KeyRecordPhase, audit.RecordPhaseResult),
 				s(audit.KeyObjectAPIGroup, audit.GrantAPIGroup), s(audit.KeyObjectResource, audit.GrantResource), s(audit.KeyObjectUID, uid),
@@ -869,12 +870,19 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"another write with the kind only", without(rich, audit.KeyConsentTextVersion, audit.KeyConsentGivenAt)},
 			fixtureRow{"another write with two keys", without(rich, audit.KeyConsentGivenAt)},
 			fixtureRow{"another write with none", without(rich, audit.KeyConsentKind, audit.KeyConsentTextVersion, audit.KeyConsentGivenAt)},
-			// v0.35.0: a revoke has a name, or no name and the mark, or neither
+			// v0.35.0: a revoke has exactly one of a name, the mark and the key that says the program itself ended the grant
 			fixtureRow{"a revoke with a person", revoke},
 			fixtureRow{"a revoke without a person, marked", setKey(without(revoke, audit.KeyActedByName, audit.KeyActedBySource), s(audit.KeyIncomplete, "acted_by_name"))},
 			fixtureRow{"a revoke without a person, not marked", without(revoke, audit.KeyActedByName, audit.KeyActedBySource)},
 			fixtureRow{"a revoke with a person, marked", setKey(revoke, s(audit.KeyIncomplete, "acted_by_name"))},
 			fixtureRow{"a revoke without a person, marked for something else", setKey(without(revoke, audit.KeyActedByName, audit.KeyActedBySource), s(audit.KeyIncomplete, "membership_origin"))},
+			fixtureRow{"a revoke by the program", setKey(without(revoke, audit.KeyActedByName, audit.KeyActedBySource), attribute.Bool(audit.KeyActedByProgram, true))},
+			fixtureRow{"a revoke by the program, false", setKey(without(revoke, audit.KeyActedByName, audit.KeyActedBySource), attribute.Bool(audit.KeyActedByProgram, false))},
+			fixtureRow{"a revoke by the program, with a person", setKey(revoke, attribute.Bool(audit.KeyActedByProgram, true))},
+			fixtureRow{"a revoke by the program, marked", setKey(without(revoke, audit.KeyActedByName, audit.KeyActedBySource), attribute.Bool(audit.KeyActedByProgram, true), s(audit.KeyIncomplete, "acted_by_name"))},
+			fixtureRow{"a revoke by the program, marked for something else", setKey(without(revoke, audit.KeyActedByName, audit.KeyActedBySource), attribute.Bool(audit.KeyActedByProgram, true), s(audit.KeyIncomplete, "membership_origin"))},
+			fixtureRow{"an approval by the program", setKey(without(approve, audit.KeyActedByName, audit.KeyActedBySource), attribute.Bool(audit.KeyActedByProgram, true))},
+			fixtureRow{"an expiry by the program", setKey(without(expire, audit.KeyActedByName, audit.KeyActedBySource), attribute.Bool(audit.KeyActedByProgram, true))},
 			fixtureRow{"a request, no time source", without(request, audit.KeyTimeSource)},
 			fixtureRow{"a time source off a grant step", setKey(rich, s(audit.KeyTimeSource, audit.TimeSourceStored))},
 		)
