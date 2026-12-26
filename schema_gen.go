@@ -1327,13 +1327,18 @@ const (
 	// pam.stream. pam's only (v0.19.0).
 	KeyContentBytesForward = "krateo.audit.content.bytes.forward"
 	// KeyContentCapture is "krateo.audit.content.capture". How the capture of the
-	// session ended: complete, the whole session was recorded; terminated_at_cap,
-	// the session was TERMINATED by the proxy when it reached the recording's size
-	// cap, so the recording is the session up to that point and the session did
+	// session ended: complete, everything the proxy received until the session's
+	// end is stored, the end piece included (it does not say that the proxy
+	// received everything the command wrote); terminated_at_cap, the session was
+	// TERMINATED by the proxy when it reached the recording's size cap, so the
+	// recording is what the proxy received up to that point, and the session did
 	// not go on; failed, the recording could not be stored; partial (v0.32.0),
-	// pieces of the recording were stored and the end piece was not (complete and
-	// terminated_at_cap mean the end piece is stored). On the close record of a
-	// pam.stream. pam's only (v0.19.0).
+	// pieces of the recording were stored and the end piece was not; stream_cut
+	// (v0.36.0), everything the proxy received was stored, the end piece included,
+	// but the stream from the API server ended without its status message or a
+	// close frame, so the end of the session's output may be missing (complete,
+	// terminated_at_cap and stream_cut mean the end piece is stored). On the close
+	// record of a pam.stream. pam's only (v0.19.0).
 	KeyContentCapture = "krateo.audit.content.capture"
 	// KeyContentPieces is "krateo.audit.content.pieces". The number of stored
 	// pieces of the session recording, the end piece included. Its presence says
@@ -1344,12 +1349,12 @@ const (
 	// pieces, where it is the number of pieces of the recording that was opened:
 	// present exactly when the object key has the prefix form, refused with the
 	// one-object form. A replay that was not served (failed: broken, mismatch,
-	// not_found, unavailable) may carry it and never must, because the number may
-	// be unknown; a refused replay and a listing never carry it. With the check
-	// incomplete, and on a failed replay such as mismatch, it is the number of
-	// pieces that ARE THERE, not the number the closing record names (that number
-	// is not on the replay's record: compare it with content.pieces on the closing
-	// record of the same recording, which the pam session id
+	// not_found, unavailable, too_large) may carry it and never must, because the
+	// number may be unknown; a refused replay and a listing never carry it. With
+	// the check incomplete, and on a failed replay such as mismatch, it is the
+	// number of pieces that ARE THERE, not the number the closing record names
+	// (that number is not on the replay's record: compare it with content.pieces
+	// on the closing record of the same recording, which the pam session id
 	// krateo.audit.pam.session_id finds, on the replay and on the closing record
 	// alike). pam's only (v0.32.0).
 	KeyContentPieces = "krateo.audit.content.pieces"
@@ -1360,13 +1365,13 @@ const (
 	// something was stored. A writer that stored the pieces and cannot give the
 	// hash omits the key and names content_head_hash in krateo.audit.incomplete.
 	// 64 zeros and the hash of no input are refused: the last stored piece carries
-	// the chain, so it is never empty. It is the end piece when the recording
-	// ended whole, and the last piece that was stored when the session ended
-	// because the store failed. pam's only (v0.32.0).
+	// the chain, so it is never empty. It is the end piece when the end piece was
+	// stored, and the last piece that was stored when the session ended because
+	// the store failed. pam's only (v0.32.0).
 	KeyContentHeadSHA256 = "krateo.audit.content.head_sha256"
-	// KeyContentCaptureReason is "krateo.audit.content.capture_reason". Why a
-	// capture did not end whole: recording_failed, the store failed while
-	// recording; protocol, the stream's protocol could not be recorded;
+	// KeyContentCaptureReason is "krateo.audit.content.capture_reason". Why the
+	// end piece was not stored, or nothing was: recording_failed, the store failed
+	// while recording; protocol, the stream's protocol could not be recorded;
 	// not_started, the recording never started, so only with failed (a stored
 	// piece says it did start). Only with content.capture partial (required) or
 	// failed (optional: a record without it stays valid). pam's only (v0.32.0).
@@ -1469,8 +1474,10 @@ const (
 	// recording has no end piece and the closing record names more pieces than are
 	// there (20 named, 18 there); it carries the given hash. Further: broken, a
 	// piece is changed, missing in the middle or does not fit; not_found, there is
-	// no such recording; unavailable, the store or the key could not be reached.
-	// Any other pairing with the outcome is refused. ok and mismatch also carry
+	// no such recording; unavailable, the store or the key could not be reached;
+	// too_large (v0.36.0), the recording is larger than the service is set to
+	// open, which says nothing about whether the recording is intact. Any other
+	// pairing with the outcome is refused. ok and mismatch also carry
 	// content.given_head_sha256. Written on a pam.replay that succeeded or failed,
 	// absent on a refusal. A failure names the session and never an object key.
 	// pam's only.
@@ -3345,7 +3352,7 @@ const (
 	CondPAMReplayOwnSession Condition = "pam_replay_own_session"
 	// CondPAMCheckContradictsOutcome: krateo.audit.content.check does not fit the
 	// outcome: ok, unconfirmed or incomplete on a failure, or mismatch, broken,
-	// not_found or unavailable on a success.
+	// not_found, unavailable or too_large on a success.
 	CondPAMCheckContradictsOutcome Condition = "pam_check_contradicts_outcome"
 	// CondPAMCheckGiven: krateo.action is pam.replay and
 	// krateo.audit.content.check is ok or mismatch: the caller gave the closing
@@ -3369,8 +3376,8 @@ const (
 	CondPAMStreamTarget Condition = "pam_stream_target"
 	// CondPAMCaptureStored: The record is a recorded stream's close record
 	// (pam_recorded_stream) and krateo.audit.content.capture is complete,
-	// terminated_at_cap or partial: a recording, or the pieces of one, were
-	// stored.
+	// terminated_at_cap, stream_cut or partial: a recording, or the pieces of one,
+	// were stored.
 	CondPAMCaptureStored Condition = "pam_capture_stored"
 	// CondPAMCapturePartial: The record is a recorded stream's close record
 	// (pam_recorded_stream) and krateo.audit.content.capture is partial: pieces of
@@ -3378,7 +3385,7 @@ const (
 	CondPAMCapturePartial Condition = "pam_capture_partial"
 	// CondPAMCaptureReasoned: The record is a recorded stream's close record
 	// (pam_recorded_stream) and krateo.audit.content.capture is partial or failed:
-	// a capture that did not end whole, which may say why.
+	// the end piece was not stored, or nothing was, and the record may say why.
 	CondPAMCaptureReasoned Condition = "pam_capture_reasoned"
 	// CondPAMNotStartedPartial: krateo.audit.content.capture is partial and
 	// krateo.audit.content.capture_reason is not_started: a stored piece says the
@@ -3386,8 +3393,8 @@ const (
 	CondPAMNotStartedPartial Condition = "pam_not_started_partial"
 	// CondPAMNullHead: krateo.audit.content.head_sha256 is 64 zeros or the SHA-256
 	// of no input (e3b0c442...b855): the last stored piece (the end piece, when
-	// the recording ended whole) carries the chain, so it is never empty. Judged
-	// on the value alone, whatever the byte counts.
+	// the end piece was stored) carries the chain, so it is never empty. Judged on
+	// the value alone, whatever the byte counts.
 	CondPAMNullHead Condition = "pam_null_head"
 	// CondPAMKeyContradictsPieces: On the close record of a recorded stream, or on
 	// a served pam.replay, krateo.audit.content.object_key is the prefix form
@@ -3498,12 +3505,12 @@ const (
 	// reason is delegation_refused: the token carried an act chain.
 	CondPAMDelegated Condition = "pam_delegated"
 	// CondPAMStdioStored: pam_stdio_stream and krateo.audit.content.capture is
-	// complete or terminated_at_cap: the stored recording of an exec or attach
-	// stream, which counts its bytes.
+	// complete, terminated_at_cap, stream_cut or partial: the stored recording of
+	// an exec or attach stream, which counts its bytes.
 	CondPAMStdioStored Condition = "pam_stdio_stored"
 	// CondPAMForwardStored: pam_forward_stream and krateo.audit.content.capture is
-	// complete or terminated_at_cap: the stored recording of a port-forward
-	// stream, which counts its bytes.
+	// complete, terminated_at_cap, stream_cut or partial: the stored recording of
+	// a port-forward stream, which counts its bytes.
 	CondPAMForwardStored Condition = "pam_forward_stored"
 	// CondPAMNullDigest: krateo.audit.content.sha256 is 64 zeros or the SHA-256 of
 	// no input (e3b0c442...b855) while a byte count of the same record is not
@@ -8284,7 +8291,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
-			WriterPAM:              {Level: LevelConditional, When: "a recording was stored (content.capture complete, terminated_at_cap or partial), or the record is a replay", Check: CondPAMObjectStored, Markable: true, OnlyWhen: CondPAMObjectStored, NotWhen: CondPAMKeyContradictsPieces},
+			WriterPAM:              {Level: LevelConditional, When: "a recording was stored (content.capture complete, terminated_at_cap, stream_cut or partial), or the record is a replay", Check: CondPAMObjectStored, Markable: true, OnlyWhen: CondPAMObjectStored, NotWhen: CondPAMKeyContradictsPieces},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
@@ -8313,7 +8320,7 @@ var schemaKeys = []KeySpec{
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
-			WriterPAM:              {Level: LevelConditional, When: "a recording was stored as one object (content.capture complete or terminated_at_cap, no content.pieces)", Check: CondPAMWholeStored, Markable: true, OnlyWhen: CondPAMCaptureStored, NotWhen: CondPAMNullDigest},
+			WriterPAM:              {Level: LevelConditional, When: "a recording was stored as one object (content.capture complete, terminated_at_cap or stream_cut, no content.pieces)", Check: CondPAMWholeStored, Markable: true, OnlyWhen: CondPAMCaptureStored, NotWhen: CondPAMNullDigest},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},
@@ -8437,7 +8444,7 @@ var schemaKeys = []KeySpec{
 		Name:           KeyContentCapture,
 		Type:           TypeString,
 		Semconv:        "none",
-		Values:         []string{"complete", "terminated_at_cap", "failed", "partial"},
+		Values:         []string{"complete", "terminated_at_cap", "failed", "partial", "stream_cut"},
 		Format:         "",
 		Marker:         "",
 		Identity:       false,
@@ -8452,7 +8459,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "How the capture of the session ended: complete, the whole session was recorded; terminated_at_cap, the session was TERMINATED by the proxy when it reached the recording's size cap, so the recording is the session up to that point and the session did not go on; failed, the recording could not be stored; partial (v0.32.0), pieces of the recording were stored and the end piece was not (complete and terminated_at_cap mean the end piece is stored). On the close record of a pam.stream. pam's only (v0.19.0).",
+		Description:    "How the capture of the session ended: complete, everything the proxy received until the session's end is stored, the end piece included (it does not say that the proxy received everything the command wrote); terminated_at_cap, the session was TERMINATED by the proxy when it reached the recording's size cap, so the recording is what the proxy received up to that point, and the session did not go on; failed, the recording could not be stored; partial (v0.32.0), pieces of the recording were stored and the end piece was not; stream_cut (v0.36.0), everything the proxy received was stored, the end piece included, but the stream from the API server ended without its status message or a close frame, so the end of the session's output may be missing (complete, terminated_at_cap and stream_cut mean the end piece is stored). On the close record of a pam.stream. pam's only (v0.19.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -8481,7 +8488,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The number of stored pieces of the session recording, the end piece included. Its presence says the recording is kept in pieces: it then has content.head_sha256 and no content.sha256. Written on the close record of a recorded stream when something was stored (required with content.capture partial), and on a served pam.replay (ok, unconfirmed or incomplete) of a recording kept in pieces, where it is the number of pieces of the recording that was opened: present exactly when the object key has the prefix form, refused with the one-object form. A replay that was not served (failed: broken, mismatch, not_found, unavailable) may carry it and never must, because the number may be unknown; a refused replay and a listing never carry it. With the check incomplete, and on a failed replay such as mismatch, it is the number of pieces that ARE THERE, not the number the closing record names (that number is not on the replay's record: compare it with content.pieces on the closing record of the same recording, which the pam session id krateo.audit.pam.session_id finds, on the replay and on the closing record alike). pam's only (v0.32.0).",
+		Description:    "The number of stored pieces of the session recording, the end piece included. Its presence says the recording is kept in pieces: it then has content.head_sha256 and no content.sha256. Written on the close record of a recorded stream when something was stored (required with content.capture partial), and on a served pam.replay (ok, unconfirmed or incomplete) of a recording kept in pieces, where it is the number of pieces of the recording that was opened: present exactly when the object key has the prefix form, refused with the one-object form. A replay that was not served (failed: broken, mismatch, not_found, unavailable, too_large) may carry it and never must, because the number may be unknown; a refused replay and a listing never carry it. With the check incomplete, and on a failed replay such as mismatch, it is the number of pieces that ARE THERE, not the number the closing record names (that number is not on the replay's record: compare it with content.pieces on the closing record of the same recording, which the pam session id krateo.audit.pam.session_id finds, on the replay and on the closing record alike). pam's only (v0.32.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -8510,7 +8517,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The lowercase hex SHA-256 of the LAST stored piece of a recording kept in pieces, which chains to the pieces before it. Written with content.pieces and never with content.sha256 (the hash of ONE stored object): exactly one of the two when something was stored. A writer that stored the pieces and cannot give the hash omits the key and names content_head_hash in krateo.audit.incomplete. 64 zeros and the hash of no input are refused: the last stored piece carries the chain, so it is never empty. It is the end piece when the recording ended whole, and the last piece that was stored when the session ended because the store failed. pam's only (v0.32.0).",
+		Description:    "The lowercase hex SHA-256 of the LAST stored piece of a recording kept in pieces, which chains to the pieces before it. Written with content.pieces and never with content.sha256 (the hash of ONE stored object): exactly one of the two when something was stored. A writer that stored the pieces and cannot give the hash omits the key and names content_head_hash in krateo.audit.incomplete. 64 zeros and the hash of no input are refused: the last stored piece carries the chain, so it is never empty. It is the end piece when the end piece was stored, and the last piece that was stored when the session ended because the store failed. pam's only (v0.32.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -8539,7 +8546,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "Why a capture did not end whole: recording_failed, the store failed while recording; protocol, the stream's protocol could not be recorded; not_started, the recording never started, so only with failed (a stored piece says it did start). Only with content.capture partial (required) or failed (optional: a record without it stays valid). pam's only (v0.32.0).",
+		Description:    "Why the end piece was not stored, or nothing was: recording_failed, the store failed while recording; protocol, the stream's protocol could not be recorded; not_started, the recording never started, so only with failed (a stored piece says it did start). Only with content.capture partial (required) or failed (optional: a record without it stays valid). pam's only (v0.32.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -8843,7 +8850,7 @@ var schemaKeys = []KeySpec{
 		Name:           KeyContentCheck,
 		Type:           TypeString,
 		Semconv:        "none",
-		Values:         []string{"ok", "unconfirmed", "incomplete", "mismatch", "broken", "not_found", "unavailable"},
+		Values:         []string{"ok", "unconfirmed", "incomplete", "mismatch", "broken", "not_found", "unavailable", "too_large"},
 		Format:         "",
 		Marker:         "",
 		Identity:       false,
@@ -8858,7 +8865,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "What the replay found when it checked the recording it opened (v0.32.0). On a success: ok, the chain holds AND it matches the three values the caller gave from the closing record (session id, number of pieces, last hash); unconfirmed, the chain holds but the caller did not give all three; incomplete, the end piece is missing (the session ended because the store failed, and the closing record names the last piece that was stored) AND the values given, if the caller gave all three, match what is there; it never carries content.given_head_sha256. On a failure: mismatch, the chain holds but the values given do not match the recording, which is not shown, also when the recording has no end piece and the closing record names more pieces than are there (20 named, 18 there); it carries the given hash. Further: broken, a piece is changed, missing in the middle or does not fit; not_found, there is no such recording; unavailable, the store or the key could not be reached. Any other pairing with the outcome is refused. ok and mismatch also carry content.given_head_sha256. Written on a pam.replay that succeeded or failed, absent on a refusal. A failure names the session and never an object key. pam's only.",
+		Description:    "What the replay found when it checked the recording it opened (v0.32.0). On a success: ok, the chain holds AND it matches the three values the caller gave from the closing record (session id, number of pieces, last hash); unconfirmed, the chain holds but the caller did not give all three; incomplete, the end piece is missing (the session ended because the store failed, and the closing record names the last piece that was stored) AND the values given, if the caller gave all three, match what is there; it never carries content.given_head_sha256. On a failure: mismatch, the chain holds but the values given do not match the recording, which is not shown, also when the recording has no end piece and the closing record names more pieces than are there (20 named, 18 there); it carries the given hash. Further: broken, a piece is changed, missing in the middle or does not fit; not_found, there is no such recording; unavailable, the store or the key could not be reached; too_large (v0.36.0), the recording is larger than the service is set to open, which says nothing about whether the recording is intact. Any other pairing with the outcome is refused. ok and mismatch also carry content.given_head_sha256. Written on a pam.replay that succeeded or failed, absent on a refusal. A failure names the session and never an object key. pam's only.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},

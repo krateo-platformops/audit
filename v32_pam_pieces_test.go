@@ -105,7 +105,7 @@ func TestPieces_Refusals(t *testing.T) {
 		"a prefix with an extension": {
 			with(without(piecesClose(), KeyContentObjectKey), attribute.String(KeyContentObjectKey, strings.TrimSuffix(pamPrefix, "/")+".cast/")),
 			Violation{Key: KeyContentObjectKey, Reason: ReasonBadFormat}},
-		// a reason on a capture that ended whole
+		// a reason on a capture whose end piece was stored
 		"complete with a reason": {
 			with(pamStreamClose(), attribute.String(KeyContentCaptureReason, ContentCaptureReasonProtocol)), Violation{Key: KeyContentCaptureReason, Reason: ReasonUnexpected}},
 		"complete in pieces with a reason": {

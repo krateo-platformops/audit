@@ -828,11 +828,12 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   stored bytes, after the locked commit; not `object_ref.content_sha256`,
   which hashes the Kubernetes object), `bytes.stdin`, `.stdout` and
   `.stderr` (exec and attach only), `.forward` (port-forward only) and
-  `capture` (`complete`, `terminated_at_cap`, `failed`). A recording's bytes
+  `capture` (`complete`, `terminated_at_cap`, `failed`; `partial` since
+  v0.32.0, `stream_cut` since v0.36.0). A recording's bytes
   are never in a record. A **recorded stream** is a `pam.stream` of `exec`,
   `attach` or `portforward`. A **watch** is a `pam.stream` too, but has no
   session id and no content: `Check` reports either on it as `unexpected`.
-  When `capture` is `complete` or `terminated_at_cap` the `object_key` and the
+  When `capture` is `complete`, `terminated_at_cap` or `stream_cut` the `object_key` and the
   `sha256` are required, and neither may be written when it is `failed` or on
   a denied close; a writer that cannot give one omits it and marks
   `content_object_key` or `content_hash`, which `Check` reports `incomplete`.
@@ -852,8 +853,8 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   when it is 64 zeros or the hash of no input: the end piece carries the chain
   and is never empty.
   `capture` gains a fourth value, `partial`: pieces were stored and the end
-  piece was not (`complete` and `terminated_at_cap` mean the end piece is
-  stored). `partial` requires `pieces`, `head_sha256`, `object_key` and the new
+  piece was not (`complete`, `terminated_at_cap` and `stream_cut` mean the end
+  piece is stored). `partial` requires `pieces`, `head_sha256`, `object_key` and the new
   `content.capture_reason` (`recording_failed` or `protocol`); the reason is
   also allowed, and optional, with `failed`, which alone may say `not_started`
   (a stored piece says the recording did start); it is unexpected with
@@ -927,7 +928,7 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   recording, found with `krateo.audit.pam.session_id`, which a replay, failed
   or served, and the closing record both carry. New: `content.check`
   (`ok`, `unconfirmed` or `incomplete` with outcome `success`; `mismatch`,
-  `broken`, `not_found` or `unavailable` with outcome `failure`; absent on a
+  `broken`, `not_found`, `unavailable` or `too_large` with outcome `failure`; absent on a
   refusal; any other pairing is unexpected). `ok` means the chain holds AND it
   matches the three values the caller gave from the closing record (session id,
   number of pieces, last hash); `unconfirmed`, the chain holds but the caller
@@ -1785,6 +1786,26 @@ name and nothing said it raises the marker, so a writer that does not say anythi
 `ActedByProgram` is ignored and Emit returns `ErrActedByProgramHasName` after it wrote the record.
 
 Example: `Event{Action: audit.ActionGrantRevoke, ActedByProgram: true}`.
+
+## A stream that was cut off, and a recording too large to open (v0.36.0)
+
+Two values more for the pam writer. A record that uses neither is as in v0.35.0, byte for byte.
+
+- **`krateo.audit.content.capture`: `stream_cut`** (`audit.ContentCaptureStreamCut`). Everything the proxy received
+  is stored, the end piece included, but the stream from the API server ended without its status message or a close
+  frame, so the end of the session's output may be missing. Its rules are those of `terminated_at_cap`: the recording
+  counts as stored, so `content.object_key` and the byte counts are required; in pieces it has `content.pieces` and
+  `content.head_sha256`, as one object `content.sha256`; and `content.capture_reason` is `unexpected`. When the size
+  cap was reached the value is `terminated_at_cap`, and `stream_cut` only when the API server's side ended first.
+- **A replay of a recording with `stream_cut`.** `content.check` is `ok` when the chain holds and all three values the
+  caller gave match, and `unconfirmed` when the caller did not give all three, as for `complete`. The check says
+  whether the recording is what was stored, not whether the session was whole.
+- **`krateo.audit.content.capture`: `complete`.** Everything the proxy received until the session's end is stored, the
+  end piece included; it does not say that the proxy received everything the command wrote.
+- **`krateo.audit.content.check`: `too_large`** (`audit.ContentCheckTooLarge`). A `pam.replay` was not served, because
+  the recording is larger than the service is set to open. Only with the outcome `failure`: on a success, and on a
+  refusal, it is `unexpected`. `content.given_head_sha256` is not written with it, `content.pieces` may be, as with
+  the other failures. It says nothing about whether the recording is intact.
 
 ## Adopting v0.32.0: the link between a sign-in's two records
 

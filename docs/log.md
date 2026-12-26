@@ -9,6 +9,17 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
+- **2026-12-26**: v0.36.0 (in preparation, not tagged). Additive: a record that uses none of it is as in v0.35.0, byte for byte.
+  - **Two values for the pam writer.** `krateo.audit.content.capture` gains `stream_cut` (`audit.ContentCaptureStreamCut`):
+    everything the proxy received is stored, the end piece included, but the stream from the API server ended without its
+    status message or a close frame, so the end of the session's output may be missing. It has the rules of
+    `terminated_at_cap`. `krateo.audit.content.check` gains `too_large` (`audit.ContentCheckTooLarge`): a `pam.replay` was
+    not served because the recording is larger than the service is set to open; only with the outcome `failure`, and it
+    says nothing about whether the recording is intact.
+  - **The descriptions of a recording's end.** `complete`: everything the proxy received until the session's end is
+    stored, the end piece included; it does not say that the proxy received everything the command wrote.
+    `terminated_at_cap`: the recording is what the proxy received up to that point. `content.capture_reason` says why the
+    end piece was not stored, or nothing was. No rule changes.
 - **2026-12-25**: v0.35.0 (in preparation), the queue. It says when the receiver cannot be reached and when it can again, and how many
   records wait: the lines `OTLP export failed` and `OTLP export works again` through `WithQueueLogger` (off with
   `WithQueueStateLog(false)`), `Queue.Waiting()`, and the gauges `krateo.audit.queue.waiting` and

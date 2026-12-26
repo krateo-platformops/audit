@@ -1087,7 +1087,7 @@ conditions:
     description: "krateo.action is pam.replay and krateo.audit.denial_reason is replay_own_session: the viewer is the person who was recorded. The record names the session and no recording."
   - id: pam_check_contradicts_outcome
     go: CondPAMCheckContradictsOutcome
-    description: "krateo.audit.content.check does not fit the outcome: ok, unconfirmed or incomplete on a failure, or mismatch, broken, not_found or unavailable on a success."
+    description: "krateo.audit.content.check does not fit the outcome: ok, unconfirmed or incomplete on a failure, or mismatch, broken, not_found, unavailable or too_large on a success."
   - id: pam_check_given
     go: CondPAMCheckGiven
     description: "krateo.action is pam.replay and krateo.audit.content.check is ok or mismatch: the caller gave the closing record's values, so the record keeps the last hash the caller gave (krateo.audit.content.given_head_sha256)."
@@ -1102,19 +1102,19 @@ conditions:
     description: "krateo.action is pam.stream and krateo.audit.verb is present and not watch (a stream of a subresource: exec, attach, port-forward or log), or krateo.audit.denial_reason is subresource_not_allowed (the record must name the subresource refused); a pam.stream refused as path_not_canonical is not (the proxy refused the path before it could tell which subresource it names)."
   - id: pam_capture_stored
     go: CondPAMCaptureStored
-    description: "The record is a recorded stream's close record (pam_recorded_stream) and krateo.audit.content.capture is complete, terminated_at_cap or partial: a recording, or the pieces of one, were stored."
+    description: "The record is a recorded stream's close record (pam_recorded_stream) and krateo.audit.content.capture is complete, terminated_at_cap, stream_cut or partial: a recording, or the pieces of one, were stored."
   - id: pam_capture_partial
     go: CondPAMCapturePartial
     description: "The record is a recorded stream's close record (pam_recorded_stream) and krateo.audit.content.capture is partial: pieces of the recording were stored and the end piece was not."
   - id: pam_capture_reasoned
     go: CondPAMCaptureReasoned
-    description: "The record is a recorded stream's close record (pam_recorded_stream) and krateo.audit.content.capture is partial or failed: a capture that did not end whole, which may say why."
+    description: "The record is a recorded stream's close record (pam_recorded_stream) and krateo.audit.content.capture is partial or failed: the end piece was not stored, or nothing was, and the record may say why."
   - id: pam_not_started_partial
     go: CondPAMNotStartedPartial
     description: "krateo.audit.content.capture is partial and krateo.audit.content.capture_reason is not_started: a stored piece says the recording did start."
   - id: pam_null_head
     go: CondPAMNullHead
-    description: "krateo.audit.content.head_sha256 is 64 zeros or the SHA-256 of no input (e3b0c442...b855): the last stored piece (the end piece, when the recording ended whole) carries the chain, so it is never empty. Judged on the value alone, whatever the byte counts."
+    description: "krateo.audit.content.head_sha256 is 64 zeros or the SHA-256 of no input (e3b0c442...b855): the last stored piece (the end piece, when the end piece was stored) carries the chain, so it is never empty. Judged on the value alone, whatever the byte counts."
   - id: pam_key_contradicts_pieces
     go: CondPAMKeyContradictsPieces
     description: "On the close record of a recorded stream, or on a served pam.replay, krateo.audit.content.object_key is the prefix form (ends in /) without krateo.audit.content.pieces, or the one-object form (.cast, .pfwd) with it: the key's form and the record disagree."
@@ -1168,10 +1168,10 @@ conditions:
     description: "The record carries krateo.audit.delegation or krateo.audit.on_behalf_of.user.name (condition delegated), or its denial reason is delegation_refused: the token carried an act chain."
   - id: pam_stdio_stored
     go: CondPAMStdioStored
-    description: "pam_stdio_stream and krateo.audit.content.capture is complete or terminated_at_cap: the stored recording of an exec or attach stream, which counts its bytes."
+    description: "pam_stdio_stream and krateo.audit.content.capture is complete, terminated_at_cap, stream_cut or partial: the stored recording of an exec or attach stream, which counts its bytes."
   - id: pam_forward_stored
     go: CondPAMForwardStored
-    description: "pam_forward_stream and krateo.audit.content.capture is complete or terminated_at_cap: the stored recording of a port-forward stream, which counts its bytes."
+    description: "pam_forward_stream and krateo.audit.content.capture is complete, terminated_at_cap, stream_cut or partial: the stored recording of a port-forward stream, which counts its bytes."
   - id: pam_null_digest
     go: CondPAMNullDigest
     description: "krateo.audit.content.sha256 is 64 zeros or the SHA-256 of no input (e3b0c442...b855) while a byte count of the same record is not zero: the hash of nothing beside a recording that had bytes."
@@ -5628,7 +5628,7 @@ keys:
       writer that stored a recording and cannot name it omits the key and
       names content_object_key in krateo.audit.incomplete.
       pam's only (v0.19.0).
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: "a recording was stored (content.capture complete, terminated_at_cap or partial), or the record is a replay", check: pam_object_stored, markable: true, only_when: pam_object_stored, not_when: pam_key_contradicts_pieces}, identity_provider: not_applicable}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: "a recording was stored (content.capture complete, terminated_at_cap, stream_cut or partial), or the record is a replay", check: pam_object_stored, markable: true, only_when: pam_object_stored, not_when: pam_key_contradicts_pieces}, identity_provider: not_applicable}
 
   - name: krateo.audit.content.sha256
     go: ContentSHA256
@@ -5650,7 +5650,7 @@ keys:
       exactly one of the two is written when something was stored. pam's only
       (v0.19.0).
     not_when: pam_in_pieces
-    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: "a recording was stored as one object (content.capture complete or terminated_at_cap, no content.pieces)", check: pam_whole_stored, markable: true, only_when: pam_capture_stored, not_when: pam_null_digest}, identity_provider: not_applicable}
+    writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: "a recording was stored as one object (content.capture complete, terminated_at_cap or stream_cut, no content.pieces)", check: pam_whole_stored, markable: true, only_when: pam_capture_stored, not_when: pam_null_digest}, identity_provider: not_applicable}
 
   - name: krateo.audit.content.bytes.stdin
     go: ContentBytesStdin
@@ -5692,16 +5692,21 @@ keys:
     go: ContentCapture
     type: string
     semconv: none
-    values: [complete, terminated_at_cap, failed, partial]
+    values: [complete, terminated_at_cap, failed, partial, stream_cut]
     description: >-
-      How the capture of the session ended: complete, the whole session was
-      recorded; terminated_at_cap, the session was TERMINATED by the proxy
-      when it reached the recording's size cap, so the recording is the
-      session up to that point and the session did not go on; failed, the
+      How the capture of the session ended: complete, everything the proxy
+      received until the session's end is stored, the end piece included (it
+      does not say that the proxy received everything the command wrote);
+      terminated_at_cap, the session was TERMINATED by the proxy when it
+      reached the recording's size cap, so the recording is what the proxy
+      received up to that point, and the session did not go on; failed, the
       recording could not be stored; partial (v0.32.0), pieces of the
-      recording were stored and the end piece was not (complete and
-      terminated_at_cap mean the end piece is stored). On the close record of
-      a pam.stream. pam's only (v0.19.0).
+      recording were stored and the end piece was not; stream_cut (v0.36.0),
+      everything the proxy received was stored, the end piece included, but
+      the stream from the API server ended without its status message or a
+      close frame, so the end of the session's output may be missing
+      (complete, terminated_at_cap and stream_cut mean the end piece is
+      stored). On the close record of a pam.stream. pam's only (v0.19.0).
     only_when: pam_recorded_stream
     writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the record closes a recorded stream, check: pam_recorded_stream}, identity_provider: not_applicable}
 
@@ -5717,10 +5722,10 @@ keys:
       of a recorded stream when something was stored (required with
       content.capture partial), and on a served pam.replay (ok, unconfirmed or
       incomplete) of a recording kept in pieces, where it is the number of
-      pieces of the recording that was opened: present exactly when the
-      object key has the prefix form, refused with the one-object form. A
-      replay that was not served (failed: broken, mismatch, not_found,
-      unavailable) may carry it and never must, because the number may be
+      pieces of the recording that was opened: present exactly when the object
+      key has the prefix form, refused with the one-object form. A replay that
+      was not served (failed: broken, mismatch, not_found, unavailable,
+      too_large) may carry it and never must, because the number may be
       unknown; a refused replay and a listing never carry it. With the check
       incomplete, and on a failed replay such as mismatch, it is the number of
       pieces that ARE THERE, not the number the closing record names (that
@@ -5739,16 +5744,16 @@ keys:
     marker: content_head_hash
     marker_only: [pam]
     description: >-
-      The lowercase hex SHA-256 of the LAST stored piece of a recording kept in
-      pieces, which chains to the pieces before it. Written with
+      The lowercase hex SHA-256 of the LAST stored piece of a recording kept
+      in pieces, which chains to the pieces before it. Written with
       content.pieces and never with content.sha256 (the hash of ONE stored
       object): exactly one of the two when something was stored. A writer that
       stored the pieces and cannot give the hash omits the key and names
-      content_head_hash in krateo.audit.incomplete. 64 zeros and the hash of no
-      input are refused: the last stored piece carries the chain, so it is never
-      empty. It is the end piece when the recording ended whole, and the last
-      piece that was stored when the session ended because the store failed.
-      pam's only (v0.32.0).
+      content_head_hash in krateo.audit.incomplete. 64 zeros and the hash of
+      no input are refused: the last stored piece carries the chain, so it is
+      never empty. It is the end piece when the end piece was stored, and the
+      last piece that was stored when the session ended because the store
+      failed. pam's only (v0.32.0).
     only_when: pam_in_pieces
     not_when: pam_null_head
     writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the recording is kept in pieces (content.pieces present), check: pam_in_pieces, markable: true}, identity_provider: not_applicable}
@@ -5759,11 +5764,12 @@ keys:
     semconv: none
     values: [recording_failed, protocol, not_started]
     description: >-
-      Why a capture did not end whole: recording_failed, the store failed
-      while recording; protocol, the stream's protocol could not be recorded;
-      not_started, the recording never started, so only with failed (a stored
-      piece says it did start). Only with content.capture partial (required)
-      or failed (optional: a record without it stays valid). pam's only (v0.32.0).
+      Why the end piece was not stored, or nothing was: recording_failed, the
+      store failed while recording; protocol, the stream's protocol could not
+      be recorded; not_started, the recording never started, so only with
+      failed (a stored piece says it did start). Only with content.capture
+      partial (required) or failed (optional: a record without it stays
+      valid). pam's only (v0.32.0).
     only_when: pam_capture_reasoned
     not_when: pam_not_started_partial
     writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the capture was partial, check: pam_capture_partial}, identity_provider: not_applicable}
@@ -5938,25 +5944,28 @@ keys:
     go: ContentCheck
     type: string
     semconv: none
-    values: [ok, unconfirmed, incomplete, mismatch, broken, not_found, unavailable]
+    values: [ok, unconfirmed, incomplete, mismatch, broken, not_found, unavailable, too_large]
     description: >-
       What the replay found when it checked the recording it opened (v0.32.0).
       On a success: ok, the chain holds AND it matches the three values the
       caller gave from the closing record (session id, number of pieces, last
-      hash); unconfirmed, the chain holds but the caller did not give all three;
-      incomplete, the end piece is missing (the session ended because the store
-      failed, and the closing record names the last piece that was stored) AND
-      the values given, if the caller gave all three, match what is there; it
-      never carries content.given_head_sha256. On a failure: mismatch, the chain
-      holds but the values given do not match the recording, which is not
-      shown, also when the recording has no end piece and the closing record
-      names more pieces than are there (20 named, 18 there); it carries the
-      given hash. Further: broken, a piece is changed, missing in the middle or
-      does not fit; not_found, there is no such recording; unavailable, the
-      store or the key could not be reached. Any other pairing with the outcome
-      is refused. ok and mismatch also carry content.given_head_sha256. Written on a
-      pam.replay that succeeded or failed, absent on a refusal. A failure names
-      the session and never an object key. pam's only.
+      hash); unconfirmed, the chain holds but the caller did not give all
+      three; incomplete, the end piece is missing (the session ended because
+      the store failed, and the closing record names the last piece that was
+      stored) AND the values given, if the caller gave all three, match what
+      is there; it never carries content.given_head_sha256. On a failure:
+      mismatch, the chain holds but the values given do not match the
+      recording, which is not shown, also when the recording has no end piece
+      and the closing record names more pieces than are there (20 named, 18
+      there); it carries the given hash. Further: broken, a piece is changed,
+      missing in the middle or does not fit; not_found, there is no such
+      recording; unavailable, the store or the key could not be reached;
+      too_large (v0.36.0), the recording is larger than the service is set to
+      open, which says nothing about whether the recording is intact. Any
+      other pairing with the outcome is refused. ok and mismatch also carry
+      content.given_head_sha256. Written on a pam.replay that succeeded or
+      failed, absent on a refusal. A failure names the session and never an
+      object key. pam's only.
     only_when: pam_replay_answered
     not_when: pam_check_contradicts_outcome
     writers: {request: not_applicable, gateway: not_applicable, action: not_applicable, controller: not_applicable, pam: {level: conditional, when: the record is a pam.replay that succeeded or failed, check: pam_replay_answered}, identity_provider: not_applicable}

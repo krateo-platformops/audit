@@ -82,9 +82,10 @@ func TestReplay_RecordsThatConform(t *testing.T) {
 }
 
 // Every pairing of the check and the outcome: ok, unconfirmed and incomplete
-// are a success's, mismatch, broken, not_found and unavailable a failure's.
+// are a success's, mismatch, broken, not_found, unavailable and too_large a
+// failure's.
 func TestReplay_EveryPairingOfCheckAndOutcome(t *testing.T) {
-	for _, check := range []string{ContentCheckOk, ContentCheckUnconfirmed, ContentCheckIncomplete, ContentCheckMismatch, ContentCheckBroken, ContentCheckNotFound, ContentCheckUnavailable} {
+	for _, check := range []string{ContentCheckOk, ContentCheckUnconfirmed, ContentCheckIncomplete, ContentCheckMismatch, ContentCheckBroken, ContentCheckNotFound, ContentCheckUnavailable, ContentCheckTooLarge} {
 		okOnSuccess := check == ContentCheckOk || check == ContentCheckUnconfirmed || check == ContentCheckIncomplete
 		success := replayWithCheck(check)
 		failure := replayFailed(check, 500)
@@ -224,9 +225,9 @@ func TestReplay_GivenHeadHash(t *testing.T) {
 		return with(rec, attribute.String(KeyContentGivenHeadSHA256, replayGivenHead))
 	}
 	// the right rows: each value with or without the hash as the rule says
-	for _, check := range []string{ContentCheckOk, ContentCheckUnconfirmed, ContentCheckIncomplete, ContentCheckMismatch, ContentCheckBroken, ContentCheckNotFound, ContentCheckUnavailable} {
+	for _, check := range []string{ContentCheckOk, ContentCheckUnconfirmed, ContentCheckIncomplete, ContentCheckMismatch, ContentCheckBroken, ContentCheckNotFound, ContentCheckUnavailable, ContentCheckTooLarge} {
 		rec := replayWithCheck(check)
-		if check == ContentCheckMismatch || check == ContentCheckBroken || check == ContentCheckNotFound || check == ContentCheckUnavailable {
+		if check == ContentCheckMismatch || check == ContentCheckBroken || check == ContentCheckNotFound || check == ContentCheckUnavailable || check == ContentCheckTooLarge {
 			rec = replayFailed(check, 500)
 		}
 		want := check == ContentCheckOk || check == ContentCheckMismatch
