@@ -957,6 +957,7 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"a refused group.delete naming the group, without the count", drop(denied(del, audit.DenialReasonGroupInUse), audit.KeyGroupMemberCount)},
 			fixtureRow{"a group.delete too large, with the count", denied(del, audit.DenialReasonGroupTooLarge)},
 		)
+		rows = append(rows, v37FixtureRows(rich)...)
 	}
 	if w == audit.WriterRequest {
 		// The two exchanges: the audience and the approver are required on a success.

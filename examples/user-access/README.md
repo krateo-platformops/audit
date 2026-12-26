@@ -1,0 +1,28 @@
+---
+type: Example
+title: audit — user-access example
+description: The records of ending and restoring a person's access as OTLP JSON, one file per case a reader meets, each checked against the action writer's rules.
+resource: github.com/krateo-platformops/audit
+tags: [library, audit, example]
+timestamp: 2026-12-27T00:00:00Z
+---
+
+# user-access
+
+One JSON file per case of the two actions `user.deactivate` and
+`user.reactivate` (v0.37.0). Each file is an OTLP export request
+(`resourceLogs`, as the collector receives it). The writer class is **`action`**,
+and the records of every file conform for it:
+
+```sh
+go run ./cmd/auditschema check -writer action < examples/user-access/pair.json
+```
+
+| File | What it shows |
+|---|---|
+| `pair.json` | `user.deactivate`: an `intent` (no outcome) and its `result` (success), one request id |
+| `refusal.json` | a refusal is one record: `result`, `denied`, a reason, and no person (refused before the person was looked up) |
+| `own-access.json` | a person asked for a change of their own access: `denied` with `own_access`, the one record of these actions whose `affected_user.name` may equal `user.name` |
+
+The scope name, `service.name` and the identifiers are placeholders. The test
+in `cmd/auditschema/v37_examples_test.go` checks every file.

@@ -4,7 +4,7 @@ title: audit — examples
 description: Index of the runnable examples for the audit package.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, examples]
-timestamp: 2026-12-22T00:00:00Z
+timestamp: 2026-12-27T00:00:00Z
 ---
 
 # Examples
@@ -21,6 +21,11 @@ timestamp: 2026-12-22T00:00:00Z
   `action`), one file per case a reader meets: a pair, a
   lone intent, an unknown result, a refusal, a deletion with three people and
   a person adding themselves. Each conforms for the action writer
+  (`auditschema check -writer action`).
+- [user-access](../examples/user-access): the records of ending and restoring
+  a person's access (v0.37.0) as OTLP JSON (writer class `action`): a pair, a
+  refusal before the person was looked up, and a person who asked for a change
+  of their own access. Each conforms for the action writer
   (`auditschema check -writer action`).
 - [emit-to-stdout](../examples/emit-to-stdout/README.md): builds a
   LoggerProvider with a stdout exporter, starts a span, and emits one audit

@@ -4,11 +4,31 @@ title: audit — log
 description: Curated history of the audit package.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, log]
-timestamp: 2026-12-22T00:00:00Z
+timestamp: 2026-12-27T00:00:00Z
 ---
 
 # Log
 
+- **2026-12-27**: v0.37.0. Additive: a record that uses none of it is as in v0.36.0, byte for byte.
+  - **Two actions for ending and restoring a person's access.** `user.deactivate` (`audit.ActionUserDeactivate`) and
+    `user.reactivate` (`audit.ActionUserReactivate`), the action writer's: an intent and a result, or one denied
+    result, sharing `krateo.audit.request_id`. `audit.UserAccessActions()` lists them; they are not group actions.
+  - **Five denial reasons**, on these two actions only (`audit.UserAccessReasons()`; `unexpected` on any other):
+    `own_access`, `last_administrator`, `account_protected`, `protection_unknown` and `state_conflict`. The two actions
+    also take `not_administrator`, `human_required`, `group_names_not_full`, `step_up_required` and
+    `origin_not_allowed`, for a refusal before the person was looked up. The reasons about a group
+    (`audit.GroupOnlyReasons()`) are `unexpected` on them.
+  - **The person.** `krateo.audit.affected_user.uid` is required. With `state_conflict` it may be absent and marked
+    `affected_user_uid` (the account is gone). `krateo.audit.affected_user.name` is required or marked with the new
+    marker `affected_user_name` (no platform name exists yet, or it could not be found out). On a refusal before the
+    person was looked up both are optional. Emit writes the marks itself.
+  - **The affected user may be the actor on one record of these actions**: outcome `denied`, reason `own_access`.
+    Anywhere else on them it stays `affected-user-is-actor`, in `Check` and in the live queries.
+  - **A marker that holds on some records only.** `Requirement.MarkableWhen` (`markable_when` in the schema) is the
+    condition a writer may name a key's marker under; anywhere else the marker makes `krateo.audit.incomplete`
+    `bad-format` and excuses nothing. A membership change of the action writer is judged as before.
+  - **Order of the update.** An older `auditschema` or `Check` reports the new actions, reasons and marker as findings;
+    update the reader's library before the writer uses them. Nothing drops such a record.
 - **2026-12-26**: v0.36.0. Additive: a record that uses none of it is as in v0.35.0, byte for byte.
   - **Two values for the pam writer.** `krateo.audit.content.capture` gains `stream_cut` (`audit.ContentCaptureStreamCut`):
     everything the proxy received is stored, the end piece included, but the stream from the API server ended without its

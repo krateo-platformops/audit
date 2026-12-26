@@ -56,6 +56,9 @@
 # names its `marker` in krateo.audit.incomplete. The checker reports such a
 # record as incomplete, not as missing the key. A conditional key that is
 # markable but has no `check` must be either present or marked.
+# `markable_when: <condition>` narrows it: the marker is that writer's only
+# while the condition holds. Anywhere else the marker makes
+# krateo.audit.incomplete bad-format and excuses nothing.
 #
 # `identity: true` keys carry who someone is, on purpose (the audit trail is
 # identity-bearing by design). They never reach a span or an ordinary log line.
@@ -96,7 +99,7 @@
 # emitted without it and names the key's marker in krateo.audit.incomplete;
 # Check reports it as incomplete.
 
-updated: "2026-12-22T00:00:00Z" # the generated docs/schema.md timestamp
+updated: "2026-12-27T00:00:00Z" # the generated docs/schema.md timestamp
 schema_version: "1"
 event_name: audit
 
@@ -339,6 +342,51 @@ conditions:
       krateo.action is group.delete and krateo.audit.outcome is not denied
       (an intent has no outcome): the record is not a refusal, so the number
       of people in the group is known.
+  # v0.37.0: ending and restoring a person's access.
+  - id: user_access_action
+    go: CondUserAccessAction
+    description: >-
+      krateo.action is user.deactivate or user.reactivate: the record is of a
+      person's access being ended or restored.
+  - id: user_access_person
+    go: CondUserAccessPerson
+    description: >-
+      krateo.action is user.deactivate or user.reactivate and the person is
+      expected to be known: krateo.audit.denial_reason is not one of the five
+      refusals made before the person was looked up (not_administrator,
+      human_required, group_names_not_full, step_up_required,
+      origin_not_allowed).
+  - id: user_access_state_conflict
+    go: CondUserAccessStateConflict
+    description: >-
+      krateo.action is user.deactivate or user.reactivate and
+      krateo.audit.denial_reason is state_conflict: the one refusal on which
+      the person's account may be gone, so that there is no id to write.
+  - id: user_access_reason_mismatch
+    go: CondUserAccessReasonMismatch
+    description: >-
+      krateo.audit.denial_reason does not belong to krateo.action: it is one of
+      own_access, last_administrator, account_protected, protection_unknown and
+      state_conflict and the action is not user.deactivate or user.reactivate,
+      or it is one of group_protected, group_declared, group_in_use,
+      group_too_large and group_changed and the action is one of those two.
+  - id: phase_action
+    go: CondPhaseAction
+    description: >-
+      krateo.action is a group action (group_action), user.deactivate or
+      user.reactivate: the action writer says which record of the change this
+      is.
+  - id: affected_uid_action
+    go: CondAffectedUIDAction
+    description: >-
+      krateo.action is membership.join, membership.leave, user.deactivate or
+      user.reactivate: the action writer may write
+      krateo.audit.affected_user.uid.
+  - id: affected_uid_expected
+    go: CondAffectedUIDExpected
+    description: >-
+      The person's id is expected of the action writer: person_known or
+      user_access_person holds.
   # v0.30.0.
   - id: compare_action
     go: CondCompareAction
@@ -2030,6 +2078,8 @@ keys:
     type: string
     semconv: none
     identity: true
+    marker: affected_user_name
+    marker_only: [action]
     description: >-
       The user the action was done TO, when that is not the actor: separates
       "done to alice" from "done by alice". Never equal to user.name,
@@ -2071,6 +2121,12 @@ keys:
       on a refusal (replay_own_session and replay_not_allowed included). It is
       never equal to user.name: a viewer who is the person recorded is refused
       as replay_own_session.
+      The action writer (v0.37.0) writes it on user.deactivate and
+      user.reactivate: the platform name of the person whose access is ended or
+      restored. Required there, or marked affected_user_name when no platform
+      name exists yet or it could not be found out; on a refusal made before
+      the person was looked up it is optional. It may equal user.name on these
+      two actions only when the outcome is denied and the reason is own_access.
       The request writer and the controller writer (v0.33.0) write it on the
       writes of role bindings and cluster role bindings (access_binding_write)
       when the binding has exactly one recipient and it is a person (kind User,
@@ -2082,7 +2138,7 @@ keys:
     writers:
       request: {level: conditional, when: "the action is authn.session.end or authn.session.unblock and the outcome is success, or a role binding has exactly one recipient and it is a person (otherwise optional: written when known)", check: affected_user_required, only_when: affected_user_named}
       gateway: not_applicable
-      action: optional
+      action: {level: conditional, when: "the action is user.deactivate or user.reactivate and the person was looked up (v0.37.0: required, or marked affected_user_name); otherwise optional", check: user_access_person, markable: true, markable_when: user_access_action}
       controller: {level: conditional, when: "the action is access.mark.set, access.mark.remove (v0.30.0: required), accessrequest.expire, user.delete, membership.request or membership.withdraw (v0.34.0: required), or the object is about a user, or a role binding has exactly one recipient and it is a person (v0.33.0)", check: person_named, not_when: review_person_unexpected}
       pam: {level: conditional, when: "the action is pam.replay and the outcome is success (v0.32.0: required; on a failure written when known)", check: pam_replay_person, only_when: pam_replay_answered, format: printable_text}
       identity_provider: {level: optional, only_when: idp_account, format: printable_text}
@@ -2097,7 +2153,7 @@ keys:
     identity: true
     format: printable_text
     marker: affected_user_uid
-    marker_only: [controller]
+    marker_only: [action, controller]
     description: >-
       The identity provider's unchanging identifier of the person the
       membership action was done to (membership.join, membership.leave): an
@@ -2112,8 +2168,13 @@ keys:
       it does not (the controller records the creation of the object, and the
       person is looked up later), so the id stays optional and unmarked there.
       krateo.audit.affected_user.uid is optional on user.delete (v0.35.0).
-      krateo.audit.affected_user.name stays optional beside it. Only on
-      membership.join and membership.leave for the action writer, and only
+      krateo.audit.affected_user.name stays optional beside it. On
+      user.deactivate and user.reactivate (v0.37.0) it is required of the
+      action writer in the same way, except on a refusal made before the person
+      was looked up; with krateo.audit.denial_reason state_conflict it may be
+      absent when the account is gone, and the record is then marked
+      affected_user_uid. Only on membership.join, membership.leave,
+      user.deactivate and user.reactivate for the action writer, and only
       where the condition affected_uid_allowed holds for the controller
       writer. The request writer (v0.26.0) may write it only on a refused
       sign-in with krateo.audit.denial_reason bad_credentials, the id of the
@@ -2128,7 +2189,7 @@ keys:
     writers:
       request: {level: optional, only_when: account_named}
       gateway: not_applicable
-      action: {level: conditional, when: the action is membership.join or membership.leave and the person is known, check: person_known, only_when: membership_change}
+      action: {level: conditional, when: "the action is membership.join, membership.leave, user.deactivate or user.reactivate and the person is known", check: affected_uid_expected, markable: true, markable_when: user_access_state_conflict, only_when: affected_uid_action}
       controller: {level: optional, only_when: affected_uid_allowed}
       pam: not_applicable
       identity_provider: {level: conditional, when: "an account action that succeeded: whose account it is, also when it is the actor's own", check: idp_account_succeeded, only_when: idp_account}
@@ -2985,7 +3046,19 @@ keys:
       #   another cause; the meaning here is the action writer's own.
       #   origin_not_allowed: the request came from an origin the service
       #   does not admit.
-      action: {level: optional, values: [group_protected, group_declared, group_in_use, group_too_large, group_changed, group_names_not_full, not_administrator, human_required, step_up_required, origin_not_allowed]}
+      # Ending and restoring a person's access (v0.37.0), on user.deactivate
+      # and user.reactivate only; the last five above are used there too, for
+      # a refusal made before the person was looked up. The first five above
+      # are not (the condition user_access_reason_mismatch).
+      #   own_access: the person asked for a change of their own access.
+      #   last_administrator: nobody would be left who can administer.
+      #   account_protected: the account is protected from this change.
+      #   protection_unknown: whether the account is protected could not be
+      #   found out, so nothing was changed.
+      #   state_conflict: the person's record or its state does not allow the
+      #   change now. Which case it was is in the writer's own log, by
+      #   krateo.audit.request_id.
+      action: {level: optional, not_when: user_access_reason_mismatch, values: [group_protected, group_declared, group_in_use, group_too_large, group_changed, group_names_not_full, not_administrator, human_required, step_up_required, origin_not_allowed, own_access, last_administrator, account_protected, protection_unknown, state_conflict]}
       # endpoint_not_allowed (v0.29.0): the target host is not on the list of
       # permitted endpoints, so nothing was sent. A refusal of the writer's
       # own rule: outcome denied, no error.type, no status code.
@@ -5534,13 +5607,14 @@ keys:
       before anything was done is one record: result, outcome denied, no
       intent. The action writer's group actions (group.create,
       group.describe, group.delete, membership.join, membership.leave)
-      must carry a phase. The controller writer's phase is optional on any
+      and, from v0.37.0, user.deactivate and user.reactivate must carry a
+      phase. The controller writer's phase is optional on any
       action, so a record without one stays valid: a controller that
       writes the two phases (its retention deletes included) writes both.
     writers:
       request: not_applicable
       gateway: not_applicable
-      action: {level: conditional, when: the action is one of the group actions, check: group_action, actions: {group.create: [intent, result], group.describe: [intent, result], group.delete: [intent, result], group.read: [result], membership.join: [intent, result], membership.leave: [intent, result]}}
+      action: {level: conditional, when: "the action is one of the group actions, user.deactivate or user.reactivate", check: phase_action, actions: {group.create: [intent, result], group.describe: [intent, result], group.delete: [intent, result], group.read: [result], membership.join: [intent, result], membership.leave: [intent, result], user.deactivate: [intent, result], user.reactivate: [intent, result]}}
       controller: {level: conditional, when: "required on a grant step (v0.32.0), which writes result only; optional on any other action", check: grant_step, values: [intent, result], not_when: grant_phase_mismatch}
       pam: {level: required, actions: {pam.request: [request], pam.stream: [open, close], pam.replay: [request], pam.replay.list: [request]}, not_when: pam_denied_close}
       identity_provider: not_applicable

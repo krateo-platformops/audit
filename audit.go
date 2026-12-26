@@ -148,7 +148,10 @@ type Event struct {
 
 	// AffectedUser is the user the action was done TO, when that is not the
 	// actor (a revoked grant's subject, a deactivated account) ->
-	// krateo.audit.affected_user.name.
+	// krateo.audit.affected_user.name. On an action writer's user.deactivate
+	// and user.reactivate (v0.37.0) it is the person's platform name; empty
+	// marks the record affected_user_name, unless the refusal came before the
+	// person was looked up.
 	AffectedUser string
 	// AffectedUserUID is the identity provider's unchanging id of the person
 	// a membership action was done to -> krateo.audit.affected_user.uid
@@ -156,6 +159,10 @@ type Event struct {
 	// membership.leave without it is marked affected_user_uid (a
 	// membership.join is not: the person is looked up later). Optional on a
 	// controller's user.delete (v0.35.0), where nothing marks its absence.
+	// Required on an action writer's user.deactivate and user.reactivate
+	// (v0.37.0), except on a refusal before the person was looked up; empty with
+	// the denial reason state_conflict (the account is gone) marks the record
+	// affected_user_uid.
 	AffectedUserUID string
 	// GroupMemberCount is the number of people in a group when it is deleted
 	// -> krateo.audit.group.member_count (v0.25.0), on both group.delete

@@ -1,0 +1,311 @@
+package audit
+
+// v0.37.0: ending and restoring a person's access (user.deactivate, user.reactivate), the action writer's.
+
+import (
+	"slices"
+	"testing"
+
+	"go.opentelemetry.io/otel/attribute"
+)
+
+// accessRec is, built by hand, an action writer's record of one of the two
+// actions: alice acts, bob is the person; phase and outcome as in groupRec.
+func accessRec(action, phase, outcome string) []attribute.KeyValue {
+	r := without(groupRec(ActionMembershipJoin, phase, outcome), KeyMembershipGroup)
+	return with(r, attribute.String(KeyAction, action))
+}
+
+func accessRefused(action, reason string) []attribute.KeyValue {
+	return refused(accessRec(action, RecordPhaseResult, ""), reason)
+}
+
+func accessMarks(m string) attribute.KeyValue { return attribute.String(KeyIncomplete, m) }
+
+func TestUserAccess_TheTwoActionsConform(t *testing.T) {
+	if got := UserAccessActions(); !slices.Equal(got, []string{"user.deactivate", "user.reactivate"}) {
+		t.Fatalf("UserAccessActions() = %v", got)
+	}
+	if got := UserAccessReasons(); !slices.Equal(got, []string{"own_access", "last_administrator", "account_protected", "protection_unknown", "state_conflict"}) {
+		t.Fatalf("UserAccessReasons() = %v", got)
+	}
+	for _, a := range UserAccessActions() {
+		recs := [][]attribute.KeyValue{
+			accessRec(a, RecordPhaseIntent, ""),
+			accessRec(a, RecordPhaseResult, OutcomeSuccess),
+			accessRec(a, RecordPhaseResult, OutcomeFailure),
+			accessRec(a, RecordPhaseResult, OutcomeUnknown),
+		}
+		for _, r := range slices.Concat(UserAccessReasons(), ReasonsExcusingGroup()) {
+			recs = append(recs, accessRefused(a, r))
+		}
+		for i, rec := range recs {
+			if got := Check(WriterAction, rec); len(got) != 0 {
+				t.Errorf("%s, record %d: %v", a, i, got)
+			}
+		}
+	}
+	// the returned slices are copies
+	UserAccessActions()[0], UserAccessReasons()[0], GroupOnlyReasons()[0] = "x", "x", "x"
+	if UserAccessActions()[0] != ActionUserDeactivate || UserAccessReasons()[0] != DenialReasonOwnAccess || GroupOnlyReasons()[0] != DenialReasonGroupProtected {
+		t.Error("a caller can change the package's lists")
+	}
+}
+
+func TestUserAccess_ThePhaseAndTheRequestID(t *testing.T) {
+	for _, a := range UserAccessActions() {
+		ok := accessRec(a, RecordPhaseResult, OutcomeSuccess)
+		if got := Check(WriterAction, without(ok, KeyRecordPhase, KeyRequestID)); !has(got, vio(KeyRecordPhase, ReasonMissing)) {
+			t.Errorf("%s, no phase: %v", a, got)
+		}
+		if got := Check(WriterAction, without(ok, KeyRequestID)); !has(got, vio(KeyRequestID, ReasonMissing)) {
+			t.Errorf("%s, no request id: %v", a, got)
+		}
+		if got := Check(WriterAction, with(ok, attribute.String(KeyRecordPhase, RecordPhaseOpen))); !has(got, vio(KeyRecordPhase, ReasonBadEnum)) {
+			t.Errorf("%s, the phase open: %v", a, got)
+		}
+		if got := Check(WriterAction, refused(accessRec(a, RecordPhaseIntent, ""), DenialReasonOwnAccess)); !has(got, vio(KeyOutcome, ReasonUnexpected)) {
+			t.Errorf("%s, a denied intent: %v", a, got)
+		}
+		for k, v := range map[string]attribute.KeyValue{
+			KeyMembershipGroup:  attribute.String(KeyMembershipGroup, "/tenants/test"),
+			KeyGroupMemberCount: attribute.Int64(KeyGroupMemberCount, 3),
+		} {
+			if got := Check(WriterAction, with(ok, v)); !has(got, un(k)) {
+				t.Errorf("%s with %s: %v", a, k, got)
+			}
+		}
+	}
+	if slices.Contains(GroupActions(), ActionUserDeactivate) || slices.Contains(GroupActions(), ActionUserReactivate) {
+		t.Error("the two actions are not group actions: a group would be required on them")
+	}
+}
+
+func TestUserAccess_AReasonBelongsToItsActions(t *testing.T) {
+	bad := un(KeyDenialReason)
+	for _, r := range UserAccessReasons() {
+		for _, a := range GroupActions() {
+			if got := Check(WriterAction, refused(groupRec(a, RecordPhaseResult, ""), r)); !has(got, bad) {
+				t.Errorf("%s refused with %s: %v, want unexpected", a, r, got)
+			}
+		}
+		if got := Check(WriterAction, with(deniedRecord(baseRecord(WriterAction)), attribute.String(KeyDenialReason, r))); !has(got, bad) {
+			t.Errorf("rest.write refused with %s: %v, want unexpected", r, got)
+		}
+		if got := Check(WriterController, with(deniedRecord(baseRecord(WriterController)), attribute.String(KeyDenialReason, r))); !has(got, vio(KeyDenialReason, ReasonBadEnum)) {
+			t.Errorf("the controller writer with %s: %v, want bad-enum", r, got)
+		}
+	}
+	for _, r := range GroupOnlyReasons() {
+		for _, a := range UserAccessActions() {
+			if got := Check(WriterAction, accessRefused(a, r)); !has(got, bad) {
+				t.Errorf("%s refused with %s: %v, want unexpected", a, r, got)
+			}
+		}
+		// the control: on a group action the reason stays valid
+		if got := Check(WriterAction, refused(groupRec(ActionGroupDelete, RecordPhaseResult, ""), r)); len(got) != 0 {
+			t.Errorf("group.delete refused with %s: %v", r, got)
+		}
+	}
+	// every reason of the action writer is on exactly one side, or on both
+	d, _ := LookupKey(KeyDenialReason)
+	for _, r := range d.Writers[WriterAction].Values {
+		n := 0
+		for _, l := range [][]string{UserAccessReasons(), GroupOnlyReasons(), ReasonsExcusingGroup()} {
+			if slices.Contains(l, r) {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("the reason %s is on %d of the three lists, want 1", r, n)
+		}
+	}
+}
+
+func TestUserAccess_TheNameIsThereOrMarked(t *testing.T) {
+	miss, gap := vio(KeyAffectedUser, ReasonMissing), vio(KeyAffectedUser, ReasonIncomplete)
+	badList := vio(KeyIncomplete, ReasonBadFormat)
+	for _, a := range UserAccessActions() {
+		recs := [][]attribute.KeyValue{accessRec(a, RecordPhaseIntent, ""), accessRec(a, RecordPhaseResult, OutcomeSuccess), accessRec(a, RecordPhaseResult, OutcomeFailure)}
+		for _, r := range UserAccessReasons() {
+			recs = append(recs, accessRefused(a, r))
+		}
+		for i, rec := range recs {
+			if got := Check(WriterAction, without(rec, KeyAffectedUser)); !slicesEqualViolations(got, []Violation{miss}) {
+				t.Errorf("%s, record %d, no name and no mark: %v", a, i, got)
+			}
+			if got := Check(WriterAction, with(without(rec, KeyAffectedUser), accessMarks(MarkerAffectedUserName))); !slicesEqualViolations(got, []Violation{gap}) {
+				t.Errorf("%s, record %d, the name marked: %v", a, i, got)
+			}
+			if got := Check(WriterAction, with(rec, accessMarks(MarkerAffectedUserName))); !slicesEqualViolations(got, []Violation{vio(KeyAffectedUser, ReasonMarkedButPresent)}) {
+				t.Errorf("%s, record %d, the name and its mark: %v", a, i, got)
+			}
+		}
+	}
+	// the mark is the action writer's, on the two actions only
+	for _, w := range Writers() {
+		if got := MarkerAllowed(MarkerAffectedUserName, w); got != (w == WriterAction) {
+			t.Errorf("MarkerAllowed(affected_user_name, %s) = %v", w, got)
+		}
+	}
+	join := without(groupRec(ActionMembershipJoin, RecordPhaseResult, OutcomeSuccess), KeyAffectedUser)
+	if got := Check(WriterAction, join); len(got) != 0 {
+		t.Errorf("a membership.join without a name: %v", got)
+	}
+	if got := Check(WriterAction, with(join, accessMarks(MarkerAffectedUserName))); !slicesEqualViolations(got, []Violation{badList}) {
+		t.Errorf("a membership.join with the name marked: %v, want the list refused", got)
+	}
+}
+
+func TestUserAccess_TheIDIsThereOrTheAccountIsGone(t *testing.T) {
+	miss, badList := vio(KeyAffectedUserUID, ReasonMissing), vio(KeyIncomplete, ReasonBadFormat)
+	mark := accessMarks(MarkerAffectedUserUID)
+	for _, a := range UserAccessActions() {
+		recs := map[string][]attribute.KeyValue{
+			"intent": accessRec(a, RecordPhaseIntent, ""), "success": accessRec(a, RecordPhaseResult, OutcomeSuccess),
+			"failure": accessRec(a, RecordPhaseResult, OutcomeFailure), "unknown": accessRec(a, RecordPhaseResult, OutcomeUnknown),
+		}
+		for _, r := range UserAccessReasons() {
+			recs[r] = accessRefused(a, r)
+		}
+		for name, rec := range recs {
+			gone := without(rec, KeyAffectedUserUID)
+			if got := Check(WriterAction, gone); !slicesEqualViolations(got, []Violation{miss}) {
+				t.Errorf("%s %s, no id and no mark: %v", a, name, got)
+			}
+			got := Check(WriterAction, with(gone, mark))
+			if name == DenialReasonStateConflict {
+				if !slicesEqualViolations(got, []Violation{vio(KeyAffectedUserUID, ReasonIncomplete)}) {
+					t.Errorf("%s %s, the id marked: %v", a, name, got)
+				}
+				if got := Check(WriterAction, with(rec, mark)); !slicesEqualViolations(got, []Violation{vio(KeyAffectedUserUID, ReasonMarkedButPresent)}) {
+					t.Errorf("%s %s, the id and its mark: %v", a, name, got)
+				}
+				continue
+			}
+			if !has(got, miss) || !has(got, badList) || len(got) != 2 {
+				t.Errorf("%s %s, the id marked: %v, want the mark refused and the id missing", a, name, got)
+			}
+		}
+		for _, bad := range []string{"", "a\x00b"} {
+			if got := Check(WriterAction, with(recs["success"], attribute.String(KeyAffectedUserUID, bad))); len(got) == 0 {
+				t.Errorf("%s: the id %q conforms", a, bad)
+			}
+		}
+		// both gaps on one record: the account is gone and no name is known
+		both := with(without(recs[DenialReasonStateConflict], KeyAffectedUserUID, KeyAffectedUser), accessMarks(MarkerAffectedUserName+","+MarkerAffectedUserUID))
+		if got := Check(WriterAction, both); len(got) != 2 || !has(got, vio(KeyAffectedUserUID, ReasonIncomplete)) || !has(got, vio(KeyAffectedUser, ReasonIncomplete)) {
+			t.Errorf("%s, both marked: %v", a, got)
+		}
+	}
+	// a membership change of the action writer: the mark excuses nothing, as before
+	leave := with(without(groupRec(ActionMembershipLeave, RecordPhaseResult, OutcomeSuccess), KeyAffectedUserUID), mark)
+	if got := Check(WriterAction, leave); !has(got, miss) || !has(got, badList) || len(got) != 2 {
+		t.Errorf("a membership.leave with the id marked: %v", got)
+	}
+}
+
+// A refusal before the person was looked up names nobody, and needs no mark.
+func TestUserAccess_ARefusalBeforeThePersonIsKnown(t *testing.T) {
+	for _, a := range UserAccessActions() {
+		for _, r := range ReasonsExcusingGroup() {
+			if got := Check(WriterAction, without(accessRefused(a, r), KeyAffectedUserUID, KeyAffectedUser)); len(got) != 0 {
+				t.Errorf("%s refused with %s, nobody named: %v", a, r, got)
+			}
+		}
+		for _, r := range UserAccessReasons() {
+			got := Check(WriterAction, without(accessRefused(a, r), KeyAffectedUserUID, KeyAffectedUser))
+			if !has(got, vio(KeyAffectedUserUID, ReasonMissing)) || !has(got, vio(KeyAffectedUser, ReasonMissing)) {
+				t.Errorf("%s refused with %s, nobody named: %v, want both missing", a, r, got)
+			}
+		}
+	}
+}
+
+// The affected user may be the actor on one record only: denied, own_access.
+func TestUserAccess_OwnAccess(t *testing.T) {
+	self := vio(KeyAffectedUser, ReasonAffectedUserIsActor)
+	alice := attribute.String(KeyAffectedUser, "alice")
+	for _, a := range UserAccessActions() {
+		if got := Check(WriterAction, with(accessRefused(a, DenialReasonOwnAccess), alice)); len(got) != 0 {
+			t.Errorf("%s of one's own access, refused as own_access: %v", a, got)
+		}
+		for _, r := range slices.Concat(UserAccessReasons(), ReasonsExcusingGroup()) {
+			if r == DenialReasonOwnAccess {
+				continue
+			}
+			if got := Check(WriterAction, with(accessRefused(a, r), alice)); !slicesEqualViolations(got, []Violation{self}) {
+				t.Errorf("%s of one's own access, refused with %s: %v", a, r, got)
+			}
+		}
+		if got := Check(WriterAction, with(accessRec(a, RecordPhaseIntent, ""), alice)); !slicesEqualViolations(got, []Violation{self}) {
+			t.Errorf("%s of one's own access, the intent: %v", a, got)
+		}
+		for _, o := range []string{OutcomeSuccess, OutcomeFailure, OutcomeUnknown} {
+			if got := Check(WriterAction, with(accessRec(a, RecordPhaseResult, o), alice)); !slicesEqualViolations(got, []Violation{self}) {
+				t.Errorf("%s of one's own access, %s: %v", a, o, got)
+			}
+			// the reason alone opens nothing
+			if got := Check(WriterAction, with(accessRec(a, RecordPhaseResult, o), alice, attribute.String(KeyDenialReason, DenialReasonOwnAccess))); !has(got, self) || !has(got, un(KeyDenialReason)) {
+				t.Errorf("%s of one's own access, %s with own_access: %v", a, o, got)
+			}
+		}
+	}
+	// nor does it on another action
+	if got := Check(WriterAction, with(refused(groupRec(ActionGroupCreate, RecordPhaseResult, ""), DenialReasonOwnAccess), alice)); !has(got, self) {
+		t.Errorf("group.create refused as own_access: %v", got)
+	}
+}
+
+func TestUserAccess_EmitMarksWhatIsNotKnown(t *testing.T) {
+	base := func(action string, more func(*Event)) Event {
+		ev := Event{Action: action, Verb: "put", UserName: "alice", ActorClass: ClassHuman, ServerAddress: "idp.example.com",
+			RecordPhase: RecordPhaseResult, Outcome: OutcomeSuccess, RequestID: exampleReqID, AffectedUser: "bob", AffectedUserUID: exampleUID}
+		more(&ev)
+		return ev
+	}
+	deny := func(r string) func(*Event) {
+		return func(e *Event) { e.Outcome, e.DenialReason, e.AffectedUser, e.AffectedUserUID = OutcomeDenied, r, "", "" }
+	}
+	name, uid := vio(KeyAffectedUser, ReasonIncomplete), vio(KeyAffectedUserUID, ReasonIncomplete)
+	for _, a := range UserAccessActions() {
+		for _, tc := range []struct {
+			name  string
+			more  func(*Event)
+			marks []string
+			want  []Violation
+		}{
+			{"both known", func(*Event) {}, nil, nil},
+			{"an intent", func(e *Event) { e.RecordPhase, e.Outcome = RecordPhaseIntent, "" }, nil, nil},
+			{"no name", func(e *Event) { e.AffectedUser = "" }, []string{MarkerAffectedUserName}, []Violation{name}},
+			{"no id", func(e *Event) { e.AffectedUserUID = "" }, nil, []Violation{vio(KeyAffectedUserUID, ReasonMissing)}},
+			{"the account is gone", func(e *Event) { deny(DenialReasonStateConflict)(e); e.AffectedUser = "bob" }, []string{MarkerAffectedUserUID}, []Violation{uid}},
+			{"refused before the person was looked up", deny(DenialReasonNotAdministrator), nil, nil},
+			{"one's own access", func(e *Event) { deny(DenialReasonOwnAccess)(e); e.AffectedUser, e.AffectedUserUID = "alice", exampleUID }, nil, nil},
+		} {
+			got := emitAccess(t, WriterAction, base(a, tc.more))
+			if m := valOfStrings(got, KeyIncomplete); !slices.Equal(m, tc.marks) {
+				t.Errorf("%s, %s: marked %v, want %v", a, tc.name, m, tc.marks)
+			}
+			if v := Check(WriterAction, got); !slicesEqualViolations(v, tc.want) {
+				t.Errorf("%s, %s: %v, want %v", a, tc.name, v, tc.want)
+			}
+		}
+	}
+}
+
+// Nothing changes for the records of v0.36.0: a membership change of the
+// action writer without the person's id or name is not marked, whichever
+// writer the marks belong to now.
+func TestUserAccess_OtherRecordsAreNotMarked(t *testing.T) {
+	for _, a := range []string{ActionMembershipJoin, ActionMembershipLeave, ActionGroupCreate, "rest.write"} {
+		ev := Event{Action: a, Verb: "put", UserName: "alice", ActorClass: ClassHuman, ServerAddress: "idp.example.com", Outcome: OutcomeSuccess}
+		if a != "rest.write" {
+			ev.RecordPhase, ev.RequestID, ev.MembershipGroup = RecordPhaseResult, exampleReqID, "/tenants/test"
+		}
+		m := valOfStrings(emitAccess(t, WriterAction, ev), KeyIncomplete)
+		if containsString(m, MarkerAffectedUserName) || containsString(m, MarkerAffectedUserUID) {
+			t.Errorf("%s: marked %v", a, m)
+		}
+	}
+}

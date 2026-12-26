@@ -4,7 +4,7 @@ title: audit — API
 description: The exported Go API of the audit package (emitter, schema, checker, claim parser, sanitiser), audittest, cmd/auditschema, and how each Event field maps to a record attribute.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, api]
-timestamp: 2026-12-22T00:00:00Z
+timestamp: 2026-12-27T00:00:00Z
 ---
 
 # API
@@ -62,7 +62,7 @@ const MetricRecordedMarkerUnattached = "krateo.audit.recorded_marker.unattached"
 | `EndUserID` | `enduser.id` | **Deprecated**: written only when set, as v0.3 did; `Emit` never adds it |
 | `OnBehalfOf`, `Delegation` | `krateo.audit.on_behalf_of.user.name`, `krateo.audit.delegation` | a delegated token's `sub` and its act chain, each `Link` written `<class>:<subject>` |
 | `ImpersonatedUser`, `ImpersonatedRoles` | `krateo.audit.impersonated_user.{name,roles}` | |
-| `AffectedUser` | `krateo.audit.affected_user.name` | the user the action was done to, when that is not the actor |
+| `AffectedUser` | `krateo.audit.affected_user.name` | the user the action was done to, when that is not the actor. On `user.deactivate` and `user.reactivate` (v0.37.0) required, or marked `audit.MarkerAffectedUserName`, except on a refusal before the person was looked up |
 | `Action` | `krateo.action` | the emit site's literal |
 | `Verb` | `krateo.audit.verb` | the apiserver's verb, or the lowercase method |
 | `HTTPMethod` | `http.request.method` (+ `http.request.method_original`) | a method semconv does not name, lowercase included, becomes `_OTHER`, and the method as given is written in `http.request.method_original` |
@@ -85,7 +85,7 @@ const MetricRecordedMarkerUnattached = "krateo.audit.recorded_marker.unattached"
 | `ServerAddress` | `server.address` | **host[:port] only**: `Emit` drops any scheme, userinfo, path, query and fragment, and omits a value with no parseable host |
 | `RequestURI`, `SourceIPs`, `UserAgent`, `ReceivedTime` | `krateo.request.uri`, `krateo.request.source_ips`, `user_agent.original`, `krateo.request.received_time_unix_nano` | what a request-serving writer received; the User-Agent is cut at 1024 bytes on a character |
 | `ClientAddress` | `krateo.request.client_address` | v0.24.0, request, gateway, action and pam writers (optional; never the controller's): the address of the client that made the request, **as established by a trusted edge in front of the writer**. Set it only when that edge vouches for it (for example a gateway that knows which proxies it trusts); leave it empty otherwise, which means "not established" and is no gap (no marker, no condition). **Never fill it from a header a client can write.** It is not identity of an account and never a policy key; it is handled as identity data (`identity: true`: kept out of spans and ordinary logs, covered by the leak detector) because an address can be personal data. Exactly one bare IPv4 or IPv6 address, format `canonical_ip_address` (`audit.ValidCanonicalIPAddress`): `Emit` writes an IPv4-mapped IPv6 address as plain IPv4 and an IPv6 address in its canonical short form (`audit.NormalizeClientAddress`), and omits, with no marker, a value that is not an address (a port, a zone, brackets, a host name, spaces, two addresses, leading zeros). `Check` refuses a value that is not in that form (`bad-format`). The last entry of `SourceIPs` is the TCP peer, not this |
-| `AffectedUserUID` | `krateo.audit.affected_user.uid` | v0.25.0, identity: the identity provider's unchanging id of the person a `membership.join` or `membership.leave` was done to. Required for the action writer except on the refusals `ReasonsExcusingPerson()` lists (the five of `ReasonsExcusingGroup()` and `group_protected`), where it is optional; optional for the controller writer, whose `membership.leave` without it is marked `affected_user_uid` (a `membership.join` is not); optional on `user.delete` (v0.35.0) |
+| `AffectedUserUID` | `krateo.audit.affected_user.uid` | v0.25.0, identity: the identity provider's unchanging id of the person a `membership.join` or `membership.leave` was done to. Required for the action writer except on the refusals `ReasonsExcusingPerson()` lists (the five of `ReasonsExcusingGroup()` and `group_protected`), where it is optional; optional for the controller writer, whose `membership.leave` without it is marked `affected_user_uid` (a `membership.join` is not); optional on `user.delete` (v0.35.0); required of the action writer on `user.deactivate` and `user.reactivate` (v0.37.0) except on the five refusals of `ReasonsExcusingGroup()`, and marked `affected_user_uid` when it is empty with `state_conflict` |
 | `GroupMemberCount` (`*int64`) | `krateo.audit.group.member_count` | v0.25.0, action writer: the number of people in a group being deleted, on both `group.delete` records (required except on a refusal, where it is written when known); nil omits it, 0 is written |
 | `PolicyCode` | `krateo.audit.policy_code` | v0.26.0, request writer: the code of the policy that refused a sign-in (`policy_refused`), format `policy_code` (1 to 63 of `[a-z0-9-]`, `audit.ValidPolicyCode`); written only when valid; required with `policy_refused`, forbidden with any other reason |
 | `ErrorType` | `error.type` | v0.28.0, controller, action and pam writers: why a change did not complete, one of `audit.ErrorTypes()` (`delegated_refused`, `delegated_failed`, `vendor_refused`, `vendor_failed`, `rate_limited`, `transport`, `no_answer`, `validation`, `_OTHER`; constants `audit.ErrorTypeTransport` and the like); pam has `transport` and `no_answer` only (`audit.ErrorTypesFor`), only with `Outcome` `failure` on the record of a request. Optional, and only with `Outcome` `failure` or `unknown`; Emit leaves it out on any other outcome, on any other writer and when the value is not on the writer's list, and Check then says nothing. |
@@ -99,6 +99,7 @@ const MetricRecordedMarkerUnattached = "krateo.audit.recorded_marker.unattached"
 | `audit.ActionAccessMarkSet`, `audit.ActionAccessMarkRemove` (`audit.AccessMarkActions()`) | `krateo.action` `access.mark.set`, `access.mark.remove` | v0.30.0, controller writer: the namespace of a person was marked as without access, or the mark removed; `AffectedUser` is required |
 | `RESTActionNamespace`, `RESTActionName` | `krateo.restaction.namespace`, `krateo.restaction.name` | v0.30.0 also the controller writer's (optional): on a write it delegated to a RESTAction. A name present means `krateo.audit.verb` is not required |
 | `audit.ActionGroupRead` | `krateo.action` `group.read` | v0.30.0, action writer: a refused read of a group, outcome `denied` only |
+| `audit.ActionUserDeactivate`, `audit.ActionUserReactivate` (`audit.UserAccessActions()`) | `krateo.action` `user.deactivate`, `user.reactivate` | v0.37.0, action writer: a person's access was ended or restored, an intent and a result or one denied result. Their own denial reasons are `audit.UserAccessReasons()`; `audit.GroupOnlyReasons()` are refused on them |
 | `AssertedCause` (`CauseRef`) | `krateo.audit.asserted.cause_ref.{api_group,api_version,resource,namespace,name,uid,generation}` | v0.29.0, request writer, `audit.SessionActions()` only: what the caller said caused the call, exactly as stated and NOT verified; never read as `Cause` (`krateo.audit.cause_ref.*`), which sets the retention class |
 | `DenialReason` (`session_end_not_allowed`, `session_ended`, `account_blocked`; the controller writer's `endpoint_not_allowed`) | `krateo.audit.denial_reason` | v0.29.0: the three of the request writer, each only on the actions `audit.ReasonActions` lists (`audit.SessionReasons()`, `audit.BoundReasons()`); `account_blocked` is the person blocked on this installation, `account_disabled` stays the identity source's. `endpoint_not_allowed`: the target host is not on the list of permitted endpoints, nothing was sent |
 | `NoChange` | `krateo.audit.no_change` | v0.27.0 on `authn.username.reserve` and `authn.username.release`; from v0.29.0 also on `authn.session.unblock` with success: nothing was blocked (`audit.NoChangeActions()`) |
@@ -155,6 +156,9 @@ type Requirement struct {
 	// ActionValues is the closed set per krateo.action, for a key whose
 	// values depend on the record's action (krateo.audit.check_result)
 	ActionValues map[string][]string
+	// MarkableWhen is the condition this writer may name the key's marker
+	// under, and only under (v0.37.0); "" is wherever the key is markable
+	MarkableWhen Condition
 }
 
 const KeyEventName = "event.name" // ... one Key* constant per key, generated

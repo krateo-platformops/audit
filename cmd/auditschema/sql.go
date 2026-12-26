@@ -18,6 +18,15 @@ const table = "default.krateo_audit"
 
 const window = "Timestamp >= {start:DateTime64(9)} AND Timestamp < {end:DateTime64(9)}"
 
+// userAccessActionSQL is the condition user_access_action, userAccessPersonSQL
+// the condition user_access_person, and ownAccessRefusedSQL the one record on
+// which the affected user may be the actor for these two actions (v0.37.0).
+var (
+	userAccessActionSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + ")"
+	userAccessPersonSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingGroup()) + ")"
+	ownAccessRefusedSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonOwnAccess) + ")"
+)
+
 // conditionSQL is each checker condition as a ClickHouse predicate on one
 // row. TestConditionSQLIsTotal fails when the schema gains a condition this
 // map does not name.
@@ -57,6 +66,13 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondGroupDelete:                 "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupDelete) + ")",
 	audit.CondGroupKnown:                  "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionGroupRead) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingGroup()) + ")",
 	audit.CondPersonKnown:                 "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingPerson()) + ")",
+	audit.CondUserAccessAction:            userAccessActionSQL,
+	audit.CondUserAccessPerson:            userAccessPersonSQL,
+	audit.CondUserAccessStateConflict:     "(" + userAccessActionSQL + " AND " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonStateConflict) + ")",
+	audit.CondUserAccessReasonMismatch:    "((" + attr(audit.KeyDenialReason) + " IN " + inList(audit.UserAccessReasons()) + " AND NOT " + userAccessActionSQL + ") OR (" + attr(audit.KeyDenialReason) + " IN " + inList(audit.GroupOnlyReasons()) + " AND " + userAccessActionSQL + "))",
+	audit.CondPhaseAction:                 "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + " OR " + userAccessActionSQL + ")",
+	audit.CondAffectedUIDAction:           "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + " OR " + userAccessActionSQL + ")",
+	audit.CondAffectedUIDExpected:         "((" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingPerson()) + ") OR " + userAccessPersonSQL + ")",
 	audit.CondGroupDeleteCounted:          "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupDelete) + " AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeDenied) + ")",
 	audit.CondPhasePresent:                "(" + attr(audit.KeyRecordPhase) + " != '')",
 	audit.CondCompareAction:               "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuditCompare) + ")",
@@ -449,7 +465,12 @@ func rulesSQL(w audit.Writer) string {
 				pred += " AND NOT " + conditionSQL[r.NotWhen]
 			}
 			if r.Markable {
-				pred += " AND NOT " + marked(k.Marker)
+				m := marked(k.Marker)
+				if r.MarkableWhen != "" {
+					// The marker excuses the key only where this writer may name it (v0.37.0).
+					m = "(" + m + " AND " + conditionSQL[r.MarkableWhen] + ")"
+				}
+				pred += " AND NOT " + m
 			}
 			add(alias("unmet", k.Name), pred)
 		}
@@ -519,7 +540,8 @@ func rulesSQL(w audit.Writer) string {
 	}
 	add("w1_legacy_disagrees", strings.Join(disagree, " OR "))
 	add("w1_legacy_without_replacement", strings.Join(orphan, " OR "))
-	add("affected_user_is_actor", attr(audit.KeyAffectedUser)+" != '' AND "+attr(audit.KeyAffectedUser)+" = "+attr(audit.KeyUserName)+" AND "+attr(audit.KeyAction)+" NOT IN "+inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}))
+	add("affected_user_is_actor", attr(audit.KeyAffectedUser)+" != '' AND "+attr(audit.KeyAffectedUser)+" = "+attr(audit.KeyUserName)+" AND "+attr(audit.KeyAction)+" NOT IN "+inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave})+
+		" AND NOT "+ownAccessRefusedSQL)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "-- Conditional keys, enums, closed set, target rule and W1 pairs, writer %s.\n", w)

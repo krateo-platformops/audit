@@ -4,7 +4,7 @@ title: audit — usage
 description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0, v0.18.0, v0.19.0 and v0.20.0, testing a writer against the schema, and checking the live table.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, usage]
-timestamp: 2026-12-22T00:00:00Z
+timestamp: 2026-12-27T00:00:00Z
 ---
 
 # Usage
@@ -1815,6 +1815,37 @@ Two values more for the pam writer. A record that uses neither is as in v0.35.0,
   the recording is larger than the service is set to open. Only with the outcome `failure`: on a success, and on a
   refusal, it is `unexpected`. `content.given_head_sha256` is not written with it, `content.pieces` may be, as with
   the other failures. It says nothing about whether the recording is intact.
+
+## Ending and restoring a person's access (v0.37.0)
+
+Two actions of the action writer, `user.deactivate` and `user.reactivate`. A record that uses neither is as in
+v0.36.0, byte for byte.
+
+- **Two records per change, or one refusal**, as for a group action: an `intent` with no outcome before the change, a
+  `result` with the outcome after it, both with one `audit.NewRequestID()`. A refusal is one `result`, `denied`, with
+  a reason and no intent.
+- **The person.** `Event.AffectedUserUID` is the identity provider's unchanging id, never a name or a mail address. It
+  is required. `Event.AffectedUser` is the platform name. Leave it empty when no platform name exists yet or it could
+  not be found out: `Emit` then marks the record `affected_user_name`, and `Check` answers `incomplete` for the key.
+- **Refused before the person was looked up** (`not_administrator`, `human_required`, `group_names_not_full`,
+  `step_up_required`, `origin_not_allowed`): the id and the name are optional, and nothing marks their absence.
+- **The reasons of these two actions** (`audit.UserAccessReasons()`), `unexpected` on any other action:
+
+| reason | meaning |
+|---|---|
+| `own_access` | the person asked for a change of their own access |
+| `last_administrator` | nobody would be left who can administer |
+| `account_protected` | the account is protected from this change |
+| `protection_unknown` | whether the account is protected could not be found out, so nothing was changed |
+| `state_conflict` | the person's record or its state does not allow the change now; which case it was is in the writer's own log, by `krateo.audit.request_id` |
+
+- **The account is gone.** Only with `state_conflict` may the id be absent: `Emit` marks the record
+  `affected_user_uid`. With any other reason or outcome that mark makes `krateo.audit.incomplete` `bad-format`, and
+  the id is `missing`.
+- **The person is the actor** only on a record with the outcome `denied` and the reason `own_access`. On every other
+  record of these actions `Check` reports `affected-user-is-actor`.
+
+Example: `Event{Action: audit.ActionUserDeactivate, RecordPhase: audit.RecordPhaseResult, Outcome: audit.OutcomeDenied, DenialReason: audit.DenialReasonStateConflict, AffectedUser: "example-user"}`.
 
 ## Adopting v0.32.0: the link between a sign-in's two records
 

@@ -381,7 +381,8 @@ func mustStr(attrs []attribute.KeyValue, k string) string {
 func TestGroup_DenialReasons(t *testing.T) {
 	want := []string{"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"}
 	d, _ := LookupKey(KeyDenialReason)
-	if got := d.Writers[WriterAction].Values; !slices.Equal(got, want) {
+	// v0.37.0 adds the five reasons of ending and restoring a person's access (v37_user_access_test.go)
+	if got := d.Writers[WriterAction].Values; !slices.Equal(got, slices.Concat(want, UserAccessReasons())) {
 		t.Fatalf("the action writer's reasons %v", got)
 	}
 	if DenialReasonStepUpRequired != "step_up_required" {
@@ -554,9 +555,9 @@ func TestGroup_ControllerMarksAMembershipWithoutThePersonsID(t *testing.T) {
 			t.Errorf("%s uid %q: marked %v, want %v", tc.action, tc.uid, got, tc.marked)
 		}
 	}
-	// the marker is the controller's only
+	// the marker is the controller's, and from v0.37.0 the action writer's
 	for _, w := range Writers() {
-		if got := MarkerAllowed("affected_user_uid", w); got != (w == WriterController) {
+		if got := MarkerAllowed("affected_user_uid", w); got != (w == WriterController || w == WriterAction) {
 			t.Errorf("MarkerAllowed(affected_user_uid, %s) = %v", w, got)
 		}
 	}

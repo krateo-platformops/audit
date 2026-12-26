@@ -80,7 +80,8 @@ const (
 	ReasonLegacyDisagrees Reason = "legacy-disagrees"
 	// ReasonAffectedUserIsActor: krateo.audit.affected_user.name equals
 	// user.name. The affected user is someone the actor acted on; when the
-	// actor acted on themselves, user.name already says so.
+	// actor acted on themselves, user.name already says so. A refused change of
+	// the actor's own access (own_access, v0.37.0) is no such violation.
 	ReasonAffectedUserIsActor Reason = "affected-user-is-actor"
 	// ReasonUnknownWriter: the writer class is not in the schema.
 	ReasonUnknownWriter Reason = "unknown-writer"
@@ -200,6 +201,9 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 			delete(marked, m)
 		}
 	}
+	if dropMarkersOutOfPlace(marked, w, view) && !slices.Contains(out, Violation{Key: KeyIncomplete, Reason: ReasonBadFormat}) {
+		out = append(out, Violation{Key: KeyIncomplete, Reason: ReasonBadFormat})
+	}
 	if marked["membership_origin"] && membershipObjectStep(view) {
 		// The controller has the GroupMembership object in hand: its origin is known, so the mark
 		// excuses nothing on membership.request and membership.withdraw (v0.34.0).
@@ -299,6 +303,9 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 				// looks for first (v0.33.0): the writes of role bindings.
 				accessBindingWriteOf(act.AsString(), strVal(present[KeyObjectAPIGroup]), strVal(present[KeyObjectResource]), strVal(present[KeyVerb]))
 		}
+		// A person who asked for a change of their own access was refused for
+		// exactly that (v0.37.0): with any other outcome or reason the rule holds.
+		selfChange = selfChange || ownAccessRefused(view)
 		if u, ok := present[KeyUserName]; ok && !selfChange && a.Type() == attribute.STRING && a.AsString() == u.AsString() {
 			out = append(out, Violation{Key: KeyAffectedUser, Reason: ReasonAffectedUserIsActor})
 		}
@@ -559,6 +566,20 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return ok, true
 	case CondPersonKnown:
 		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave) && !excusesPerson(present), true
+	case CondUserAccessAction:
+		return userAccessAction(present), true
+	case CondUserAccessPerson:
+		return userAccessPerson(present), true
+	case CondUserAccessStateConflict:
+		return userAccessAction(present) && strOf(present, KeyDenialReason) == DenialReasonStateConflict, true
+	case CondUserAccessReasonMismatch:
+		return userAccessReasonMismatch(present), true
+	case CondPhaseAction:
+		return actionIs(present, groupActions...) || userAccessAction(present), true
+	case CondAffectedUIDAction:
+		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave) || userAccessAction(present), true
+	case CondAffectedUIDExpected:
+		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave) && !excusesPerson(present) || userAccessPerson(present), true
 	case CondGroupDeleteCounted:
 		return actionIs(present, ActionGroupDelete) && strOf(present, KeyOutcome) != OutcomeDenied, true
 	case CondPhasePresent:
@@ -988,7 +1009,7 @@ func missingMarkers(ws []Writer, attrs []attribute.KeyValue, explicit ...string)
 				gap = false
 				break
 			}
-			if !mustWriteKey(spec, w, record.New(present)) {
+			if !mustWriteKey(spec, w, record.New(present)) || !markableHere(r, record.New(present)) {
 				gap = false
 				break
 			}
