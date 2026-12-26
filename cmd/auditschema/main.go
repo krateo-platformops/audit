@@ -8,6 +8,13 @@
 //	    per violation, naming a key and a reason, never a value. Exit 1 when a
 //	    record breaks the schema, 2 on a usage or input error.
 //
+//	    With -accept-marked-gaps a key that is absent and named by its marker
+//	    in krateo.audit.incomplete ("incomplete") does not break the schema:
+//	    it is printed as accepted, and counted on a line of its own. Every
+//	    other violation stays one, also of the markers: a gap that is not
+//	    marked, a marker the writer may not use, a marker of a key that is
+//	    there. Off by default.
+//
 //	auditschema sql
 //	    prints the ClickHouse queries that check default.krateo_audit, built
 //	    from the same schema, so the live check and the unit check cannot
@@ -53,6 +60,7 @@ func runCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	writer := fs.String("writer", "", fmt.Sprintf("writer class, one of %v", audit.Writers()))
+	acceptGaps := fs.Bool("accept-marked-gaps", false, "accept a key that is absent and named by its marker in "+audit.KeyIncomplete+", and count it separately")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -81,6 +89,7 @@ func runCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	bad, total := 0, 0
+	gaps, withGaps := 0, 0 // with -accept-marked-gaps: the gaps accepted, and the records that have one
 	for _, in := range inputs {
 		recs, err := decodeRecords(in.r)
 		if err != nil {
@@ -90,11 +99,21 @@ func runCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		for i, r := range recs {
 			total++
 			vs := audit.CheckRecord(w, r.eventName, r.attrs)
-			if len(vs) > 0 {
+			accepted := 0
+			for _, v := range vs {
+				if *acceptGaps && v.Reason == audit.ReasonIncomplete {
+					accepted++
+					fmt.Fprintf(stdout, "%s: record %d: %s (accepted)\n", in.name, i, v)
+					continue
+				}
+				fmt.Fprintf(stdout, "%s: record %d: %s\n", in.name, i, v)
+			}
+			if len(vs) > accepted {
 				bad++
 			}
-			for _, v := range vs {
-				fmt.Fprintf(stdout, "%s: record %d: %s\n", in.name, i, v)
+			if accepted > 0 {
+				gaps += accepted
+				withGaps++
 			}
 		}
 	}
@@ -103,6 +122,9 @@ func runCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	fmt.Fprintf(stdout, "%d of %d record(s) break schema %s for writer %s\n", bad, total, audit.SchemaVersion, w)
+	if *acceptGaps {
+		fmt.Fprintf(stdout, "%d marked gap(s) in %d record(s) accepted\n", gaps, withGaps)
+	}
 	if bad > 0 {
 		return 1
 	}

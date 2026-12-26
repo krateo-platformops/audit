@@ -2080,6 +2080,24 @@ key (a token minted before the principal claim) passes
 A writer not written in Go validates its records with
 `auditschema check -writer <class> records.json` (OTLP/JSON).
 
+A key that is absent and named by its marker in `krateo.audit.incomplete` is
+`incomplete`, and the record breaks the schema: exit 1. With
+`-accept-marked-gaps` (v0.36.0, off by default) such a key is accepted:
+
+```sh
+auditschema check -writer pam -accept-marked-gaps records.json
+```
+
+Its line ends with `(accepted)`, the record does not break the schema because of
+it, and a last line counts what was accepted (`2 marked gap(s) in 1 record(s)
+accepted`). Everything else stays a finding, also of the markers: a gap that is
+not marked or has the marker of another key (`missing`), a marker the writer may
+not use (`bad-format`), a marker of a key that is there (`marked-but-present`).
+As without the switch, a marker of an absent key that the record does not need
+is no finding. What `Check` answers with `incomplete` is what is accepted: also
+a marked target, and a gateway's `krateo.request.source_ips` that holds the last
+hop alone beside its marker.
+
 ## Checking the live table
 
 `auditschema sql` prints the conformance queries for `default.krateo_audit`,

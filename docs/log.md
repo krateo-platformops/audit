@@ -20,6 +20,8 @@ timestamp: 2026-12-22T00:00:00Z
     stored, the end piece included; it does not say that the proxy received everything the command wrote.
     `terminated_at_cap`: the recording is what the proxy received up to that point. `content.capture_reason` says why the
     end piece was not stored, or nothing was. No rule changes.
+  - **`auditschema check -accept-marked-gaps`.** Off by default. With it, a key that is absent and named by its marker in
+    `krateo.audit.incomplete` is accepted and counted on a line of its own; every other violation stays one.
 - **2026-12-25**: v0.35.0 (in preparation), the queue. It says when the receiver cannot be reached and when it can again, and how many
   records wait: the lines `OTLP export failed` and `OTLP export works again` through `WithQueueLogger` (off with
   `WithQueueStateLog(false)`), `Queue.Waiting()`, and the gauges `krateo.audit.queue.waiting` and
