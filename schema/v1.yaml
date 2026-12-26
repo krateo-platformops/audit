@@ -368,19 +368,31 @@ conditions:
       krateo.audit.denial_reason does not belong to krateo.action: it is one of
       own_access, last_administrator, account_protected, protection_unknown and
       state_conflict and the action is not user.deactivate or user.reactivate,
-      or it is one of group_protected, group_declared, group_in_use,
-      group_too_large and group_changed and the action is one of those two.
+      or it is subject_not_a_person and the action is not user.read, or it is
+      one of group_protected, group_declared, group_in_use, group_too_large and
+      group_changed and the action is one of those three.
+  - id: user_read
+    go: CondUserRead
+    description: >-
+      krateo.action is user.read: the record is of a refused read of a person
+      or of the list of people.
+  - id: user_read_uid_malformed
+    go: CondUserReadUIDMalformed
+    description: >-
+      krateo.action is user.read and krateo.audit.affected_user.uid is not a
+      UUID (format uuid): the id of a refused read can come from the request, so
+      only a value of that form is written.
   - id: phase_action
     go: CondPhaseAction
     description: >-
-      krateo.action is a group action (group_action), user.deactivate or
-      user.reactivate: the action writer says which record of the change this
-      is.
+      krateo.action is a group action (group_action), user.deactivate,
+      user.reactivate or user.read: the action writer says which record of the
+      action this is.
   - id: affected_uid_action
     go: CondAffectedUIDAction
     description: >-
-      krateo.action is membership.join, membership.leave, user.deactivate or
-      user.reactivate: the action writer may write
+      krateo.action is membership.join, membership.leave, user.deactivate,
+      user.reactivate or user.read: the action writer may write
       krateo.audit.affected_user.uid.
   - id: affected_uid_expected
     go: CondAffectedUIDExpected
@@ -754,8 +766,8 @@ conditions:
       intent (an intent is written before the change and has no outcome), or
       krateo.audit.outcome is unknown and the phase is not result (unknown
       says that the call was sent and no answer came, which only a result
-      can say), or krateo.action is group.read (v0.30.0) and the outcome is
-      not denied (a successful read is not recorded, on purpose), or
+      can say), or krateo.action is group.read (v0.30.0) or user.read (v0.37.0)
+      and the outcome is not denied (a successful read is not recorded, on purpose), or
       krateo.action is audit.compare and the outcome is not failure with a
       not_comparable_reason, or not success without one.
   # v0.26.0: refused sign-ins (authn#254).
@@ -2127,6 +2139,7 @@ keys:
       name exists yet or it could not be found out; on a refusal made before
       the person was looked up it is optional. It may equal user.name on these
       two actions only when the outcome is denied and the reason is own_access.
+      It is never written on user.read.
       The request writer and the controller writer (v0.33.0) write it on the
       writes of role bindings and cluster role bindings (access_binding_write)
       when the binding has exactly one recipient and it is a person (kind User,
@@ -2138,7 +2151,7 @@ keys:
     writers:
       request: {level: conditional, when: "the action is authn.session.end or authn.session.unblock and the outcome is success, or a role binding has exactly one recipient and it is a person (otherwise optional: written when known)", check: affected_user_required, only_when: affected_user_named}
       gateway: not_applicable
-      action: {level: conditional, when: "the action is user.deactivate or user.reactivate and the person was looked up (v0.37.0: required, or marked affected_user_name); otherwise optional", check: user_access_person, markable: true, markable_when: user_access_action}
+      action: {level: conditional, when: "the action is user.deactivate or user.reactivate and the person was looked up (v0.37.0: required, or marked affected_user_name); otherwise optional", check: user_access_person, markable: true, markable_when: user_access_action, not_when: user_read}
       controller: {level: conditional, when: "the action is access.mark.set, access.mark.remove (v0.30.0: required), accessrequest.expire, user.delete, membership.request or membership.withdraw (v0.34.0: required), or the object is about a user, or a role binding has exactly one recipient and it is a person (v0.33.0)", check: person_named, not_when: review_person_unexpected}
       pam: {level: conditional, when: "the action is pam.replay and the outcome is success (v0.32.0: required; on a failure written when known)", check: pam_replay_person, only_when: pam_replay_answered, format: printable_text}
       identity_provider: {level: optional, only_when: idp_account, format: printable_text}
@@ -2173,8 +2186,10 @@ keys:
       action writer in the same way, except on a refusal made before the person
       was looked up; with krateo.audit.denial_reason state_conflict it may be
       absent when the account is gone, and the record is then marked
-      affected_user_uid. Only on membership.join, membership.leave,
-      user.deactivate and user.reactivate for the action writer, and only
+      affected_user_uid. On user.read (v0.37.0) it is optional, never marked,
+      and always a UUID; a refused read of the list of people has none. Only on
+      membership.join, membership.leave, user.deactivate, user.reactivate and
+      user.read for the action writer, and only
       where the condition affected_uid_allowed holds for the controller
       writer. The request writer (v0.26.0) may write it only on a refused
       sign-in with krateo.audit.denial_reason bad_credentials, the id of the
@@ -2189,7 +2204,7 @@ keys:
     writers:
       request: {level: optional, only_when: account_named}
       gateway: not_applicable
-      action: {level: conditional, when: "the action is membership.join, membership.leave, user.deactivate or user.reactivate and the person is known", check: affected_uid_expected, markable: true, markable_when: user_access_state_conflict, only_when: affected_uid_action}
+      action: {level: conditional, when: "the action is membership.join, membership.leave, user.deactivate or user.reactivate and the person is known", check: affected_uid_expected, markable: true, markable_when: user_access_state_conflict, only_when: affected_uid_action, not_when: user_read_uid_malformed}
       controller: {level: optional, only_when: affected_uid_allowed}
       pam: not_applicable
       identity_provider: {level: conditional, when: "an account action that succeeded: whose account it is, also when it is the actor's own", check: idp_account_succeeded, only_when: idp_account}
@@ -3058,7 +3073,11 @@ keys:
       #   state_conflict: the person's record or its state does not allow the
       #   change now. Which case it was is in the writer's own log, by
       #   krateo.audit.request_id.
-      action: {level: optional, not_when: user_access_reason_mismatch, values: [group_protected, group_declared, group_in_use, group_too_large, group_changed, group_names_not_full, not_administrator, human_required, step_up_required, origin_not_allowed, own_access, last_administrator, account_protected, protection_unknown, state_conflict]}
+      # A refused read of a person or of the list of people (v0.37.0), user.read:
+      # the last five of the group service's above, and
+      #   subject_not_a_person: the caller's token is not of a person. Already a
+      #   request writer value; for the action writer on user.read only.
+      action: {level: optional, not_when: user_access_reason_mismatch, values: [group_protected, group_declared, group_in_use, group_too_large, group_changed, group_names_not_full, not_administrator, human_required, step_up_required, origin_not_allowed, own_access, last_administrator, account_protected, protection_unknown, state_conflict, subject_not_a_person]}
       # endpoint_not_allowed (v0.29.0): the target host is not on the list of
       # permitted endpoints, so nothing was sent. A refusal of the writer's
       # own rule: outcome denied, no error.type, no status code.
@@ -5607,14 +5626,14 @@ keys:
       before anything was done is one record: result, outcome denied, no
       intent. The action writer's group actions (group.create,
       group.describe, group.delete, membership.join, membership.leave)
-      and, from v0.37.0, user.deactivate and user.reactivate must carry a
-      phase. The controller writer's phase is optional on any
+      and, from v0.37.0, user.deactivate, user.reactivate and user.read must
+      carry a phase. The controller writer's phase is optional on any
       action, so a record without one stays valid: a controller that
       writes the two phases (its retention deletes included) writes both.
     writers:
       request: not_applicable
       gateway: not_applicable
-      action: {level: conditional, when: "the action is one of the group actions, user.deactivate or user.reactivate", check: phase_action, actions: {group.create: [intent, result], group.describe: [intent, result], group.delete: [intent, result], group.read: [result], membership.join: [intent, result], membership.leave: [intent, result], user.deactivate: [intent, result], user.reactivate: [intent, result]}}
+      action: {level: conditional, when: "the action is one of the group actions, user.deactivate, user.reactivate or user.read", check: phase_action, actions: {group.create: [intent, result], group.describe: [intent, result], group.delete: [intent, result], group.read: [result], membership.join: [intent, result], membership.leave: [intent, result], user.deactivate: [intent, result], user.reactivate: [intent, result], user.read: [result]}}
       controller: {level: conditional, when: "required on a grant step (v0.32.0), which writes result only; optional on any other action", check: grant_step, values: [intent, result], not_when: grant_phase_mismatch}
       pam: {level: required, actions: {pam.request: [request], pam.stream: [open, close], pam.replay: [request], pam.replay.list: [request]}, not_when: pam_denied_close}
       identity_provider: not_applicable

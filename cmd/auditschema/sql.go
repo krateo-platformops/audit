@@ -18,11 +18,16 @@ const table = "default.krateo_audit"
 
 const window = "Timestamp >= {start:DateTime64(9)} AND Timestamp < {end:DateTime64(9)}"
 
-// userAccessActionSQL is the condition user_access_action, userAccessPersonSQL
-// the condition user_access_person, and ownAccessRefusedSQL the one record on
+// uuidPattern is the format uuid, as audit.ValidUUID enforces it (a test
+// compares the two through the condition user_read_uid_malformed).
+const uuidPattern = `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
+
+// userReadSQL is the condition user_read, userAccessActionSQL the condition
+// user_access_action, userAccessPersonSQL the condition user_access_person, and ownAccessRefusedSQL the one record on
 // which the affected user may be the actor for these two actions (v0.37.0).
 var (
 	userAccessActionSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + ")"
+	userReadSQL         = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionUserRead) + ")"
 	userAccessPersonSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingGroup()) + ")"
 	ownAccessRefusedSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonOwnAccess) + ")"
 )
@@ -69,9 +74,11 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondUserAccessAction:            userAccessActionSQL,
 	audit.CondUserAccessPerson:            userAccessPersonSQL,
 	audit.CondUserAccessStateConflict:     "(" + userAccessActionSQL + " AND " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonStateConflict) + ")",
-	audit.CondUserAccessReasonMismatch:    "((" + attr(audit.KeyDenialReason) + " IN " + inList(audit.UserAccessReasons()) + " AND NOT " + userAccessActionSQL + ") OR (" + attr(audit.KeyDenialReason) + " IN " + inList(audit.GroupOnlyReasons()) + " AND " + userAccessActionSQL + "))",
-	audit.CondPhaseAction:                 "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + " OR " + userAccessActionSQL + ")",
-	audit.CondAffectedUIDAction:           "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + " OR " + userAccessActionSQL + ")",
+	audit.CondUserAccessReasonMismatch:    "((" + attr(audit.KeyDenialReason) + " IN " + inList(audit.UserAccessReasons()) + " AND NOT " + userAccessActionSQL + ") OR (" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonSubjectNotAPerson) + " AND NOT " + userReadSQL + ") OR (" + attr(audit.KeyDenialReason) + " IN " + inList(audit.GroupOnlyReasons()) + " AND (" + userAccessActionSQL + " OR " + userReadSQL + ")))",
+	audit.CondUserRead:                    userReadSQL,
+	audit.CondUserReadUIDMalformed:        "(" + userReadSQL + " AND " + attr(audit.KeyAffectedUserUID) + " != '' AND NOT match(" + attr(audit.KeyAffectedUserUID) + ", " + reLit(uuidPattern) + "))",
+	audit.CondPhaseAction:                 "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + " OR " + userAccessActionSQL + " OR " + userReadSQL + ")",
+	audit.CondAffectedUIDAction:           "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave, audit.ActionUserRead}) + " OR " + userAccessActionSQL + ")",
 	audit.CondAffectedUIDExpected:         "((" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingPerson()) + ") OR " + userAccessPersonSQL + ")",
 	audit.CondGroupDeleteCounted:          "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupDelete) + " AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeDenied) + ")",
 	audit.CondPhasePresent:                "(" + attr(audit.KeyRecordPhase) + " != '')",
@@ -87,7 +94,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondReviewPersonUnexpected:      "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionCampaignDecide) + " AND " + attr(audit.KeyReviewSubjectKind) + " != '' AND ((" + attr(audit.KeyReviewSubjectKind) + " != 'User') OR (" + attr(audit.KeyReviewSubjectKind) + " = 'User' AND " + attr(audit.KeyAffectedUser) + " != '' AND " + attr(audit.KeyReviewSubjectName) + " != '' AND " + attr(audit.KeyAffectedUser) + " != " + attr(audit.KeyReviewSubjectName) + ")))",
 	audit.CondCompareComparable:           "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuditCompare) + " AND " + attr(audit.KeyCompareNotComparableReason) + " = '')",
 	audit.CondRESTActionCalled:            "(" + attr(audit.KeyRESTActionName) + " != '')",
-	audit.CondOutcomePhaseConflict:        "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseIntent) + " OR (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeUnknown) + " AND " + attr(audit.KeyRecordPhase) + " != " + lit(audit.RecordPhaseResult) + ") OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupRead) + " AND " + attr(audit.KeyOutcome) + " NOT IN ('', " + lit(audit.OutcomeDenied) + ")) OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuditCompare) + " AND " + attr(audit.KeyOutcome) + " != '' AND " + "((" + attr(audit.KeyCompareNotComparableReason) + " = '' AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeSuccess) + ") OR (" + attr(audit.KeyCompareNotComparableReason) + " != '' AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeFailure) + "))))",
+	audit.CondOutcomePhaseConflict:        "(" + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseIntent) + " OR (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeUnknown) + " AND " + attr(audit.KeyRecordPhase) + " != " + lit(audit.RecordPhaseResult) + ") OR (" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionGroupRead, audit.ActionUserRead}) + " AND " + attr(audit.KeyOutcome) + " NOT IN ('', " + lit(audit.OutcomeDenied) + ")) OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuditCompare) + " AND " + attr(audit.KeyOutcome) + " != '' AND " + "((" + attr(audit.KeyCompareNotComparableReason) + " = '' AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeSuccess) + ") OR (" + attr(audit.KeyCompareNotComparableReason) + " != '' AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeFailure) + "))))",
 	audit.CondCRMAction:                   "(" + attr(audit.KeyAction) + " IN " + inList(audit.CRMActions()) + ")",
 	audit.CondGrantUnread:                 "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.GrantUnreadReasons()) + ")",
 	audit.CondPAMServedReplay:             pamServedReplaySQL,

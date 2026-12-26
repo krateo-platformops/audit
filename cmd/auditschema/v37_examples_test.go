@@ -9,11 +9,11 @@ import (
 )
 
 // examples/user-access holds the records of ending and restoring a person's
-// access (v0.37.0), as OTLP JSON: each conforms for the action writer, and the
+// access, and a refused read (v0.37.0), as OTLP JSON: each conforms for the action writer, and the
 // records of one file are one change.
 func TestUserAccessExamplesConform(t *testing.T) {
 	files, err := filepath.Glob("../../examples/user-access/*.json")
-	if err != nil || len(files) != 3 {
+	if err != nil || len(files) != 4 {
 		t.Fatalf("%d example files, %v", len(files), err)
 	}
 	for _, f := range files {

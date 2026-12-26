@@ -25,7 +25,7 @@ timestamp: 2026-12-27T00:00:00Z
 - [user-access](../examples/user-access): the records of ending and restoring
   a person's access (v0.37.0) as OTLP JSON (writer class `action`): a pair, a
   refusal before the person was looked up, and a person who asked for a change
-  of their own access. Each conforms for the action writer
+  of their own access, and a refused read of the list of people. Each conforms for the action writer
   (`auditschema check -writer action`).
 - [emit-to-stdout](../examples/emit-to-stdout/README.md): builds a
   LoggerProvider with a stdout exporter, starts a span, and emits one audit

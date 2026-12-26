@@ -13,7 +13,12 @@ timestamp: 2026-12-27T00:00:00Z
   - **Two actions for ending and restoring a person's access.** `user.deactivate` (`audit.ActionUserDeactivate`) and
     `user.reactivate` (`audit.ActionUserReactivate`), the action writer's: an intent and a result, or one denied
     result, sharing `krateo.audit.request_id`. `audit.UserAccessActions()` lists them; they are not group actions.
-  - **Five denial reasons**, on these two actions only (`audit.UserAccessReasons()`; `unexpected` on any other):
+  - **A refused read of a person or of the list of people.** `user.read` (`audit.ActionUserRead`), the action writer's:
+    one result, outcome `denied` only; a successful read is not recorded, on purpose. For one person it carries
+    `krateo.audit.affected_user.uid` when known, a UUID or nothing (Emit leaves any other value out), and never a name; a
+    listing names nobody, and no marker says so. Reasons: the five of a refusal before the person was looked up, and
+    `subject_not_a_person`, which the action writer has on this action only.
+  - **Five denial reasons**, on the first two actions only (`audit.UserAccessReasons()`; `unexpected` on any other):
     `own_access`, `last_administrator`, `account_protected`, `protection_unknown` and `state_conflict`. The two actions
     also take `not_administrator`, `human_required`, `group_names_not_full`, `step_up_required` and
     `origin_not_allowed`, for a refusal before the person was looked up. The reasons about a group

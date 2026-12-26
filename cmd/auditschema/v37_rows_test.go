@@ -9,13 +9,13 @@ import (
 	"github.com/krateo-platformops/audit"
 )
 
-// v37Rows are the rows the conditions of v0.37.0 decide on: the two actions and
+// v37Rows are the rows the conditions of v0.37.0 decide on: the three actions and
 // others, each outcome and each denial reason of the action writer.
 func v37Rows() [][]attribute.KeyValue {
 	s := attribute.String
 	d, _ := audit.LookupKey(audit.KeyDenialReason)
 	var rows [][]attribute.KeyValue
-	for _, a := range append(audit.UserAccessActions(), "", audit.ActionMembershipJoin, audit.ActionMembershipLeave, audit.ActionGroupCreate, audit.ActionGroupRead, audit.ActionUserDelete, "rest.write") {
+	for _, a := range append(audit.UserAccessActions(), "", audit.ActionUserRead, audit.ActionMembershipJoin, audit.ActionMembershipLeave, audit.ActionGroupCreate, audit.ActionGroupRead, audit.ActionUserDelete, "rest.write") {
 		for _, r := range append([]string{""}, d.Writers[audit.WriterAction].Values...) {
 			for _, o := range []string{"", audit.OutcomeSuccess, audit.OutcomeDenied} {
 				var row []attribute.KeyValue
@@ -28,8 +28,16 @@ func v37Rows() [][]attribute.KeyValue {
 			}
 		}
 	}
+	for _, a := range []string{audit.ActionUserRead, audit.ActionUserDeactivate} {
+		for _, uid := range v37UIDs {
+			rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, a), s(audit.KeyAffectedUserUID, uid)})
+		}
+	}
 	return rows
 }
+
+// v37UIDs are a UUID and values that are none.
+var v37UIDs = []string{"0b7c1d2e-0000-4000-8000-000000000001", "0B7C1D2E-0000-4000-8000-000000000001", "0b7c1d2e-0000-4000-8000-0000000000011", "bob"}
 
 // v37FixtureRows are the action writer's rows of the two actions: the person's
 // id and name each there, absent, and absent and marked, on a success, on each
@@ -64,6 +72,20 @@ func v37FixtureRows(rich []attribute.KeyValue) []fixtureRow {
 					fixtureRow{a + " " + name + " without " + k + ", marked", setKey(drop(rec, k), s(audit.KeyIncomplete, m))})
 			}
 		}
+	}
+	read := setKey(drop(rich, audit.KeyMembershipGroup, audit.KeyGroupMemberCount, audit.KeyAffectedUser),
+		s(audit.KeyAction, audit.ActionUserRead), s(audit.KeyRecordPhase, audit.RecordPhaseResult), s(audit.KeyOutcome, audit.OutcomeDenied))
+	for _, r := range d.Writers[audit.WriterAction].Values {
+		rows = append(rows, fixtureRow{"a read refused with " + r, setKey(read, s(audit.KeyDenialReason, r))})
+	}
+	read = setKey(read, s(audit.KeyDenialReason, audit.DenialReasonNotAdministrator))
+	rows = append(rows, fixtureRow{"a read of the list refused", drop(read, audit.KeyAffectedUserUID)},
+		fixtureRow{"a read with a name", setKey(read, s(audit.KeyAffectedUser, "example-affected"))},
+		fixtureRow{"a read, success", drop(setKey(read, s(audit.KeyOutcome, audit.OutcomeSuccess)), audit.KeyDenialReason)},
+		fixtureRow{"a read, no phase", drop(read, audit.KeyRecordPhase)},
+		fixtureRow{"a read, an intent", setKey(read, s(audit.KeyRecordPhase, audit.RecordPhaseIntent))})
+	for _, uid := range v37UIDs {
+		rows = append(rows, fixtureRow{"a read with the id " + uid, setKey(read, s(audit.KeyAffectedUserUID, uid))})
 	}
 	return rows
 }

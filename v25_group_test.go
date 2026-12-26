@@ -381,8 +381,8 @@ func mustStr(attrs []attribute.KeyValue, k string) string {
 func TestGroup_DenialReasons(t *testing.T) {
 	want := []string{"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"}
 	d, _ := LookupKey(KeyDenialReason)
-	// v0.37.0 adds the five reasons of ending and restoring a person's access (v37_user_access_test.go)
-	if got := d.Writers[WriterAction].Values; !slices.Equal(got, slices.Concat(want, UserAccessReasons())) {
+	// v0.37.0 adds the reasons of its three actions (v37_user_access_test.go)
+	if got := d.Writers[WriterAction].Values; !slices.Equal(got, slices.Concat(want, UserAccessReasons(), []string{DenialReasonSubjectNotAPerson})) {
 		t.Fatalf("the action writer's reasons %v", got)
 	}
 	if DenialReasonStepUpRequired != "step_up_required" {

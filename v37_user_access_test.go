@@ -1,6 +1,7 @@
 package audit
 
-// v0.37.0: ending and restoring a person's access (user.deactivate, user.reactivate), the action writer's.
+// v0.37.0: ending and restoring a person's access (user.deactivate, user.reactivate), and a refused read of a
+// person or of the list of people (user.read), the action writer's.
 
 import (
 	"slices"
@@ -115,6 +116,9 @@ func TestUserAccess_AReasonBelongsToItsActions(t *testing.T) {
 			if slices.Contains(l, r) {
 				n++
 			}
+		}
+		if r == DenialReasonSubjectNotAPerson { // user.read's own
+			n++
 		}
 		if n != 1 {
 			t.Errorf("the reason %s is on %d of the three lists, want 1", r, n)
@@ -306,6 +310,100 @@ func TestUserAccess_OtherRecordsAreNotMarked(t *testing.T) {
 		m := valOfStrings(emitAccess(t, WriterAction, ev), KeyIncomplete)
 		if containsString(m, MarkerAffectedUserName) || containsString(m, MarkerAffectedUserUID) {
 			t.Errorf("%s: marked %v", a, m)
+		}
+	}
+}
+
+// readRec is, built by hand, a refused read of one person; without the id it is
+// a refused read of the list.
+func readRec(reason string) []attribute.KeyValue {
+	r := without(groupRec(ActionGroupRead, RecordPhaseResult, ""), KeyMembershipGroup)
+	return refused(with(r, attribute.String(KeyAction, ActionUserRead), attribute.String(KeyAffectedUserUID, exampleUID)), reason)
+}
+
+func TestUserRead_ARefusedReadConforms(t *testing.T) {
+	own := append(ReasonsExcusingGroup(), DenialReasonSubjectNotAPerson)
+	for _, r := range own {
+		for name, rec := range map[string][]attribute.KeyValue{"a person": readRec(r), "the list": without(readRec(r), KeyAffectedUserUID)} {
+			if got := Check(WriterAction, rec); len(got) != 0 {
+				t.Errorf("%s refused with %s: %v", name, r, got)
+			}
+		}
+	}
+	for _, r := range slices.Concat(UserAccessReasons(), GroupOnlyReasons()) {
+		if got := Check(WriterAction, readRec(r)); !slicesEqualViolations(got, []Violation{un(KeyDenialReason)}) {
+			t.Errorf("user.read refused with %s: %v, want unexpected", r, got)
+		}
+	}
+	// subject_not_a_person is the action writer's on user.read only
+	for _, a := range slices.Concat(UserAccessActions(), GroupActions()) {
+		rec := groupRec(a, RecordPhaseResult, "")
+		if slices.Contains(UserAccessActions(), a) {
+			rec = accessRec(a, RecordPhaseResult, "")
+		}
+		if got := Check(WriterAction, refused(rec, DenialReasonSubjectNotAPerson)); !has(got, un(KeyDenialReason)) {
+			t.Errorf("%s refused with subject_not_a_person: %v, want unexpected", a, got)
+		}
+	}
+}
+
+func TestUserRead_OnlyARefusalIsRecorded(t *testing.T) {
+	base := without(readRec(DenialReasonNotAdministrator), KeyDenialReason)
+	for _, o := range []string{OutcomeSuccess, OutcomeFailure, OutcomeUnknown} {
+		rec := with(without(base, KeyLegacyOutcome), attribute.String(KeyOutcome, o))
+		if got := Check(WriterAction, rec); !has(got, un(KeyOutcome)) {
+			t.Errorf("outcome %s: %v", o, got)
+		}
+	}
+	if got := Check(WriterAction, without(base, KeyOutcome, KeyLegacyOutcome)); !has(got, miss(KeyOutcome)) {
+		t.Errorf("no outcome: %v", got)
+	}
+	if got := Check(WriterAction, with(base, attribute.String(KeyRecordPhase, RecordPhaseIntent))); !has(got, vio(KeyRecordPhase, ReasonBadEnum)) {
+		t.Errorf("an intent: %v", got)
+	}
+	if got := Check(WriterAction, without(base, KeyRecordPhase, KeyRequestID)); !has(got, miss(KeyRecordPhase)) {
+		t.Errorf("no phase: %v", got)
+	}
+}
+
+func TestUserRead_NamesNobodyAndTheIDIsAUUID(t *testing.T) {
+	rec := readRec(DenialReasonNotAdministrator)
+	if got := Check(WriterAction, with(rec, attribute.String(KeyAffectedUser, "bob"))); !slicesEqualViolations(got, []Violation{un(KeyAffectedUser)}) {
+		t.Errorf("with a name: %v", got)
+	}
+	if got := Check(WriterAction, with(rec, attribute.String(KeyMembershipGroup, "/tenants/test"))); !has(got, un(KeyMembershipGroup)) {
+		t.Errorf("with a group: %v", got)
+	}
+	for _, m := range []string{MarkerAffectedUserName, MarkerAffectedUserUID} {
+		if got := Check(WriterAction, with(without(rec, KeyAffectedUserUID), accessMarks(m))); !slicesEqualViolations(got, []Violation{vio(KeyIncomplete, ReasonBadFormat)}) {
+			t.Errorf("the list, marked %s: %v", m, got)
+		}
+	}
+	malformed := []string{"bob", "person@example.com", "0B7C1D2E-0000-4000-8000-000000000001", exampleUID + "0", "../" + exampleUID, exampleUID + "\n"}
+	for _, uid := range malformed {
+		if got := Check(WriterAction, with(rec, attribute.String(KeyAffectedUserUID, uid))); !has(got, un(KeyAffectedUserUID)) {
+			t.Errorf("the id %q: %v, want unexpected", uid, got)
+		}
+	}
+	// the control: the form is asked for on user.read only
+	if got := Check(WriterAction, with(accessRec(ActionUserDeactivate, RecordPhaseResult, OutcomeSuccess), attribute.String(KeyAffectedUserUID, "opaque-1"))); len(got) != 0 {
+		t.Errorf("user.deactivate with an id that is no UUID: %v", got)
+	}
+
+	ev := Event{Action: ActionUserRead, Verb: "get", UserName: "alice", ActorClass: ClassHuman, ServerAddress: "idp.example.com",
+		RecordPhase: RecordPhaseResult, Outcome: OutcomeDenied, DenialReason: DenialReasonNotAdministrator, RequestID: exampleReqID}
+	for _, uid := range append([]string{"", exampleUID}, malformed...) {
+		ev.AffectedUserUID = uid
+		got := emitAccess(t, WriterAction, ev)
+		want := ""
+		if uid == exampleUID {
+			want = uid
+		}
+		if w := valOfString(got, KeyAffectedUserUID); w != want {
+			t.Errorf("Emit with the id %q writes %q, want %q", uid, w, want)
+		}
+		if v := Check(WriterAction, got); len(v) != 0 {
+			t.Errorf("Emit with the id %q: %v", uid, v)
 		}
 	}
 }

@@ -91,8 +91,8 @@ func TestParse_RefusesABrokenSchema(t *testing.T) {
 		"unquoted comma in when":    {`when: "a successful, non-dry-run write"}`, `when: a successful, non-dry-run write}`, `requirement field "non-dry-run write" is not one of`},
 		"unknown requirement field": {"controller: {level: optional, values: [kept_resource_policy, kept_existing_value, endpoint_not_allowed]}", "controller: {level: optional, values: [kept_resource_policy], colour: red}", `requirement field "colour" is not one of`},
 		// v0.37.0: the condition a writer may name a key's marker under.
-		"markable_when, not markable": {"markable: true, markable_when: user_access_action}", "markable_when: user_access_action}", "needs a markable key and a declared condition"},
-		"unknown markable_when":       {"markable: true, markable_when: user_access_action}", "markable: true, markable_when: user_access_acton}", `markable_when "user_access_acton" needs a markable key and a declared condition`},
+		"markable_when, not markable": {"markable: true, markable_when: user_access_action,", "markable_when: user_access_action,", "needs a markable key and a declared condition"},
+		"unknown markable_when":       {"markable: true, markable_when: user_access_action,", "markable: true, markable_when: user_access_acton,", `markable_when "user_access_acton" needs a markable key and a declared condition`},
 		// Per-action values (v0.9.0, audit#23): a closed set per krateo.action,
 		// declared by every writer that may write the key, and by no other.
 		"per-action and per-writer values":  {"request: {level: optional, actions: {authn.username.check:", "request: {level: optional, values: [x], actions: {authn.username.check:", "per-writer values and per-action values exclude each other"},

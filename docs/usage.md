@@ -1818,7 +1818,7 @@ Two values more for the pam writer. A record that uses neither is as in v0.35.0,
 
 ## Ending and restoring a person's access (v0.37.0)
 
-Two actions of the action writer, `user.deactivate` and `user.reactivate`. A record that uses neither is as in
+Two actions of the action writer, `user.deactivate` and `user.reactivate`, and `user.read` for a refused read. A record that uses none is as in
 v0.36.0, byte for byte.
 
 - **Two records per change, or one refusal**, as for a group action: an `intent` with no outcome before the change, a
@@ -1844,6 +1844,14 @@ v0.36.0, byte for byte.
   the id is `missing`.
 - **The person is the actor** only on a record with the outcome `denied` and the reason `own_access`. On every other
   record of these actions `Check` reports `affected-user-is-actor`.
+
+- **A refused read (`user.read`).** Only a refused read of a person or of the list of people is recorded; a successful
+  one is not, on purpose. The record is one `result`, outcome `denied`, with `not_administrator`,
+  `subject_not_a_person`, `human_required`, `step_up_required`, `origin_not_allowed` or `group_names_not_full`. For one
+  person set `Event.AffectedUserUID` when known, and never `Event.AffectedUser`: `Check` reports a name as
+  `unexpected`. The id can come from the request, so only a UUID (`audit.ValidUUID`) is written: `Emit` leaves any other
+  value out. A listing names nobody, and nothing marks that. Write every refusal, with the same limit as for
+  `group.read` and the same log line after it: no key of the record says how many were left out.
 
 Example: `Event{Action: audit.ActionUserDeactivate, RecordPhase: audit.RecordPhaseResult, Outcome: audit.OutcomeDenied, DenialReason: audit.DenialReasonStateConflict, AffectedUser: "example-user"}`.
 

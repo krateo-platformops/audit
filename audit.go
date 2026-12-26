@@ -162,7 +162,8 @@ type Event struct {
 	// Required on an action writer's user.deactivate and user.reactivate
 	// (v0.37.0), except on a refusal before the person was looked up; empty with
 	// the denial reason state_conflict (the account is gone) marks the record
-	// affected_user_uid.
+	// affected_user_uid. Optional on user.read (v0.37.0), where only a UUID is
+	// written and AffectedUser stays empty.
 	AffectedUserUID string
 	// GroupMemberCount is the number of people in a group when it is deleted
 	// -> krateo.audit.group.member_count (v0.25.0), on both group.delete
@@ -1446,7 +1447,8 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 			attrs = append(attrs, attribute.Int64(KeyRepeatedLastTime, r.Last.UnixNano()))
 		}
 	}
-	if ValidPrintableText(ev.AffectedUserUID) {
+	if ValidPrintableText(ev.AffectedUserUID) && (ev.Action != ActionUserRead || ValidUUID(ev.AffectedUserUID)) {
+		// The id of a refused read (v0.37.0) can come from the request: only a UUID is written.
 		add(KeyAffectedUserUID, ev.AffectedUserUID)
 	}
 	if ev.GroupMemberCount != nil && *ev.GroupMemberCount >= 0 {

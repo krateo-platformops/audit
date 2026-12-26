@@ -575,9 +575,13 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondUserAccessReasonMismatch:
 		return userAccessReasonMismatch(present), true
 	case CondPhaseAction:
-		return actionIs(present, groupActions...) || userAccessAction(present), true
+		return actionIs(present, groupActions...) || userAccessAction(present) || actionIs(present, ActionUserRead), true
+	case CondUserRead:
+		return actionIs(present, ActionUserRead), true
+	case CondUserReadUIDMalformed:
+		return userReadUIDMalformed(present), true
 	case CondAffectedUIDAction:
-		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave) || userAccessAction(present), true
+		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave, ActionUserRead) || userAccessAction(present), true
 	case CondAffectedUIDExpected:
 		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave) && !excusesPerson(present) || userAccessPerson(present), true
 	case CondGroupDeleteCounted:

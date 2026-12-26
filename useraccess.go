@@ -4,8 +4,9 @@ import (
 	"github.com/krateo-platformops/audit/internal/record"
 )
 
-// The krateo.action literals of ending and restoring a person's access
-// (v0.37.0), the action writer's. Each change is an intent and a result, or one
+// The krateo.action literals of ending and restoring a person's access, and of
+// a refused read of a person or of the list of people (v0.37.0), the action
+// writer's. Each change is an intent and a result, or one
 // denied result, sharing krateo.audit.request_id, as the group actions are. The
 // person is krateo.audit.affected_user.uid and krateo.audit.affected_user.name.
 const (
@@ -13,6 +14,14 @@ const (
 	ActionUserDeactivate = "user.deactivate"
 	// ActionUserReactivate: a person's access was restored.
 	ActionUserReactivate = "user.reactivate"
+	// ActionUserRead: a read of a person, or of the list of people, was refused.
+	// Only a refusal is recorded: a successful read is not, on purpose, so the
+	// record is outcome denied and phase result. For one person it carries
+	// krateo.audit.affected_user.uid when it is known, never a name; a listing
+	// names nobody, and nothing marks that. The id can come from the request, so
+	// it is written only when it is a UUID (ValidUUID): Emit leaves any other
+	// value out.
+	ActionUserRead = "user.read"
 )
 
 // MarkerAffectedUserName is the marker of a user.deactivate or a
@@ -50,7 +59,8 @@ var groupOnlyReasons = []string{DenialReasonGroupProtected, DenialReasonGroupDec
 	DenialReasonGroupTooLarge, DenialReasonGroupChanged}
 
 // GroupOnlyReasons returns the denial reasons that Check reports as unexpected
-// on user.deactivate and user.reactivate (v0.37.0): they are about a group.
+// on user.deactivate, user.reactivate and user.read (v0.37.0): they are about a
+// group.
 func GroupOnlyReasons() []string { return append([]string(nil), groupOnlyReasons...) }
 
 func userAccessAction(present *record.Record) bool { return actionIs(present, userAccessActions...) }
@@ -64,10 +74,20 @@ func userAccessPerson(present *record.Record) bool {
 // userAccessReasonMismatch is the condition user_access_reason_mismatch.
 func userAccessReasonMismatch(present *record.Record) bool {
 	reason := strOf(present, KeyDenialReason)
-	if userAccessAction(present) {
-		return containsStr(groupOnlyReasons, reason)
+	read, change := actionIs(present, ActionUserRead), userAccessAction(present)
+	switch {
+	case containsStr(userAccessReasons, reason):
+		return !change
+	case reason == DenialReasonSubjectNotAPerson:
+		return !read
 	}
-	return containsStr(userAccessReasons, reason)
+	return (read || change) && containsStr(groupOnlyReasons, reason)
+}
+
+// userReadUIDMalformed is the condition user_read_uid_malformed.
+func userReadUIDMalformed(present *record.Record) bool {
+	uid := strOf(present, KeyAffectedUserUID)
+	return actionIs(present, ActionUserRead) && uid != "" && !ValidUUID(uid)
 }
 
 // ownAccessRefused reports whether the record is of a change of the actor's own
