@@ -9,7 +9,7 @@ timestamp: 2026-12-22T00:00:00Z
 
 # Log
 
-- **2026-12-26**: v0.36.0 (in preparation, not tagged). Additive: a record that uses none of it is as in v0.35.0, byte for byte.
+- **2026-12-26**: v0.36.0. Additive: a record that uses none of it is as in v0.35.0, byte for byte.
   - **Two values for the pam writer.** `krateo.audit.content.capture` gains `stream_cut` (`audit.ContentCaptureStreamCut`):
     everything the proxy received is stored, the end piece included, but the stream from the API server ended without its
     status message or a close frame, so the end of the session's output may be missing. It has the rules of
@@ -23,12 +23,12 @@ timestamp: 2026-12-22T00:00:00Z
     end piece was not stored, or nothing was. No rule changes.
   - **`auditschema check -accept-marked-gaps`.** Off by default. With it, a key that is absent and named by its marker in
     `krateo.audit.incomplete` is accepted and counted on a line of its own; every other violation stays one.
-- **2026-12-25**: v0.35.0 (in preparation), the queue. It says when the receiver cannot be reached and when it can again, and how many
+- **2026-12-25**: v0.35.0, the queue. It says when the receiver cannot be reached and when it can again, and how many
   records wait: the lines `OTLP export failed` and `OTLP export works again` through `WithQueueLogger` (off with
   `WithQueueStateLog(false)`), `Queue.Waiting()`, and the gauges `krateo.audit.queue.waiting` and
   `krateo.audit.queue.waiting.oldest_age`. An HTTP answer with the status 408, 429, 502, 503 or 504 is repeated
   whatever its body says. Both lines are at the level Warn, so that a program that logs from Warn up shows both.
-- **2026-12-25**: v0.35.0 (in preparation, not tagged). Additive, except two rules that are stricter: the marker
+- **2026-12-25**: v0.35.0. Additive, except two rules that are stricter: the marker
   `acted_by_name` on `grant.expire`, and together with a name on a grant step a person did or on a revoke, was accepted and is now refused;
   and a `grant.revoke` has exactly one of a name, the marker and the new key `krateo.audit.acted_by.program`: Emit writes the marker
   when there is no name and `Event.ActedByProgram` is not set (the bytes of a revoke with no name change; no program writes it live yet).
