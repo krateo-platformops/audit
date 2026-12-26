@@ -45,9 +45,9 @@ func TestAffectedUID_OptionalOnUserDelete(t *testing.T) {
 	if got := Check(WriterController, with(base, attribute.String(KeyAffectedUserUID, exampleUID))); !slicesEqualViolations(got, bare) {
 		t.Errorf("a user.delete with the id: %v, without it: %v", got, bare)
 	}
-	for _, bad := range []string{"", "a\x00b"} {
-		if got := Check(WriterController, with(base, attribute.String(KeyAffectedUserUID, bad))); !has(got, Violation{Key: KeyAffectedUserUID, Reason: ReasonBadFormat}) {
-			t.Errorf("a user.delete with the id %q: %v, want bad-format", bad, got)
+	for bad, reason := range map[string]Reason{"": ReasonEmpty, "a\x00b": ReasonBadFormat} {
+		if got := Check(WriterController, with(base, attribute.String(KeyAffectedUserUID, bad))); !has(got, Violation{Key: KeyAffectedUserUID, Reason: reason}) {
+			t.Errorf("a user.delete with the id %q: %v, want %s", bad, got, reason)
 		}
 	}
 }
