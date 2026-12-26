@@ -56,6 +56,9 @@ const diffCRMKey = "krateo.audit.crm.provider"
 // reason; its name is written out so this file compiles against v0.23.0.
 const diffClientKey = "krateo.request.client_address"
 
+// For maintainers: a key added to schema/v1.yaml is added to diffGroupKeys in the same change, or the
+// draws shift and every comparison with an older release reads other records
+// (TestDifferential_EveryKeyIsInTheDrawListOrInDiffGroupKeys says so).
 // diffGroupKeys are the keys of v0.25.0, left out of the draws for the same
 // reason; their names are written out so this file compiles against v0.24.0.
 var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.group.member_count",
@@ -100,6 +103,10 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	"krateo.audit.account.groups_before", "krateo.audit.account.groups_before_count", "krateo.audit.invitation.groups", "krateo.audit.invitation.groups_count",
 	// v0.34.0: the record of what could not be sent.
 	"krateo.audit.items", "krateo.audit.gap.count", "krateo.audit.gap.first_unix_nano", "krateo.audit.gap.last_unix_nano", "krateo.audit.gap.reason",
+	// v0.35.0: the keys of a recorded consent.
+	"krateo.audit.consent.kind", "krateo.audit.consent.text_version", "krateo.audit.consent.given_at",
+	// v0.35.0: the program itself ended the grant.
+	"krateo.audit.acted_by.program",
 	// v0.33.0-rc.2: how many groups a person has, written only where the list was cut.
 	"krateo.audit.user.roles_count", "krateo.audit.impersonated_user.roles_count", "krateo.audit.left_out_bytes",
 	// v0.32.0: a recording kept in pieces, the replay's check, the source of a step's time and the steps of a grant.
@@ -114,7 +121,7 @@ func diffUsesNewAction(action string) bool {
 	return action == "grant.exchange" || action == "token.exchange" ||
 		action == "idp.account.provider_linked" || action == "idp.account.provider_unlinked" || action == "idp.account.created" || action == "authn.logout" || action == "authn.username.lookup" || // v0.31.0: new actions, written out so the file compiles against older tags
 		action == "pam.replay.list" || action == "grant.request" || action == "grant.approve" || action == "grant.deny" || action == "grant.revoke" || action == "grant.expire" || // v0.32.0
-		action == "membership.baseline" || action == "crm.newsletter_subscribe" || action == "accessrequest.expire" || action == "user.delete" || action == "membership.request" || action == "membership.withdraw" // v0.34.0
+		action == "membership.baseline" || action == "crm.newsletter_subscribe" || action == "accessrequest.expire" || action == "user.delete" || action == "membership.request" || action == "membership.withdraw" || action == "consent.record" || action == "consent.withdraw" // v0.34.0, v0.35.0
 }
 
 // diffNonCanonicalPath reports whether a path has an empty segment, a `.` or

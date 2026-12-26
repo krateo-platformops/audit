@@ -95,8 +95,10 @@ var conditionSQL = map[audit.Condition]string{
 	// The steps of a grant (v0.32.0).
 	audit.CondGrantStep:               "(" + attr(audit.KeyAction) + " IN " + inList(audit.GrantActions()) + ")",
 	audit.CondGrantExpire:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantExpire) + ")",
+	audit.CondActedByExpected:         "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionGrantRequest, audit.ActionGrantApprove, audit.ActionGrantDeny}) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantRevoke) + " AND " + attr(audit.KeyActedByProgram) + " = ''))",
 	audit.CondGrantPersonStep:         "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionGrantRequest, audit.ActionGrantApprove, audit.ActionGrantDeny}) + ")",
 	audit.CondActedByNamed:            "(" + attr(audit.KeyActedByName) + " != '')",
+	audit.CondActedByProgramAllowed:   "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantRevoke) + " AND " + attr(audit.KeyActedByName) + " = '' AND NOT " + marked(audit.MarkerActedByName) + ")",
 	audit.CondGrantTimesAllowed:       "(" + attr(audit.KeyAction) + " IN " + inList(audit.GrantTimesActions()) + ")",
 	audit.CondGrantTimesRequired:      "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantApprove) + " AND " + attr(audit.KeyTimeSource) + " = " + lit(audit.TimeSourceStored) + ")",
 	audit.CondGrantTimesUnpaired:      "((" + attr(audit.KeyGrantNotBefore) + " != '' AND " + attr(audit.KeyGrantExpiresAt) + " = '') OR (" + attr(audit.KeyGrantNotBefore) + " = '' AND " + attr(audit.KeyGrantExpiresAt) + " != ''))",
@@ -165,6 +167,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondAccountGroupWrite:             accountWriteSQL,
 	audit.CondInvitationWrite:               invitationWriteSQL,
 	audit.CondMembershipOrBaseline:          "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.baseline', 'membership.request', 'membership.withdraw'))",
+	audit.CondAffectedUIDAllowed:            "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.baseline', 'membership.request', 'membership.withdraw', 'user.delete'))",
 	audit.CondMembershipOriginReferenced:    "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.request', 'membership.withdraw') AND " + attr(audit.KeyMembershipOrigin) + " IN ('invitation', 'access_request'))",
 	audit.CondOriginRefNameAllowed:          "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.request', 'membership.withdraw') AND " + attr(audit.KeyMembershipOrigin) + " = 'invitation')",
 	audit.CondBaselineWithGroup:             "(" + attr(audit.KeyAction) + " = 'membership.baseline' AND " + attr(audit.KeyMembershipGroup) + " != '')",
@@ -176,6 +179,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondAccountGroupExpected:          "(" + accountWriteSQL + " AND " + v34SignalSQL + ")",
 	audit.CondInvitationExpected:            "(" + invitationWriteSQL + " AND " + v34SignalSQL + ")",
 	audit.CondMembershipOriginExpected:      "((" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave') AND " + v34SignalSQL + ") OR " + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + ")",
+	audit.CondConsentExpected:               "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionConsentRecord) + " OR " + attr(audit.KeyConsentKind) + " != '' OR " + attr(audit.KeyConsentTextVersion) + " != '' OR " + attr(audit.KeyConsentGivenAt) + " != '')",
 	audit.CondMembershipObjectStep:          "(" + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + ")",
 	audit.CondMembershipOriginAllowed:       "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.request', 'membership.withdraw'))",
 	audit.CondMembershipObjectDirect:        "(" + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + " AND " + attr(audit.KeyMembershipOrigin) + " = 'direct')",
@@ -496,6 +500,9 @@ func rulesSQL(w audit.Writer) string {
 	if w == audit.WriterController {
 		// The origin of membership.request and membership.withdraw is never excused by a mark.
 		add("membership_object_origin_marked", attr(audit.KeyAction)+" IN "+inList(audit.MembershipObjectActions())+" AND "+marked("membership_origin"))
+		// The name and the mark that says it is not known, together on a step a person did or on a revoke (v0.35.0).
+		add("acted_by_name_and_mark", attr(audit.KeyAction)+" IN "+inList([]string{audit.ActionGrantRequest, audit.ActionGrantApprove, audit.ActionGrantDeny, audit.ActionGrantRevoke})+
+			" AND "+attr(audit.KeyActedByName)+" != '' AND "+marked(audit.MarkerActedByName))
 	}
 	add("value_too_long", valueTooLongSQL())
 	if len(notForWriter) > 0 {

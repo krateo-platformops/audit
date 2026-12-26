@@ -86,8 +86,8 @@ func TestGrant_ActedBy(t *testing.T) {
 			t.Errorf("%s without a person: %v", a, got)
 		}
 	}
-	// a revoke the program did itself names nobody
-	if got := Check(WriterController, without(grantRecord(ActionGrantRevoke), KeyActedByName, KeyActedBySource)); len(got) != 0 {
+	// a revoke the program did itself names nobody, and says so
+	if got := Check(WriterController, with(without(grantRecord(ActionGrantRevoke), KeyActedByName, KeyActedBySource), attribute.Bool(KeyActedByProgram, true))); len(got) != 0 {
 		t.Errorf("a revoke by the program: %v", got)
 	}
 	// nobody does an expiry
@@ -224,7 +224,7 @@ func TestGrant_Times(t *testing.T) {
 
 func TestGrant_OtherWritersMayNotWriteTheKeys(t *testing.T) {
 	for _, kv := range []attribute.KeyValue{
-		attribute.String(KeyActedByName, "example-person"), attribute.String(KeyActedBySource, ActedBySourceAdmission),
+		attribute.String(KeyActedByName, "example-person"), attribute.String(KeyActedBySource, ActedBySourceAdmission), attribute.Bool(KeyActedByProgram, true),
 		attribute.String(KeyGrantScope, GrantScopeView), attribute.String(KeyGrantTargetNamespace, "example-ns"),
 		attribute.String(KeyGrantNotBefore, "2026-12-24T10:00:00Z"), attribute.String(KeyGrantExpiresAt, "2026-12-24T11:00:00Z"),
 		attribute.Bool(KeyGrantJustificationGiven, true),
@@ -245,8 +245,14 @@ func TestGrant_Conditions(t *testing.T) {
 		want  bool
 	}{
 		{CondGrantExpire, act(ActionGrantExpire), true}, {CondGrantExpire, act(ActionGrantRevoke), false},
-		{CondGrantPersonStep, act(ActionGrantDeny), true}, {CondGrantPersonStep, act(ActionGrantRevoke), false}, {CondGrantPersonStep, act(ActionGrantExpire), false},
+		{CondGrantPersonStep, act(ActionGrantDeny), true}, {CondGrantPersonStep, act(ActionGrantRequest), true}, {CondGrantPersonStep, act(ActionGrantApprove), true}, {CondActedByExpected, act(ActionGrantRequest), true}, {CondActedByExpected, act(ActionGrantRevoke), true}, {CondActedByExpected, act(ActionGrantExpire), false}, {CondGrantPersonStep, act(ActionGrantRevoke), false}, {CondGrantPersonStep, act(ActionGrantExpire), false},
 		{CondActedByNamed, []attribute.KeyValue{attribute.String(KeyActedByName, "x")}, true}, {CondActedByNamed, act(ActionGrantApprove), false},
+		{CondActedByExpected, with(act(ActionGrantRevoke), attribute.Bool(KeyActedByProgram, true)), false},
+		{CondActedByExpected, with(act(ActionGrantApprove), attribute.Bool(KeyActedByProgram, true)), true},
+		{CondActedByProgramAllowed, act(ActionGrantRevoke), true}, {CondActedByProgramAllowed, act(ActionGrantExpire), false}, {CondActedByProgramAllowed, act(ActionGrantApprove), false},
+		{CondActedByProgramAllowed, with(act(ActionGrantRevoke), attribute.String(KeyActedByName, "x")), false},
+		{CondActedByProgramAllowed, with(act(ActionGrantRevoke), attribute.String(KeyIncomplete, "verb,acted_by_name")), false},
+		{CondActedByProgramAllowed, with(act(ActionGrantRevoke), attribute.String(KeyIncomplete, "verb")), true},
 		{CondGrantTimesAllowed, act(ActionGrantRevoke), true}, {CondGrantTimesAllowed, act(ActionGrantDeny), false}, {CondGrantTimesAllowed, act(ActionGrantRequest), false},
 		{CondGrantTimesRequired, grantRecord(ActionGrantApprove), true},
 		{CondGrantTimesRequired, with(grantRecord(ActionGrantApprove), attribute.String(KeyTimeSource, TimeSourceObserved)), false},

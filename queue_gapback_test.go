@@ -50,7 +50,7 @@ func TestQueue_ShutdownNamesEveryReasonThatIsNotReported(t *testing.T) {
 	var reports int
 	var mu sync.Mutex
 	q := NewQueue(h, WithQueueLimits(3000, 1000), WithQueueWait(0), WithQueueWriter(WriterRequest),
-		WithQueueLogger(slog.New(slog.NewTextHandler(&logged, nil))),
+		WithQueueStateLog(false), WithQueueLogger(slog.New(slog.NewTextHandler(&logged, nil))),
 		WithQueueGapReporter(func(context.Context, Gap) { mu.Lock(); reports++; mu.Unlock() }))
 	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(q))
 	logger := lp.Logger("t")
@@ -107,7 +107,7 @@ func TestQueue_ShutdownNamesWhatAGapWasNotDueToReportYet(t *testing.T) {
 		}
 		return nil
 	}}
-	s := newQSetup(t, exp, WithQueueGapInterval(time.Hour), WithQueueLogger(slog.New(slog.NewTextHandler(&logged, nil))))
+	s := newQSetup(t, exp, WithQueueGapInterval(time.Hour), WithQueueStateLog(false), WithQueueLogger(slog.New(slog.NewTextHandler(&logged, nil))))
 	s.send(0, 1, 10) // refused: reported at once
 	deadline := time.Now().Add(10 * time.Second)
 	for s.reported() < 1 && time.Now().Before(deadline) {
@@ -197,7 +197,7 @@ func TestQueue_ARefusedGapRecordGivesItsNumberBack(t *testing.T) {
 func TestQueue_WithoutAReporterTheNumbersStayForShutdown(t *testing.T) {
 	var logged bytes.Buffer
 	exp := &qExporter{before: func(int, []int64) error { return errors.New(httpFail + "400 Bad Request (body: x)") }}
-	s := answerSetup(t, exp, WithQueueGapInterval(time.Millisecond), WithQueueLogger(slog.New(slog.NewTextHandler(&logged, nil))), WithQueueBackoff(time.Millisecond, 5*time.Millisecond))
+	s := answerSetup(t, exp, WithQueueGapInterval(time.Millisecond), WithQueueStateLog(false), WithQueueLogger(slog.New(slog.NewTextHandler(&logged, nil))), WithQueueBackoff(time.Millisecond, 5*time.Millisecond))
 	s.send(0, 1, 10)
 	answerFlush(t, s)
 	time.Sleep(50 * time.Millisecond) // time enough for a Gap to be taken, if one were
@@ -284,7 +284,7 @@ func TestQueue_AGapRecordOfAnotherQueueIsAnOrdinaryRecord(t *testing.T) {
 	// B refuses the record that A's reporter emits into it
 	var loggedB bytes.Buffer
 	expB := &qExporter{before: refuse(true)}
-	b := NewQueue(expB, WithQueueWriter(WriterRequest), WithQueueLogger(slog.New(slog.NewTextHandler(&loggedB, nil))),
+	b := NewQueue(expB, WithQueueWriter(WriterRequest), WithQueueStateLog(false), WithQueueLogger(slog.New(slog.NewTextHandler(&loggedB, nil))),
 		WithQueueBackoff(time.Millisecond, 5*time.Millisecond))
 	lpB := sdklog.NewLoggerProvider(sdklog.WithProcessor(b))
 	loggerB := lpB.Logger("b")

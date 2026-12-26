@@ -154,7 +154,8 @@ type Event struct {
 	// a membership action was done to -> krateo.audit.affected_user.uid
 	// (v0.25.0). Identity data. Omitted when empty; a controller's
 	// membership.leave without it is marked affected_user_uid (a
-	// membership.join is not: the person is looked up later).
+	// membership.join is not: the person is looked up later). Optional on a
+	// controller's user.delete (v0.35.0), where nothing marks its absence.
 	AffectedUserUID string
 	// GroupMemberCount is the number of people in a group when it is deleted
 	// -> krateo.audit.group.member_count (v0.25.0), on both group.delete
@@ -419,6 +420,16 @@ type Event struct {
 	// only when the outcome says that nothing was executed (OutcomeDenied, or the denial reason
 	// dry_run_not_executed); otherwise it is left out, as 0 and 1 are.
 	Items int64
+	// ConsentKind, ConsentTextVersion and ConsentGivenAt are the keys of a recorded consent
+	// (krateo.audit.consent.kind, text_version and given_at, v0.35.0), the controller writer's, on
+	// ActionConsentRecord, where all three are required and no mark excuses them, and optional on the
+	// controller's other actions (ActionConsentWithdraw, or the record of a write to a CRM that records the
+	// consent too), where they are all three or none. A kind is one of ConsentKinds, a text version is an id
+	// of 1 to 64 characters, optionally a slash and 1 to 31 more (96 at most), a time is written in UTC and is
+	// not later than the time of the record itself. A value that does not fit is not written and not cut;
+	// Check then reports the key as missing.
+	ConsentKind, ConsentTextVersion string
+	ConsentGivenAt                  time.Time
 	// LookupIdentityClaim is the identity claim a caller of
 	// ActionAuthnUsernameLookup asked about
 	// (krateo.audit.lookup.identity_claim, v0.31.0), of format identity_claim,
@@ -639,7 +650,12 @@ type Event struct {
 	// On a grant step Emit sets krateo.audit.request_id from ObjectUID
 	// (GrantRequestID), the phase result, and the object's api group and resource
 	// when the Event leaves them empty.
-	ActedByName, ActedBySource       string
+	ActedByName, ActedBySource string
+	// ActedByProgram says, on ActionGrantRevoke with no ActedByName, that the program revoked the grant itself
+	// (v0.35.0) -> krateo.audit.acted_by.program, true. Without it a revoke with no name is marked
+	// acted_by_name, "not known": a writer that does not say it did it itself claims nothing. With a name the
+	// field is ignored, and Emit returns ErrActedByProgramHasName after it wrote the record.
+	ActedByProgram                   bool
 	GrantScope, GrantTargetNamespace string
 	GrantNotBefore, GrantExpiresAt   time.Time
 	GrantJustificationGiven          *bool
@@ -1004,6 +1020,14 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		return timeErr
 	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
+	{
+		// The time of the record itself: the time of the step for a controller that gives one, else the time of the call.
+		recordAt := now
+		if stepTime(e.writer, ev.TimeSource) {
+			recordAt = ev.Time
+		}
+		attrs = append(attrs, consentAttributes(ev, recordAt)...)
+	}
 	if ev.Action == ActionAuditGap && e.writer != "" {
 		// The record of a gap names no actor, no verb and no request (v0.34.0): whatever the schema
 		// calls unexpected on it is not written, whatever the Emitter would add by default.
@@ -1214,6 +1238,10 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		}
 	}
 	result := timeErr
+	if result == nil && ev.Action == ActionGrantRevoke && ev.ActedByProgram && ev.ActedByName != "" {
+		// the Event says both that somebody revoked it and that the program did: the name is written, the field is ignored
+		result = ErrActedByProgramHasName
+	}
 	if StrictEmit(e.writer) {
 		var bad []Violation
 		for _, v := range Check(e.writer, attrs) {
@@ -1572,6 +1600,11 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 		if slices.Contains(actedBySources, ev.ActedBySource) {
 			add(KeyActedBySource, ev.ActedBySource)
 		}
+	}
+	if ev.ActedByProgram && ev.ActedByName == "" && ev.Action == ActionGrantRevoke {
+		// The program itself ended the grant (v0.35.0). A revoke with neither this key nor a name is marked
+		// acted_by_name (condition acted_by_expected): the default is "not known", never "the program".
+		attrs = append(attrs, attribute.Bool(KeyActedByProgram, true))
 	}
 	if slices.Contains(GrantStepActions, ev.Action) {
 		if slices.Contains(grantScopes, ev.GrantScope) {
@@ -2146,7 +2179,7 @@ func keyProbes(k string) []attribute.Value {
 		}
 	}
 	if k == KeyAction {
-		add(ActionAuditGap, ActionPAMRequest, ActionPAMStream, ActionPAMReplay, ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline, ActionCRMRequestCopy, ActionCRMOutcomeUpdate, ActionCRMNewsletterSubscribe, ActionAccessRequestCRMCleanup, ActionAccessRequestExpire, ActionUserDelete, ActionMembershipRequest, ActionMembershipWithdraw)
+		add(ActionAuditGap, ActionPAMRequest, ActionPAMStream, ActionPAMReplay, ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline, ActionCRMRequestCopy, ActionCRMOutcomeUpdate, ActionCRMNewsletterSubscribe, ActionAccessRequestCRMCleanup, ActionAccessRequestExpire, ActionUserDelete, ActionMembershipRequest, ActionMembershipWithdraw, ActionConsentRecord, ActionConsentWithdraw)
 	}
 	if k == KeyObjectSubresource {
 		add(streamSubresources...)

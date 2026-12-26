@@ -71,6 +71,8 @@ type queueOptions struct {
 	gapInterval          time.Duration
 	meter                metric.MeterProvider
 	logger               *slog.Logger
+	noStateLog           bool
+	now                  func() time.Time // the clock of the state lines and of what waits; time.Now unless a test sets it
 }
 
 // QueueOption sets one option of a Queue.
@@ -137,9 +139,43 @@ func WithQueueMeterProvider(mp metric.MeterProvider) QueueOption {
 	return func(o *queueOptions) { o.meter = mp }
 }
 
+// Names of the two gauges of what waits in the queue, with no attributes: the number of records, and the
+// age in seconds of the oldest one. Both are 0 when nothing waits.
+const (
+	MetricQueueWaiting          = "krateo.audit.queue.waiting"
+	MetricQueueWaitingOldestAge = "krateo.audit.queue.waiting.oldest_age"
+)
+
+// The two lines the queue writes about the receiver. A program that watches the logs matches these
+// texts, so they do not change without notice. Both carry signal="audit"; the first also errorClass. Both are at the
+// level Warn, so that a program that logs from Warn up shows both: the all-clear as well as the fault.
+const (
+	QueueExportFailedMessage = "OTLP export failed"
+	QueueExportWorksMessage  = "OTLP export works again"
+)
+
+// The values of errorClass: a fixed list, never the text of the error.
+const (
+	ErrorClassRefusedConnection = "refused_connection"
+	ErrorClassNoSuchHost        = "no_such_host"
+	ErrorClassTimeout           = "timeout"
+	ErrorClassUnavailable       = "unavailable"
+	ErrorClassOther             = "other"
+)
+
+// stateLogEvery is the least time between two lines that say the receiver still cannot be reached.
+const stateLogEvery = time.Hour
+
 // WithQueueLogger sets where the queue writes the one line that says how many records it could not
 // send at shutdown (default slog.Default()). The line holds a number, never a record.
 func WithQueueLogger(l *slog.Logger) QueueOption { return func(o *queueOptions) { o.logger = l } }
+
+// WithQueueStateLog sets whether the queue writes the lines that say that the receiver cannot be
+// reached and that it can be again (default true). Turn it off where the program writes them itself.
+func WithQueueStateLog(on bool) QueueOption { return func(o *queueOptions) { o.noStateLog = !on } }
+
+// withQueueClock sets the clock of the queue; for tests.
+func withQueueClock(f func() time.Time) QueueOption { return func(o *queueOptions) { o.now = f } }
 
 // WithQueueWriter names the writer class the queue is for; it is copied to every Gap.
 func WithQueueWriter(w Writer) QueueOption { return func(o *queueOptions) { o.writer = w } }
@@ -147,7 +183,8 @@ func WithQueueWriter(w Writer) QueueOption { return func(o *queueOptions) { o.wr
 type queued struct {
 	rec  sdklog.Record
 	size int
-	gap  *Gap // the Gap this record reports: its numbers go back to the queue when the record is not sent
+	at   time.Time // when the queue took the record
+	gap  *Gap      // the Gap this record reports: its numbers go back to the queue when the record is not sent
 }
 
 type gapAcc struct {
@@ -182,12 +219,17 @@ type Queue struct {
 	lastGap   [4]time.Time
 	gapWait   [4]time.Duration // after a report was not sent: the time to the next report of the reason
 	notSent   int64
-	notSentBy [4]int64 // by reason, never reset
+	notSentBy [4]int64    // by reason, never reset
+	flightAts []time.Time // when the records that are being sent were taken
+	failing   bool        // the last answers were of a receiver that cannot be reached
+	failSince time.Time
+	lastFail  time.Time // the last line that said so
 	counter   metric.Int64Counter
 	closed    bool
 	abort     bool
 	done      chan struct{}
 
+	reg         metric.Registration
 	abortCtx    context.Context
 	abortCancel context.CancelFunc
 }
@@ -206,6 +248,9 @@ func NewQueue(exp sdklog.Exporter, opts ...QueueOption) *Queue {
 	if o.unknownLimit <= 0 {
 		o.unknownLimit = QueueDefaultUnknownLimit
 	}
+	if o.now == nil {
+		o.now = time.Now
+	}
 	q := &Queue{exp: exp, o: o, done: make(chan struct{})}
 	q.cond = sync.NewCond(&q.mu)
 	mp := o.meter
@@ -214,6 +259,23 @@ func NewQueue(exp sdklog.Exporter, opts ...QueueOption) *Queue {
 	}
 	q.counter, _ = mp.Meter("github.com/krateo-platformops/audit").Int64Counter(MetricQueueNotSent,
 		metric.WithUnit("{record}"), metric.WithDescription("Records the export queue could not send, by reason."))
+	m := mp.Meter("github.com/krateo-platformops/audit")
+	waiting, err1 := m.Int64ObservableGauge(MetricQueueWaiting,
+		metric.WithUnit("{record}"), metric.WithDescription("Records that wait in the export queue, or are being sent."))
+	age, err2 := m.Float64ObservableGauge(MetricQueueWaitingOldestAge,
+		metric.WithUnit("s"), metric.WithDescription("Age of the oldest record that waits in the export queue; 0 when none waits."))
+	if err1 == nil && err2 == nil {
+		q.reg, _ = m.RegisterCallback(func(_ context.Context, ob metric.Observer) error {
+			w := q.Waiting()
+			ob.ObserveInt64(waiting, w.Records)
+			a := 0.0
+			if !w.Since.IsZero() {
+				a = max(0, q.o.now().Sub(w.Since).Seconds())
+			}
+			ob.ObserveFloat64(age, a)
+			return nil
+		}, waiting, age)
+	}
 	q.abortCtx, q.abortCancel = context.WithCancel(context.Background())
 	go q.run()
 	return q
@@ -236,6 +298,32 @@ func (q *Queue) NotSent() int64 {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return q.notSent
+}
+
+// Waiting is what the queue holds: the records that wait or are being sent, their bytes as the queue
+// counts them, and when the oldest of them was taken (zero when none waits).
+type Waiting struct {
+	Records, Bytes int64
+	Since          time.Time
+}
+
+// Waiting says what waits in the queue now.
+func (q *Queue) Waiting() Waiting {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	w := Waiting{Records: int64(q.count), Bytes: int64(q.bytes)}
+	if q.count == 0 {
+		return w
+	}
+	if len(q.items) > 0 {
+		w.Since = q.items[0].at
+	}
+	for _, t := range q.flightAts {
+		if w.Since.IsZero() || t.Before(w.Since) {
+			w.Since = t
+		}
+	}
+	return w
 }
 
 // Enabled reports true: the queue takes every record.
@@ -336,7 +424,7 @@ func (q *Queue) OnEmit(ctx context.Context, r *sdklog.Record) error {
 			return nil
 		}
 	}
-	q.items = append(q.items, queued{rec: r.Clone(), size: size, gap: carried})
+	q.items = append(q.items, queued{rec: r.Clone(), size: size, at: q.o.now(), gap: carried})
 	q.bytes += size
 	q.count++
 	q.cond.Broadcast()
@@ -439,6 +527,9 @@ func (q *Queue) take() (batch []queued, gap *Gap) {
 		q.items = nil
 	}
 	q.inflight += n
+	for _, it := range batch {
+		q.flightAts = append(q.flightAts, it.at)
+	}
 	return batch, nil
 }
 
@@ -450,6 +541,11 @@ func (q *Queue) release(batch []queued) {
 	}
 	q.count -= len(batch)
 	q.inflight -= len(batch)
+	for _, it := range batch {
+		if i := slices.IndexFunc(q.flightAts, it.at.Equal); i >= 0 {
+			q.flightAts = slices.Delete(q.flightAts, i, i+1)
+		}
+	}
 	q.cond.Broadcast()
 	q.mu.Unlock()
 }
@@ -523,6 +619,7 @@ func (q *Queue) sendFrom(batch []queued, late bool) {
 	for {
 		err := q.export(batch)
 		if err == nil {
+			q.noteWorking()
 			q.gapsSent(batch)
 			q.release(batch)
 			return
@@ -534,6 +631,7 @@ func (q *Queue) sendFrom(batch []queued, late bool) {
 		switch a.kind {
 		case answerTaken:
 			// the receiver took the request, the answer was not readable: sent, never repeated
+			q.noteWorking()
 			q.gapsSent(batch)
 			q.release(batch)
 			return
@@ -565,6 +663,7 @@ func (q *Queue) sendFrom(batch []queued, late bool) {
 				}
 			}
 			q.mu.Unlock()
+			q.noteWorking()
 			if a.rejected < int64(len(batch)) {
 				q.gapsSent(batch)
 			}
@@ -595,6 +694,7 @@ func (q *Queue) sendFrom(batch []queued, late bool) {
 			return
 		}
 		// repeatable: a network fault, or an answer that says to try again, or one that says nothing
+		q.noteFailed(err)
 		q.mu.Lock()
 		stop := q.abort
 		q.mu.Unlock()
@@ -611,6 +711,53 @@ func (q *Queue) sendFrom(batch []queued, late bool) {
 		if backoff *= 2; backoff > q.o.backoffMax {
 			backoff = q.o.backoffMax
 		}
+	}
+}
+
+func (q *Queue) stateLogger() *slog.Logger {
+	if q.o.logger != nil {
+		return q.o.logger
+	}
+	return slog.Default()
+}
+
+// noteFailed is called for every try that the receiver did not answer: the first one after it worked
+// writes a line, and one more at most every hour while it lasts. The line holds the class of the fault,
+// a number and a time, never the error or a record.
+func (q *Queue) noteFailed(err error) {
+	if q.o.noStateLog {
+		return
+	}
+	now := q.o.now()
+	q.mu.Lock()
+	say := false
+	if !q.failing {
+		q.failing, q.failSince, say = true, now, true
+	} else if now.Sub(q.lastFail) >= stateLogEvery {
+		say = true
+	}
+	if say {
+		q.lastFail = now
+	}
+	waiting, since := q.count, q.failSince
+	q.mu.Unlock()
+	if say {
+		q.stateLogger().Warn(QueueExportFailedMessage, "signal", "audit", "errorClass", errorClass(err), "waiting", waiting, "since", since)
+	}
+}
+
+// noteWorking is called when the receiver took a request: if it could not be reached before, one line says so
+// (at the level Warn, like the line of the fault).
+func (q *Queue) noteWorking() {
+	if q.o.noStateLog {
+		return
+	}
+	q.mu.Lock()
+	was, since, waiting := q.failing, q.failSince, q.count
+	q.failing = false
+	q.mu.Unlock()
+	if was {
+		q.stateLogger().Warn(QueueExportWorksMessage, "signal", "audit", "since", since, "waiting", waiting)
 	}
 }
 
@@ -648,6 +795,9 @@ func (q *Queue) Shutdown(ctx context.Context) error {
 		<-q.done
 	}
 	q.abortCancel()
+	if q.reg != nil {
+		_ = q.reg.Unregister()
+	}
 	// one line for each reason that has something no Gap has reported: what was counted and not reported
 	// before the Shutdown, and what the Shutdown itself could not send
 	q.mu.Lock()

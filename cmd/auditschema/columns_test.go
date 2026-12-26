@@ -24,6 +24,9 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyImpersonatedRolesCount:       attribute.Int64Value(2),
 	audit.KeyLeftOutBytes:                 attribute.Int64Value(9000),
 	audit.KeyItems:                        attribute.Int64Value(3),
+	audit.KeyConsentKind:                  attribute.StringValue("newsletter"),
+	audit.KeyConsentTextVersion:           attribute.StringValue("2026-12.v1"),
+	audit.KeyConsentGivenAt:               attribute.StringValue("2026-12-25T10:00:00Z"),
 	audit.KeyGapCount:                     attribute.Int64Value(2),
 	audit.KeyGapFirst:                     attribute.Int64Value(1),
 	audit.KeyGapLast:                      attribute.Int64Value(2),
@@ -226,6 +229,7 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyGrantScopeName:          attribute.StringValue("example-right"),
 	audit.KeyActedByName:             attribute.StringValue("example-person"),
 	audit.KeyActedBySource:           attribute.StringValue("admission"),
+	audit.KeyActedByProgram:          attribute.BoolValue(true),
 	audit.KeyGrantScope:              attribute.StringValue("view"),
 	audit.KeyGrantTargetNamespace:    attribute.StringValue("example-ns"),
 	audit.KeyGrantNotBefore:          attribute.StringValue("2026-12-24T10:00:00Z"),
@@ -803,7 +807,7 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		uid := "00000000-0000-4000-8000-0000000000c1"
 		step := func(action string) []attribute.KeyValue {
 			row := dropKeys(rich, func(k string) bool {
-				return k == audit.KeyMembershipGroup || k == audit.KeyCRMProvider || k == audit.KeyDenialReason || k == audit.KeyRESTActionName || k == audit.KeyRESTActionNamespace
+				return k == audit.KeyMembershipGroup || k == audit.KeyCRMProvider || k == audit.KeyDenialReason || k == audit.KeyRESTActionName || k == audit.KeyRESTActionNamespace || k == audit.KeyActedByProgram
 			})
 			return setKey(row, s(audit.KeyAction, action), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyVerb, "update"), s(audit.KeyRecordPhase, audit.RecordPhaseResult),
 				s(audit.KeyObjectAPIGroup, audit.GrantAPIGroup), s(audit.KeyObjectResource, audit.GrantResource), s(audit.KeyObjectUID, uid),
@@ -836,11 +840,49 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		)
 		request := step(audit.ActionGrantRequest)
 		expire := step(audit.ActionGrantExpire)
+		revoke := step(audit.ActionGrantRevoke)
 		rows = append(rows,
 			fixtureRow{"a request with times", request},
 			fixtureRow{"a request without times", without(request, audit.KeyGrantNotBefore, audit.KeyGrantExpiresAt)},
 			fixtureRow{"an expiry with a person", expire},
 			fixtureRow{"an expiry without a person", without(expire, audit.KeyActedByName, audit.KeyActedBySource)},
+			// v0.35.0: the mark acted_by_name excuses the name of the three steps a person did, and nothing else
+			fixtureRow{"a request without a person, marked", setKey(without(request, audit.KeyActedByName, audit.KeyActedBySource), s(audit.KeyIncomplete, "acted_by_name"))},
+			fixtureRow{"an approval without a person, marked", setKey(without(approve, audit.KeyActedByName, audit.KeyActedBySource), s(audit.KeyIncomplete, "acted_by_name"))},
+			fixtureRow{"an approval with a person, marked", setKey(approve, s(audit.KeyIncomplete, "acted_by_name"))},
+			fixtureRow{"an approval without a person or the affected user, marked", setKey(without(approve, audit.KeyActedByName, audit.KeyActedBySource, audit.KeyAffectedUser), s(audit.KeyIncomplete, "acted_by_name"))},
+			fixtureRow{"an approval without a person, marked for something else", setKey(without(approve, audit.KeyActedByName, audit.KeyActedBySource), s(audit.KeyIncomplete, "membership_origin"))},
+			fixtureRow{"an expiry, marked", setKey(without(expire, audit.KeyActedByName, audit.KeyActedBySource), s(audit.KeyIncomplete, "acted_by_name"))},
+			// v0.35.0: the keys of a recorded consent, all three or none, on both of its actions and on another one
+			fixtureRow{"a consent record", setKey(rich, s(audit.KeyAction, audit.ActionConsentRecord), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyVerb, "create"))},
+			fixtureRow{"a consent record without its keys", dropKeys(setKey(rich, s(audit.KeyAction, audit.ActionConsentRecord), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyVerb, "create")), func(k string) bool {
+				return k == audit.KeyConsentKind || k == audit.KeyConsentTextVersion || k == audit.KeyConsentGivenAt
+			})},
+			fixtureRow{"a consent record without the kind", without(setKey(rich, s(audit.KeyAction, audit.ActionConsentRecord), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyVerb, "create")), audit.KeyConsentKind)},
+			fixtureRow{"a consent record without the text version", without(setKey(rich, s(audit.KeyAction, audit.ActionConsentRecord), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyVerb, "create")), audit.KeyConsentTextVersion)},
+			fixtureRow{"a consent record without the time", without(setKey(rich, s(audit.KeyAction, audit.ActionConsentRecord), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyVerb, "create")), audit.KeyConsentGivenAt)},
+			fixtureRow{"a consent record with a kind out of the list", setKey(rich, s(audit.KeyAction, audit.ActionConsentRecord), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyVerb, "create"), s(audit.KeyConsentKind, "marketing"))},
+			fixtureRow{"a consent record marked incomplete without its keys", setKey(without(setKey(rich, s(audit.KeyAction, audit.ActionConsentRecord), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyVerb, "create")), audit.KeyConsentKind, audit.KeyConsentTextVersion, audit.KeyConsentGivenAt), s(audit.KeyIncomplete, "value_left_out"))},
+			fixtureRow{"a withdrawal with its keys", setKey(rich, s(audit.KeyAction, audit.ActionConsentWithdraw), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyVerb, "delete"))},
+			fixtureRow{"a withdrawal without its keys", without(setKey(rich, s(audit.KeyAction, audit.ActionConsentWithdraw), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyVerb, "delete")), audit.KeyConsentKind, audit.KeyConsentTextVersion, audit.KeyConsentGivenAt)},
+			fixtureRow{"a withdrawal with the kind only", without(setKey(rich, s(audit.KeyAction, audit.ActionConsentWithdraw), s(audit.KeyOutcome, audit.OutcomeSuccess), s(audit.KeyVerb, "delete")), audit.KeyConsentTextVersion, audit.KeyConsentGivenAt)},
+			fixtureRow{"another write with the three keys", setKey(rich, s(audit.KeyAction, "crm.newsletter_subscribe"))},
+			fixtureRow{"another write with the kind only", without(rich, audit.KeyConsentTextVersion, audit.KeyConsentGivenAt)},
+			fixtureRow{"another write with two keys", without(rich, audit.KeyConsentGivenAt)},
+			fixtureRow{"another write with none", without(rich, audit.KeyConsentKind, audit.KeyConsentTextVersion, audit.KeyConsentGivenAt)},
+			// v0.35.0: a revoke has exactly one of a name, the mark and the key that says the program itself ended the grant
+			fixtureRow{"a revoke with a person", revoke},
+			fixtureRow{"a revoke without a person, marked", setKey(without(revoke, audit.KeyActedByName, audit.KeyActedBySource), s(audit.KeyIncomplete, "acted_by_name"))},
+			fixtureRow{"a revoke without a person, not marked", without(revoke, audit.KeyActedByName, audit.KeyActedBySource)},
+			fixtureRow{"a revoke with a person, marked", setKey(revoke, s(audit.KeyIncomplete, "acted_by_name"))},
+			fixtureRow{"a revoke without a person, marked for something else", setKey(without(revoke, audit.KeyActedByName, audit.KeyActedBySource), s(audit.KeyIncomplete, "membership_origin"))},
+			fixtureRow{"a revoke by the program", setKey(without(revoke, audit.KeyActedByName, audit.KeyActedBySource), attribute.Bool(audit.KeyActedByProgram, true))},
+			fixtureRow{"a revoke by the program, false", setKey(without(revoke, audit.KeyActedByName, audit.KeyActedBySource), attribute.Bool(audit.KeyActedByProgram, false))},
+			fixtureRow{"a revoke by the program, with a person", setKey(revoke, attribute.Bool(audit.KeyActedByProgram, true))},
+			fixtureRow{"a revoke by the program, marked", setKey(without(revoke, audit.KeyActedByName, audit.KeyActedBySource), attribute.Bool(audit.KeyActedByProgram, true), s(audit.KeyIncomplete, "acted_by_name"))},
+			fixtureRow{"a revoke by the program, marked for something else", setKey(without(revoke, audit.KeyActedByName, audit.KeyActedBySource), attribute.Bool(audit.KeyActedByProgram, true), s(audit.KeyIncomplete, "membership_origin"))},
+			fixtureRow{"an approval by the program", setKey(without(approve, audit.KeyActedByName, audit.KeyActedBySource), attribute.Bool(audit.KeyActedByProgram, true))},
+			fixtureRow{"an expiry by the program", setKey(without(expire, audit.KeyActedByName, audit.KeyActedBySource), attribute.Bool(audit.KeyActedByProgram, true))},
 			fixtureRow{"a request, no time source", without(request, audit.KeyTimeSource)},
 			fixtureRow{"a time source off a grant step", setKey(rich, s(audit.KeyTimeSource, audit.TimeSourceStored))},
 		)
@@ -1003,6 +1045,12 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 					strings.HasPrefix(k, "krateo.audit.membership.origin") || k == audit.KeyBaselineGroups || k == audit.KeyHelmHook || k == audit.KeyIncomplete
 			})
 		}
+		// v0.35.0: the id of the person on user.delete, optional, and on an action that may not have it.
+		userDelete := setKey(rich, attribute.String(audit.KeyAction, audit.ActionUserDelete), attribute.String(audit.KeyOutcome, audit.OutcomeSuccess))
+		rows = append(rows,
+			fixtureRow{"a user.delete with the person's id", userDelete},
+			fixtureRow{"a user.delete without the person's id", dropKeys(userDelete, func(k string) bool { return k == audit.KeyAffectedUserUID })},
+			fixtureRow{"an accessrequest.expire with the person's id", setKey(userDelete, attribute.String(audit.KeyAction, audit.ActionAccessRequestExpire))})
 		join := setKey(rich, attribute.String(audit.KeyAction, audit.ActionMembershipJoin), attribute.String(audit.KeyOutcome, audit.OutcomeSuccess))
 		rows = append(rows,
 			fixtureRow{"a join with a signal and no origin", setKey(noOrigin(oldOnly(join)), attribute.String(audit.KeyIncomplete, "acted_by_name"))},

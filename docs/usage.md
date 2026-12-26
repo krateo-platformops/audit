@@ -889,10 +889,12 @@ and every record an earlier release wrote stays valid. `schema_version` stays
   `controller` (a human actor is refused); `affected_user.name` is the person
   the grant is for (required); `krateo.audit.acted_by.name` is the person who
   did the step (required on a request, an approval and a denial; absent on an
-  expiry, and on a revoke the program did itself) with
-  `krateo.audit.acted_by.source`, required with the name: `admission` (an
-  admission policy guarantees the name is the signed-in user who wrote it) or
-  `object_status` (the program read it from the object; nobody verified it).
+  expiry; a revoke has exactly one of the name, the marker `acted_by_name` and
+  `krateo.audit.acted_by.program`, which says that the program itself ended the
+  grant) with `krateo.audit.acted_by.source`, required with the name:
+  `admission` (an admission policy guarantees the name is the signed-in user who
+  wrote it) or `object_status` (the program read it from the object; nobody
+  verified it).
   The object is the Grant: `object_ref.api_group` `breakglass.krateo.io`,
   `resource` `grants`, `name` and `uid` (all required), `namespace` when it is
   namespaced; another group or resource is refused. `krateo.audit.request_id`
@@ -1635,6 +1637,20 @@ that repeats: `otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false})`, 
 `otlploggrpc` (`otlploggrpc.WithRetry(otlploggrpc.RetryConfig{Enabled: false})`). The queue classifies
 the errors with the exporter's own repeats on and off.
 
+The queue says when the receiver cannot be reached and when it can again, and how many records wait
+(v0.35.0). When sending changes from working to failing, because the receiver did not answer (a refused
+connection, a name that does not exist, a time-out, an answer that says to try again), the logger given
+to `WithQueueLogger` gets one line at the level Warn, `OTLP export failed`, with `signal="audit"`,
+`errorClass` (`refused_connection`, `no_such_host`, `timeout`, `unavailable` or `other`, never the text of the
+error), `waiting` (the number of records that wait) and `since` (when it began); while it lasts the line is
+written again at most once an hour. When a request is taken again, one line at the level Warn too, `OTLP export
+works again`, with `signal="audit"`, `since` and `waiting`; both lines are at the level Warn, so that a program that logs from Warn up shows both. A refusal of the receiver is no failure of this kind.
+`WithQueueStateLog(false)` turns both lines off, for a program that writes them itself. `Queue.Waiting()`
+returns the number of records and bytes that wait or are being sent, and `Since`, when the oldest was taken
+(zero when none waits). Two gauges on the meter provider of the queue, with no attributes, say the same:
+`krateo.audit.queue.waiting` (records) and `krateo.audit.queue.waiting.oldest_age` (seconds); both are 0 when
+nothing waits. An HTTP answer with the status 408, 429, 502, 503 or 504 is repeated whatever its body says.
+
 `Queue.NotSent()` is the number counted, and the metric `krateo.audit.queue.not_sent` counts the
 same by `reason` (`queue_full`, `refused`, `too_large` or `shutdown`, and nothing else).
 `WithQueueGapReporter` is called, with no lock held, once there is room again, with a `Gap` (the
@@ -1695,6 +1711,80 @@ object), `membership.leave`.
   controller action (no format check of its own). A mail address is not
   recorded as an access request's name: `origin_ref.name` is refused with an
   access request.
+
+## Keys for a recorded consent (v0.35.0)
+
+The controller writer has two new actions: `consent.record` (`audit.ActionConsentRecord`), a consent a
+person gave was recorded, and `consent.withdraw` (`audit.ActionConsentWithdraw`), a consent was
+withdrawn. `consent.record` says that a consent was recorded, not that anything was written elsewhere.
+Outcome success on both; the object is named as on the writer's other records (`krateo.audit.object_ref.*`).
+
+- **The three keys.** `krateo.audit.consent.kind` (`Event.ConsentKind`, one of `audit.ConsentKinds()`:
+  `newsletter`), `krateo.audit.consent.text_version` (`Event.ConsentTextVersion`) and
+  `krateo.audit.consent.given_at` (`Event.ConsentGivenAt`, RFC 3339 in UTC with the offset `Z`, not
+  later than the time of the record itself). A text version is an id of 1 to 64 characters of
+  `[A-Za-z0-9._-]` that starts with a letter or a digit, optionally followed by a slash and 1 to 31 of
+  `[A-Za-z0-9-]` (for example `2026-12/it`), 96 characters at most, with no space.
+- **All three or none.** On `consent.record` all three are required, and no mark excuses any of them. On
+  every other action of the controller, `consent.withdraw` and also the record of a write to a CRM that
+  records the consent too (the keys go on that record; no second record is written), they are optional, but
+  all three or none: one or two present means the others are `missing`. On `consent.withdraw`, `given_at`
+  is the time of the consent that is withdrawn, and the time of the record is the time of the withdrawal.
+  No other writer has the keys.
+- **What Emit does.** It writes each key whose value fits. A value that does not fit (a kind outside the
+  list, a text version of another shape, a time that is not set or is later than the record) is not
+  written and not cut or corrected, and no mark names it. Check then reports the key as `missing`, not
+  `incomplete`, because the writer has the object in hand and so nothing excuses the key. A record is
+  never clean when one of the keys was left out.
+- **What Check does not see.** Check judges the attributes only, not the time of the record, so
+  that `given_at` is not later than the record is Emit's rule and a reader's that has both. The
+  form (UTC, `Z`) is Check's.
+- **Records without the keys** are as in v0.34.0, byte for byte, and a record that was valid stays
+  valid.
+
+## Fields a writer fills when known (v0.35.0)
+
+On a `revoke.binding` a writer fills `krateo.audit.access.role_name` and `krateo.audit.access.role_kind` when known, and on a
+refused or failed `membership.join` it fills `error.type` when known. Check does not demand them: a record
+without them is valid, as it was in v0.34.0. Making them required would come only with a new schema version.
+
+`krateo.audit.affected_user.uid` (`Event.AffectedUserUID`) is optional on `user.delete`, for the controller writer.
+No marker names a missing one, and `Check` reports neither its presence nor its absence.
+
+Example: `Event{Action: "revoke.binding", AccessRoleKind: "ClusterRole", AccessRoleName: "example-role"}`.
+Example: `Event{Action: audit.ActionMembershipJoin, Outcome: audit.OutcomeFailure, ErrorType: "vendor_refused"}`.
+Example: `Event{Action: audit.ActionUserDelete, AffectedUser: "example-user", AffectedUserUID: "00000000-0000-4000-8000-000000000001"}`.
+
+## The person of a step of a grant, when the name is not known (v0.35.0)
+
+On `grant.request`, `grant.approve` and `grant.deny`, the steps a person did,
+`krateo.audit.acted_by.name` stays required. When the name is not known the step is still written:
+the key and `krateo.audit.acted_by.source` are absent, and the record names the marker `acted_by_name`
+in `krateo.audit.incomplete`, so that Check answers `incomplete` for the key. Emit raises the marker
+itself when `Event.ActedByName` is empty or cannot be written, and never makes up a name. The marker
+excuses the name and nothing else: the person the step was about (`affected_user`) is still required. The
+name and the marker together on one of the three steps are a finding (`marked-but-present`), and the
+marker on `grant.expire`, which nobody does, is refused. A record with a name is as in v0.34.0.
+
+`grant.expire` means the time of the grant ran out: nobody did it, and it has no name and no marker.
+`grant.revoke` means somebody, or the program itself, took the grant away before that. A revoke has exactly one
+of three:
+
+- `krateo.audit.acted_by.name`: a person did it.
+- The marker `acted_by_name` in `krateo.audit.incomplete`: the name is not known. Check answers `incomplete` for
+  the name.
+- `krateo.audit.acted_by.program`, a boolean that is only ever `true`: the program itself ended the grant.
+
+With none of the three, Check answers `missing` for the name. Two of them are a finding: the name and the marker
+together are `marked-but-present`, and the program key beside either is `unexpected`. The value `false` is
+`bad-enum`, and the key on any other action is `unexpected` (on any other writer, `not-for-writer`). A writer that
+does not use Emit writes the key itself, as a boolean.
+
+Emit writes the program key only when `Event.ActedByProgram` is true and `Event.ActedByName` is empty; with no
+name and nothing said it raises the marker, so a writer that does not say anything claims nothing. With a name,
+`ActedByProgram` is ignored and Emit returns `ErrActedByProgramHasName` after it wrote the record.
+
+Example: `Event{Action: audit.ActionGrantRevoke, ActedByProgram: true}`.
 
 ## Adopting v0.32.0: the link between a sign-in's two records
 

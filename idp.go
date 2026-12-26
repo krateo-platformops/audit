@@ -126,6 +126,9 @@ var (
 	// ErrTimeSourceUnknownHasTime: the TimeSource is unknown and Event.Time is
 	// set: the two contradict each other. The record is not written.
 	ErrTimeSourceUnknownHasTime = errors.New("audit: a TimeSource of unknown has no Event.Time")
+	// ErrActedByProgramHasName: a grant.revoke Event has an ActedByName and also says the program revoked
+	// the grant itself (v0.35.0). The record is written, with the name; the field is ignored.
+	ErrActedByProgramHasName = errors.New("audit: Event.ActedByProgram contradicts Event.ActedByName; the name is written")
 )
 
 // timeError is the error Event.Time gives on an Emitter of writer w at now, and

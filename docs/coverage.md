@@ -165,6 +165,10 @@ On a refusal or a username check:
   nameless under this rule ([authn#140]); its successful writes name the
   Secret written.
 
+A refused sign-in that stops before a Secret is in view (an unknown account, a wrong
+password, a refused code or token) names no Secret at all: its target is the path of the
+endpoint, and `affected_user` is the account on a wrong password only.
+
 The reason is aliasing: a query for one user's Secret must never show checks
 or refusals for names that weren't theirs. A successful write has no such
 risk, since it names the object that was written.
@@ -176,15 +180,37 @@ None of these is a row anyone emits. Each is a decision.
 - **Installer hook Jobs** (shell `kubectl`) are out of AUDIT-4. The library
   can't reach them. Each Job is listed as an AUDIT-5 admission acceptance
   case ([installer#411], [installer#781]).
-- **Authentication failures before verification** are counted, never
-  recorded as rows. Recording them would let anyone who can send a bad
-  token or a bad password write to the trail. authn records none
-  (authn@3dd1695b `internal/auditlog/auditlog.go:86-87`,
-  `internal/routes/auth/serviceaccount/login.go:259-266`). The
-  per-strategy-and-cause counter [authn#119] asks for is not on authn's
-  `main`; they show only in authn's generic `http.server.request.count`, by
-  route and status, when its metrics are on
-  (`internal/telemetry/metrics_middleware.go:15`, `:24`, `:46-52`).
+- **Authentication failures before verification** by authn are recorded, in
+  a bounded way (authn 0.101.0, `go/authn/`). A refused sign-in is one record
+  of the action the caller attempted: `authn.login.basic`, `authn.login.ldap`,
+  `authn.login.oauth`, `authn.login.oidc`, `authn.stepup.oidc`, `token.exchange`
+  or `grant.exchange` (`internal/auditlog/signin.go:155`; emit sites
+  `internal/routes/auth/basic/login.go:155`, `ldap/login.go:136`,
+  `oauth/login.go:152`, `oidc/login.go:190`, `exchange/exchange.go:170`,
+  `pam/pam.go:263`). The outcome is `denied`, the reason one of
+  `unknown_account`, `bad_credentials`, `ambiguous_account`, `code_rejected`,
+  `id_token_rejected`, `subject_token_invalid`, `subject_token_expired` or
+  `account_disabled` (`internal/auditlog/auditlog.go:359-400`; audit v0.26.0, the
+  library of `go.mod` is v0.34.0). The record names no object: its target is the
+  path of the endpoint, with no query for a basic login, and nothing the caller
+  typed is written. Only a wrong password names an account, the one authn
+  stores (`affected_user`), and only the right password of a disabled account
+  names a caller (`signin.go:123-127`, `:178-185`). The ServiceAccount login
+  (`authn.login.serviceaccount`) has no such record for a token the TokenReview did
+  not authenticate.
+  The records of callers nobody identified are grouped by a flood limit, per
+  process (`internal/auditlog/limiter.go:11-24`, `:31-34`, `:72-109`): the
+  group is the action, the reason and, for `bad_credentials` only, the account;
+  the first five attempts of a group in a minute are written one by one, the
+  rest are counted into one record per group, `sign-in refused, repeated`, with
+  the count and the times of the first and the last (`limiter.go:129-146`),
+  written when the window ends or at shutdown. A group holds at most 4,096
+  accounts at once; past it an attempt joins the group of its action and reason
+  with no account. A refusal of a known caller is always written one by one. A
+  reader adds the summaries of every process. What is still not recorded: the
+  other failures before verification, which show in authn's generic
+  `http.server.request.count`, by route and status, when its metrics are on
+  (`internal/telemetry/metrics_middleware.go`).
   snowplow refuses a caller before verification in its UserConfig
   middleware, before any handler runs: a missing, invalid or expired token,
   or one signed by a key authn no longer publishes (TokenMissing,
@@ -377,6 +403,7 @@ absent when nobody approved.
 | authn | `POST /delegate`: signs a delegated JWT for an actor its mapping admits; recorded as a create on the mapping's `token` subresource. Emit: `internal/routes/delegate/delegate.go:133`, `:142`, `:150`, `:168`, `:172`; recorder `internal/auditlog/delegate.go:49-97`; literal `auditlog.go:32`. Conformance: at authn@3dd1695b, `auditlogtest.Only` (`internal/auditlog/auditlogtest/auditlogtest.go:37-43`) runs `AssertConformant` on the record the real route writes, `internal/routes/delegate/delegate_test.go:185` (an issued token), `:277` (a signing failure), `:293`, `:373` (refusals); its mapping-lookup refusals, `:427` | request | the actor, of its mapping's class; the subject goes to `on_behalf_of`, the chain to `delegation` (`delegate.go:86-94`) | audited | [authn#119]; emit: [authn#123]; subject-token refusals: [authn#131] | `github.com/krateo-platformops/authn/audit` | `authn.delegate` | create | success, denied (`delegation_not_allowed`, `subject_token_expired`, `subject_token_invalid`, `delegation_too_deep`, `delegate.go:22-34`), failure |
 | authn | the grant exchange: a person exchanges a credential for one bound to an approved grant, recorded as a create on the grant's `credential` subresource (`breakglass.krateo.io/v1alpha1`, `grants`, kind `Grant`). Emit site merged as [authn#225] (authn@23172cc); the key sets, from authn's own emitter, are listed above the table. No status code, success included. Conformance: authn ran each printed set through `audit.CheckRecord` for the request writer, 0 violations, from a test run; the owner test and its file:line are not yet named here | request | the requester, the verified token's user, class human; the approver (`krateo.audit.approver.user.name`), required on a success (conforms once it writes the approver) and on a `grant_not_approved` self-approval only | audited, conformance not yet proven | [authn#226]; emit: [authn#225] | `github.com/krateo-platformops/authn/audit` | `grant.exchange` | create | success, denied (`grant_not_found`, `grant_expired`, `grant_revoked`, `grant_not_active`, `grant_not_approved`, `requester_mismatch`, `credential_grant_mismatch`; today `invalid_request`), failure (no denial reason) |
 | authn | the token exchange: a person's own fresh credential is exchanged for a short token bound to one configured audience, with no delegation and no mapping object. The record carries the one audience issued in `krateo.audit.token.audience`, required on a success. Written by authn 0.75.0 when an audience is configured (off by default). Key sets as authn printed them from its emitter, each passing `AssertConformant`: every outcome carries event.name, http.request.method, krateo.action, krateo.audit.actor_class, krateo.audit.dry_run, krateo.audit.no_trace_context, krateo.audit.outcome, krateo.audit.preview, krateo.audit.schema_version, krateo.audit.verb, krateo.request.received_time_unix_nano, krateo.request.source_ips, krateo.request.uri, outcome, session.id, url.path (`/exchange`, no query), user.name, user.roles (18); issued adds krateo.audit.token.audience (19); denied `audience_not_allowed` adds the denial reason and the requested audience (20); denied `step_up_required`, `stale_authentication` or `invalid_request` adds the denial reason (19); failed has the shared set (18). No object_ref or k8s.* key and no status code; no record when the bearer is missing or does not verify | request | the person whose credential is exchanged | audited, conformance not yet proven | [authn#226] | `github.com/krateo-platformops/authn/audit` | `token.exchange` | | success, denied, failure |
+| authn | a refused sign-in before verification: an unknown account, a wrong password, an ambiguous account, a refused code, an ID token or a subject token that did not verify, the right password of a disabled account; one record, grouped by a flood limit past five a minute (authn 0.101.0: `internal/auditlog/signin.go:155`, `limiter.go:72-109`; emit sites listed in Exclusions) | request | none for an unknown caller; the caller for a disabled account | audited, conformance not yet proven | [authn#119] | `github.com/krateo-platformops/authn/audit` | `authn.login.basic`, `authn.login.ldap`, `authn.login.oauth`, `authn.login.oidc`, `authn.stepup.oidc`, `token.exchange`, `grant.exchange` | per route (the method of the request) | denied |
 | authn | `POST /usernames/check`: whether a username is free; a read of the checked name's clientconfig Secret, verb get. Merged as [authn#136], with the claimant's results from [authn#146]; at authn@3dd1695b (audit v0.14.0): route `internal/routes/usernames/check.go:129-204`, recorder `internal/auditlog/usernames.go:60-100`, literal `usernames.go:16`. Conformance: `internal/routes/usernames/check_audit_test.go:51` runs `AssertConformant` on every record the real route writes (`TestCheckRecords`, `TestCheckRefusalRecords`, `TestCheckMappingLookupRecords`, and the claimant's results, `claimant_test.go:126`, `TestCheckWithAClaimantRecords`) | request | the caller's mapping, of its declared class (`usernames.go:66-67`, `:81-82`); an unmapped caller as in the mapping-lookup row (`check.go:150`) | audited | [authn#136]; claimant results: [authn#146] | `github.com/krateo-platformops/authn/audit` | `authn.username.check` | get | success with `krateo.audit.check_result` (`check.go:195`, `checkResult` `:237-242`; with a claimant in the request, `name_claimed_by_claimant` or `name_claimed_by_another` for a claimed name (`claimedResults`, `:227-231`), never the claimant: the request's `claimant` (`:53-57`, `:64-68`), read by `readRequest` (`:267-291`) into a claim (`Claimant.claim`, `:79-87`) that `config.CheckUsernameFor` compares, `internal/helpers/kube/config/availability.go:94-162`, the comparison `:105-114`), denied (`username_check_not_allowed`, `check.go:163`; `invalid_request` for an unreadable body, one with no username, or a claimant that names no identity, `check.go:172`, naming the Secret resource with no name, and a derived name only as "Naming a derived credential Secret" says), failure (`check.go:180`, `:189`) |
 | kagent-controller | its REST writes (sessions, runs, agent edits), reached from the kagent UI through ui-token-hop and the agent gateway | request | the Krateo bearer ui-token-hop mints and swaps in | not audited | [kagent#31] | | | | |
 
@@ -511,7 +538,7 @@ the predicate drops, by reason.
 | identity-lifecycle | group membership leave: deletes that object, which asks the KOG to remove the user from the group (a deleted `GroupMembership`, or the leaver). Success means the delete of the request object was accepted; the KOG verifies the leave before the object is gone, and the identity-provider call is recorded by the KOG's rest-dynamic-controller. The group (full path) is in `krateo.audit.membership.group`, which `cause_ref` cannot supply once the `GroupMembership` is gone. Bodies: `membership withdrawn`, `membership withdrawal failed` | controller | as above | audited, conformance not yet proven | [identity-lifecycle#102] | `github.com/krateo-platformops/identity-lifecycle/audit` | `membership.leave` | delete | success, failure |
 | identity-lifecycle | AccessRequest tenant join: the join to the tenant group goes through a `GroupMembership` too (named after the request, with a `-join` suffix), so it has the same shape as every other membership above: the same action `membership.join`, the same `KeycloakUserGroupMembership` create as `object_ref`, `cause_ref` the `GroupMembership`, no `server.address`, the same bodies and the group (full path) in `krateo.audit.membership.group`. A reader of that action sees one shape. The join ADOPTS a user who is already a member of the group: an adopted membership is counted `already_applied` and writes NO `membership.join` record (nothing was added, so no record claims it) | controller | as above | audited, conformance not yet proven | [identity-lifecycle#101] | `github.com/krateo-platformops/identity-lifecycle/audit` | `membership.join` | create | success, failure |
 | identity-lifecycle | status writes, unchanged reconciles and idempotent no-ops | controller | as above | out of scope ([installer#413]; counted) | [identity-lifecycle#24] | | | | |
-| break-glass controller | the steps of an emergency-access grant (v0.32.0), one record per step: a request, an approval, a denial, a revoke and an expiry of a `Grant` (`breakglass.krateo.io`, `grants`; the object carries its name and uid, and every step of one grant shares the request id derived from the uid, so the steps join); the actor is the controller itself, the person who did the step is `acted_by.name` and `acted_by.source` says whether an admission policy or only the object's status vouches for the name; each step names the grant's scope, its scope name and where its time came from (`time_source`: stored, observed or unknown). A step that failed is a failure record of the same action. The emitter is not built yet | controller | the controller's own ServiceAccount, class controller; the person it acted for is `affected_user.name`, and the person who did the step is `acted_by.name` (never the actor) | not audited | — | | | | success; a failed step is a failure |
+| break-glass controller | the steps of an emergency-access grant (v0.32.0), one record per step: a request, an approval, a denial, a revoke and an expiry of a `Grant` (`breakglass.krateo.io`, `grants`; the object carries its name and uid, and every step of one grant shares the request id derived from the uid, so the steps join); the actor is the controller itself, the person who did the step is `acted_by.name` and `acted_by.source` says whether an admission policy or only the object's status vouches for the name; a revoke the program itself did carries `acted_by.program` instead; each step names the grant's scope, its scope name and where its time came from (`time_source`: stored, observed or unknown). A step that failed is a failure record of the same action. The emitter is not built yet | controller | the controller's own ServiceAccount, class controller; the person it acted for is `affected_user.name`, and the person who did the step is `acted_by.name` (never the actor) | not audited | — | | | | success; a failed step is a failure |
 
 ## pam (P)
 
@@ -573,7 +600,6 @@ All four are closed, and the gateway denies the tool to every caller.
 | snowplow | `POST /convert` | — | none | out of scope (not mounted: the route is commented out, `main.go:1364`) | [installer#410] | | | | |
 | snowplow | `POST /telemetry/v1/traces`: browser spans on the trace plane (`main.go:237-247`, `mountTelemetryRoute`, behind RefreshAuth) | — | the caller's verified JWT | out of scope (no platform state changes) | [snowplow#1291] | | | | |
 | snowplow | snowplow's own writes to the cluster | — | snowplow's ServiceAccount | out of scope (there are none: the grant is `get`, `list`, `watch` on every resource, `create` on the non-persistent access reviews, and `impersonate` for reads; `helm/snowplow/templates/clusterrole.yaml:21-38`, `:60-95`) | [installer#410] | | | | |
-| authn | a failed login before verification; no emit (`internal/auditlog/auditlog.go:74-75`) | — | none: nothing is verified yet | out of scope (see Exclusions) | [authn#119] | | | | |
 | kagent tools | helm, istio, cilium, argo and shell tool writes, run on the tool server's own ServiceAccount | — | the tool server's ServiceAccount only | out of scope (see Exclusions) | [installer#412] | | | | |
 | kagent agents | an agent's tool call | — | the caller's token, passed through to the tool | out of scope (an agent writes only through a tool; its writes are the tool rows) | [agentiko#160], [installer-agent#28], [incident-agent#26], [snowplow-agent#21] | | | | |
 | installer | the `post-install`, `post-upgrade` self-bootstrap hook Job | — | the Job's ServiceAccount, seen only by admission | out of scope (shell hook Job: an AUDIT-5 acceptance case) | [installer#781], [installer#411] | | | | |
