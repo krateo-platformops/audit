@@ -1677,6 +1677,14 @@ in the queue until its context ends and counts the rest: pass it a context with 
 than the grace period of the pod (`terminationGracePeriodSeconds`), or the process is stopped before
 the queue has given up.
 
+With the queue, hand a record over once; the queue repeats it by itself. A program that waits for a
+confirmation and writes the same record again adds a second copy.
+
+`ForceFlush` returns nil at a moment when nothing waits and nothing is being sent: what was in the queue
+at the call was accepted or counted as not sent. It also waits for records added during the call; an error
+of its context says nothing about a single record. Write a record again only after nil without a
+confirmation, with the same record id.
+
 ## Adopting v0.34.0: from a person to a group
 
 Additive: a record that was valid stays valid. The chain a membership goes
