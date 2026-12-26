@@ -763,15 +763,6 @@ type Content struct {
 	// krateo.audit.content.capture_reason (v0.32.0): ContentCaptureReason*.
 	// Set with ContentCapturePartial (required there) or ContentCaptureFailed.
 	CaptureReason string
-	// OutputBehindAtEnd -> krateo.audit.content.output_behind_at_end. true:
-	// when the session ended, the recorder's read-ahead was full and it had
-	// received at least 8,000,000 bytes of output, so the end of the output
-	// may be missing. The writer decides that; nothing here checks the number.
-	// nil omits the key, which says "not stated"; true and false are both
-	// written, and neither nil nor false says that the output is whole. Only
-	// on the close record of an exec or attach stream with
-	// ContentCaptureComplete: anywhere else the pam writer refuses it.
-	OutputBehindAtEnd *bool
 	// Check is what a replay found when it checked the recording ->
 	// krateo.audit.content.check (v0.32.0): ContentCheck*.
 	Check string
@@ -1706,9 +1697,6 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	}
 	add(KeyContentCapture, ev.Content.Capture)
 	add(KeyContentCaptureReason, ev.Content.CaptureReason)
-	if ev.Content.OutputBehindAtEnd != nil {
-		attrs = append(attrs, attribute.Bool(KeyContentOutputBehindAtEnd, *ev.Content.OutputBehindAtEnd))
-	}
 	add(KeyContentCheck, ev.Content.Check)
 	if ev.Content.Pieces >= 1 {
 		attrs = append(attrs, attribute.Int64(KeyContentPieces, ev.Content.Pieces))

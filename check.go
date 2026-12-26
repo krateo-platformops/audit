@@ -682,8 +682,6 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return recordedStream(present) && captureStored(present) || servedReplay(present), true
 	case CondPAMStdioStream:
 		return recordedStream(present) && subresourceIs(present, "exec", "attach"), true
-	case CondPAMOutputBehindAllowed:
-		return outputBehindAllowed(present), true
 	case CondPAMForwardStream:
 		return recordedStream(present) && subresourceIs(present, "portforward"), true
 	case CondPAMSubresourceFits:

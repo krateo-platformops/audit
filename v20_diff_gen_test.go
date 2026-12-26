@@ -113,9 +113,7 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	"krateo.audit.content.pieces", "krateo.audit.content.head_sha256", "krateo.audit.content.capture_reason", "krateo.audit.content.check",
 	"krateo.audit.content.given_head_sha256", "krateo.audit.time_source", "krateo.audit.grant.scope_name", "krateo.audit.acted_by.name",
 	"krateo.audit.acted_by.source", "krateo.audit.grant.scope", "krateo.audit.grant.target_namespace", "krateo.audit.grant.not_before",
-	"krateo.audit.grant.expires_at", "krateo.audit.grant.justification_given",
-	// whether the end of the output may be missing.
-	"krateo.audit.content.output_behind_at_end"}
+	"krateo.audit.grant.expires_at", "krateo.audit.grant.justification_given"}
 
 // diffUsesNewAction reports whether the record is one of the two exchanges,
 // whose success the release makes stricter (the audience, the approver).
