@@ -78,6 +78,19 @@ func v35ActedByRows() [][]attribute.KeyValue {
 	return rows
 }
 
+// v35AffectedUIDRows are the rows the condition affected_uid_allowed decides
+// on: the six actions it holds for and others, with and without the key.
+func v35AffectedUIDRows() [][]attribute.KeyValue {
+	s := attribute.String
+	var rows [][]attribute.KeyValue
+	for _, act := range []string{audit.ActionMembershipJoin, audit.ActionMembershipLeave, audit.ActionMembershipBaseline, audit.ActionMembershipRequest, audit.ActionMembershipWithdraw,
+		audit.ActionUserDelete, audit.ActionAccessRequestExpire, audit.ActionGroupDelete, audit.ActionGrantExpire, "user.create", "call"} {
+		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, act)},
+			[]attribute.KeyValue{s(audit.KeyAction, act), s(audit.KeyAffectedUserUID, "00000000-0000-4000-8000-0000000000cc")})
+	}
+	return append(rows, []attribute.KeyValue{s(audit.KeyAffectedUserUID, "00000000-0000-4000-8000-0000000000cc")})
+}
+
 // The column acted_by_name_and_mark counts a row exactly when Check reports
 // the name and the marker together.
 func TestSQL_ActedByNameAndMarkCountsWhatCheckReports(t *testing.T) {

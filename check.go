@@ -798,6 +798,8 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return invitationWriteRec(present), true
 	case CondMembershipOrBaseline:
 		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline) || membershipObjectStep(present), true
+	case CondAffectedUIDAllowed:
+		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline, ActionUserDelete) || membershipObjectStep(present), true
 	case CondMembershipOriginReferenced:
 		return (actionIs(present, ActionMembershipJoin, ActionMembershipLeave) || membershipObjectStep(present)) && slices.Contains([]string{"invitation", "access_request"}, strOf(present, KeyMembershipOrigin)), true
 	case CondOriginRefNameAllowed:

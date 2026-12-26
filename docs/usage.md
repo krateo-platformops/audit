@@ -1748,8 +1748,12 @@ On a `revoke.binding` a writer fills `krateo.audit.access.role_name` and `krateo
 refused or failed `membership.join` it fills `error.type` when known. Check does not demand them: a record
 without them is valid, as it was in v0.34.0. Making them required would come only with a new schema version.
 
+`krateo.audit.affected_user.uid` (`Event.AffectedUserUID`) is optional on `user.delete`, for the controller writer.
+No marker names a missing one, and `Check` reports neither its presence nor its absence.
+
 Example: `Event{Action: "revoke.binding", AccessRoleKind: "ClusterRole", AccessRoleName: "example-role"}`.
 Example: `Event{Action: audit.ActionMembershipJoin, Outcome: audit.OutcomeFailure, ErrorType: "vendor_refused"}`.
+Example: `Event{Action: audit.ActionUserDelete, AffectedUser: "example-user", AffectedUserUID: "00000000-0000-4000-8000-000000000001"}`.
 
 ## The person of a step of a grant, when the name is not known (v0.35.0)
 

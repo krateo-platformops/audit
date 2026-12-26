@@ -517,6 +517,12 @@ conditions:
     description: >-
       krateo.action is membership.join, membership.leave, membership.baseline
       or (v0.34.0) membership.request or membership.withdraw.
+  - id: affected_uid_allowed
+    go: CondAffectedUIDAllowed
+    description: >-
+      krateo.action is membership.join, membership.leave, membership.baseline,
+      membership.request, membership.withdraw or (v0.35.0) user.delete: the
+      controller writer may write krateo.audit.affected_user.uid.
   - id: membership_origin_referenced
     go: CondMembershipOriginReferenced
     description: >-
@@ -2095,33 +2101,35 @@ keys:
     description: >-
       The identity provider's unchanging identifier of the person the
       membership action was done to (membership.join, membership.leave): an
-      opaque string the provider assigned and never reuses, as the writer
-      read it from the provider, never derived from a name or an address.
-      Required for the action writer, except on a refusal made before the
-      person is known (krateo.audit.denial_reason not_administrator,
-      human_required, group_names_not_full, step_up_required, origin_not_allowed
-      or group_protected), where it is optional and written when known.
-      Optional for the controller writer: on membership.leave the writer marks
-      the gap with affected_user_uid when it does not know the id; on
-      membership.join it does not (the controller records the creation of the
-      object, and the person is looked up later), so the id stays optional
-      and unmarked there. krateo.audit.affected_user.name stays
-      optional beside it. Only on membership.join and membership.leave for the
-      action and controller writers. The request writer (v0.26.0) may write it
-      only on a refused sign-in with krateo.audit.denial_reason
-      bad_credentials, the id of the account that exists, optional because an
-      account may have none; never derived from what was typed; forbidden with
-      any other reason. Identity data: kept out of spans and ordinary logs.
-      The identity_provider writer (v0.27.0): the provider's id of the account
-      an account action (idp.account.*) was about, also when it is the
-      actor's own, required when the action succeeded. A failure may have no
-      account (a reset asked for with a name nobody has: no id, and never
-      what was typed). Forbidden on idp.signin, idp.signout and idp.admin.*.
+      opaque string the provider assigned and never reuses, as the writer read
+      it from the provider, never derived from a name or an address. Required
+      for the action writer, except on a refusal made before the person is
+      known (krateo.audit.denial_reason not_administrator, human_required,
+      group_names_not_full, step_up_required, origin_not_allowed or
+      group_protected), where it is optional and written when known. Optional
+      for the controller writer: on membership.leave the writer marks the gap
+      with affected_user_uid when it does not know the id; on membership.join
+      it does not (the controller records the creation of the object, and the
+      person is looked up later), so the id stays optional and unmarked there.
+      krateo.audit.affected_user.uid is optional on user.delete (v0.35.0).
+      krateo.audit.affected_user.name stays optional beside it. Only on
+      membership.join and membership.leave for the action writer, and only
+      where the condition affected_uid_allowed holds for the controller
+      writer. The request writer (v0.26.0) may write it only on a refused
+      sign-in with krateo.audit.denial_reason bad_credentials, the id of the
+      account that exists, optional because an account may have none; never
+      derived from what was typed; forbidden with any other reason. Identity
+      data: kept out of spans and ordinary logs. The identity_provider writer
+      (v0.27.0): the provider's id of the account an account action
+      (idp.account.*) was about, also when it is the actor's own, required
+      when the action succeeded. A failure may have no account (a reset asked
+      for with a name nobody has: no id, and never what was typed). Forbidden
+      on idp.signin, idp.signout and idp.admin.*.
     writers:
       request: {level: optional, only_when: account_named}
       gateway: not_applicable
       action: {level: conditional, when: the action is membership.join or membership.leave and the person is known, check: person_known, only_when: membership_change}
-      controller: {level: optional, only_when: membership_or_baseline}
+      controller: {level: optional, only_when: affected_uid_allowed}
       pam: not_applicable
       identity_provider: {level: conditional, when: "an account action that succeeded: whose account it is, also when it is the actor's own", check: idp_account_succeeded, only_when: idp_account}
 

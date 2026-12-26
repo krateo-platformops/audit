@@ -154,7 +154,8 @@ type Event struct {
 	// a membership action was done to -> krateo.audit.affected_user.uid
 	// (v0.25.0). Identity data. Omitted when empty; a controller's
 	// membership.leave without it is marked affected_user_uid (a
-	// membership.join is not: the person is looked up later).
+	// membership.join is not: the person is looked up later). Optional on a
+	// controller's user.delete (v0.35.0), where nothing marks its absence.
 	AffectedUserUID string
 	// GroupMemberCount is the number of people in a group when it is deleted
 	// -> krateo.audit.group.member_count (v0.25.0), on both group.delete

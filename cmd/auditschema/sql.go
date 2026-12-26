@@ -167,6 +167,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondAccountGroupWrite:             accountWriteSQL,
 	audit.CondInvitationWrite:               invitationWriteSQL,
 	audit.CondMembershipOrBaseline:          "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.baseline', 'membership.request', 'membership.withdraw'))",
+	audit.CondAffectedUIDAllowed:            "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.baseline', 'membership.request', 'membership.withdraw', 'user.delete'))",
 	audit.CondMembershipOriginReferenced:    "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.request', 'membership.withdraw') AND " + attr(audit.KeyMembershipOrigin) + " IN ('invitation', 'access_request'))",
 	audit.CondOriginRefNameAllowed:          "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.request', 'membership.withdraw') AND " + attr(audit.KeyMembershipOrigin) + " = 'invitation')",
 	audit.CondBaselineWithGroup:             "(" + attr(audit.KeyAction) + " = 'membership.baseline' AND " + attr(audit.KeyMembershipGroup) + " != '')",

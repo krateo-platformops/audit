@@ -1045,6 +1045,12 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 					strings.HasPrefix(k, "krateo.audit.membership.origin") || k == audit.KeyBaselineGroups || k == audit.KeyHelmHook || k == audit.KeyIncomplete
 			})
 		}
+		// v0.35.0: the id of the person on user.delete, optional, and on an action that may not have it.
+		userDelete := setKey(rich, attribute.String(audit.KeyAction, audit.ActionUserDelete), attribute.String(audit.KeyOutcome, audit.OutcomeSuccess))
+		rows = append(rows,
+			fixtureRow{"a user.delete with the person's id", userDelete},
+			fixtureRow{"a user.delete without the person's id", dropKeys(userDelete, func(k string) bool { return k == audit.KeyAffectedUserUID })},
+			fixtureRow{"an accessrequest.expire with the person's id", setKey(userDelete, attribute.String(audit.KeyAction, audit.ActionAccessRequestExpire))})
 		join := setKey(rich, attribute.String(audit.KeyAction, audit.ActionMembershipJoin), attribute.String(audit.KeyOutcome, audit.OutcomeSuccess))
 		rows = append(rows,
 			fixtureRow{"a join with a signal and no origin", setKey(noOrigin(oldOnly(join)), attribute.String(audit.KeyIncomplete, "acted_by_name"))},

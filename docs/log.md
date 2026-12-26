@@ -38,6 +38,8 @@ timestamp: 2026-12-22T00:00:00Z
     With a name and `ActedByProgram` together Emit writes the name, not the key, and returns `ErrActedByProgramHasName`.
     New condition `acted_by_program_allowed`; the live queries count the name and the marker together in the column
     `acted_by_name_and_mark`.
+  - **One key more on `user.delete`.** `krateo.audit.affected_user.uid` is optional on `user.delete`, for the controller
+    writer: no marker names a missing one. New condition `affected_uid_allowed`; `membership_or_baseline` is unchanged.
 - **2026-12-24**: v0.34.0 (in preparation, not tagged). Everything is additive.
   - **Two actions of the controller writer.** `accessrequest.expire` (an access
     request ran out of time) and `user.delete` (a user was deleted). On both

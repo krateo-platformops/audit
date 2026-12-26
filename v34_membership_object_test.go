@@ -170,7 +170,7 @@ func TestMembershipObject_OtherActionsUnchanged(t *testing.T) {
 func TestMembershipObject_Conditions(t *testing.T) {
 	type m = map[Condition]bool
 	req := m{CondMembershipObjectStep: true, CondMembershipOriginAllowed: true, CondMembershipOriginExpected: true, CondMembershipObjectNamed: true,
-		CondCaused: true, CondPersonNamed: true, CondMembershipChange: false, CondGroupNamedAllowed: true, CondMembershipOrBaseline: true}
+		CondCaused: true, CondPersonNamed: true, CondMembershipChange: false, CondGroupNamedAllowed: true, CondMembershipOrBaseline: true, CondAffectedUIDAllowed: true}
 	for _, tc := range []struct {
 		act  string
 		want m
@@ -179,8 +179,10 @@ func TestMembershipObject_Conditions(t *testing.T) {
 		{ActionMembershipWithdraw, req},
 		{ActionMembershipJoin, m{CondMembershipObjectStep: false, CondMembershipOriginAllowed: true, CondMembershipOriginExpected: false, CondMembershipObjectNamed: false, CondCaused: false, CondMembershipChange: true}},
 		{ActionMembershipLeave, m{CondMembershipObjectStep: false, CondMembershipOriginAllowed: true, CondMembershipOriginExpected: false, CondMembershipObjectNamed: false, CondCaused: false, CondMembershipChange: true}},
-		{ActionMembershipBaseline, m{CondMembershipObjectStep: false, CondMembershipOriginAllowed: false, CondMembershipObjectNamed: false, CondMembershipOrBaseline: true, CondGroupNamedAllowed: true}},
-		{"call", m{CondMembershipObjectStep: false, CondMembershipOriginAllowed: false, CondMembershipOrBaseline: false, CondGroupNamedAllowed: false}},
+		{ActionMembershipBaseline, m{CondMembershipObjectStep: false, CondMembershipOriginAllowed: false, CondMembershipObjectNamed: false, CondMembershipOrBaseline: true, CondAffectedUIDAllowed: true, CondGroupNamedAllowed: true}},
+		{ActionUserDelete, m{CondMembershipObjectStep: false, CondMembershipOriginAllowed: false, CondMembershipObjectNamed: false, CondMembershipOrBaseline: false, CondAffectedUIDAllowed: true, CondGroupNamedAllowed: false, CondMembershipChange: false}},
+		{ActionAccessRequestExpire, m{CondMembershipOrBaseline: false, CondAffectedUIDAllowed: false}},
+		{"call", m{CondMembershipObjectStep: false, CondMembershipOriginAllowed: false, CondMembershipOrBaseline: false, CondAffectedUIDAllowed: false, CondGroupNamedAllowed: false}},
 		{"", m{CondMembershipObjectStep: false, CondMembershipOriginAllowed: false, CondMembershipObjectNamed: false}},
 	} {
 		attrs := []attribute.KeyValue{attribute.String(KeyAction, tc.act)}
