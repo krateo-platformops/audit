@@ -1818,8 +1818,8 @@ Two values more for the pam writer. A record that uses neither is as in v0.35.0,
 
 ## Ending and restoring a person's access (v0.37.0)
 
-Two actions of the action writer, `user.deactivate` and `user.reactivate`, and `user.read` for a refused read. A record that uses none is as in
-v0.36.0, byte for byte.
+Two actions of the action writer, `user.deactivate` and `user.reactivate`, and `user.read` for a refused read.
+A record that uses none of them is as in v0.36.0, byte for byte.
 
 - **Two records per change, or one refusal**, as for a group action: an `intent` with no outcome before the change, a
   `result` with the outcome after it, both with one `audit.NewRequestID()`. A refusal is one `result`, `denied`, with
@@ -1828,7 +1828,8 @@ v0.36.0, byte for byte.
   is required. `Event.AffectedUser` is the platform name. Leave it empty when no platform name exists yet or it could
   not be found out: `Emit` then marks the record `affected_user_name`, and `Check` answers `incomplete` for the key.
 - **Refused before the person was looked up** (`not_administrator`, `human_required`, `group_names_not_full`,
-  `step_up_required`, `origin_not_allowed`): the id and the name are optional, and nothing marks their absence.
+  `step_up_required`, `origin_not_allowed`, `subject_not_a_person`: `audit.ReasonsBeforePersonLookup()`): the id and the
+  name are optional, and nothing marks their absence.
 - **The reasons of these two actions** (`audit.UserAccessReasons()`), `unexpected` on any other action:
 
 | reason | meaning |
@@ -1839,7 +1840,8 @@ v0.36.0, byte for byte.
 | `protection_unknown` | whether the account is protected could not be found out, so nothing was changed |
 | `state_conflict` | the person's record or its state does not allow the change now; which case it was is in the writer's own log, by `krateo.audit.request_id` |
 
-- **The account is gone.** Only with `state_conflict` may the id be absent: `Emit` marks the record
+- **The account is gone, or could not be read.** Only with `state_conflict` or `protection_unknown` may the id be absent:
+  `Emit` marks the record
   `affected_user_uid`. With any other reason or outcome that mark makes `krateo.audit.incomplete` `bad-format`, and
   the id is `missing`.
 - **The person is the actor** only on a record with the outcome `denied` and the reason `own_access`. On every other

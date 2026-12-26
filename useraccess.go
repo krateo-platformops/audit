@@ -32,8 +32,8 @@ const MarkerAffectedUserName = "affected_user_name"
 
 // MarkerAffectedUserUID is the marker of a record whose person's id is not
 // there: a controller's membership.leave, and (v0.37.0) an action writer's
-// user.deactivate or user.reactivate refused with state_conflict because the
-// account is gone.
+// user.deactivate or user.reactivate refused with state_conflict or
+// protection_unknown: the account is gone, or could not be read.
 const MarkerAffectedUserUID = "affected_user_uid"
 
 var userAccessActions = []string{ActionUserDeactivate, ActionUserReactivate}
@@ -48,10 +48,26 @@ var userAccessReasons = []string{DenialReasonOwnAccess, DenialReasonLastAdminist
 
 // UserAccessReasons returns the five denial reasons that belong to
 // user.deactivate and user.reactivate alone (v0.37.0): Check reports them as
-// unexpected on any other action. The two actions also take the five reasons
-// of ReasonsExcusingGroup, for a refusal before the person was looked up; on
-// those krateo.audit.affected_user.uid and .name are optional.
+// unexpected on any other action. The two actions also take the six reasons
+// of ReasonsBeforePersonLookup.
 func UserAccessReasons() []string { return append([]string(nil), userAccessReasons...) }
+
+// uidUnknownReasons are the denial reasons on which the id may be absent and
+// marked: the account may be gone, or could not be read.
+var uidUnknownReasons = []string{DenialReasonStateConflict, DenialReasonProtectionUnknown}
+
+// reasonsBeforePersonLookup are the five of reasonsExcusingGroup, and
+// subject_not_a_person.
+var reasonsBeforePersonLookup = append(append([]string(nil), reasonsExcusingGroup...), DenialReasonSubjectNotAPerson)
+
+// ReasonsBeforePersonLookup returns the six denial reasons of a refusal made
+// before the person was looked up (v0.37.0). On user.deactivate and
+// user.reactivate krateo.audit.affected_user.uid and .name are then optional,
+// and nothing marks their absence. They are also the reasons of user.read.
+// subject_not_a_person is not one of a group action's.
+func ReasonsBeforePersonLookup() []string {
+	return append([]string(nil), reasonsBeforePersonLookup...)
+}
 
 // groupOnlyReasons are the denial reasons about a group, which say nothing about
 // a person's access.
@@ -68,7 +84,7 @@ func userAccessAction(present *record.Record) bool { return actionIs(present, us
 // userAccessPerson is the condition user_access_person: the record is of one of
 // the two actions, and not of a refusal made before the person was looked up.
 func userAccessPerson(present *record.Record) bool {
-	return userAccessAction(present) && !refusedBeforeKnown(present)
+	return userAccessAction(present) && !containsStr(reasonsBeforePersonLookup, strOf(present, KeyDenialReason))
 }
 
 // userAccessReasonMismatch is the condition user_access_reason_mismatch.
@@ -79,7 +95,7 @@ func userAccessReasonMismatch(present *record.Record) bool {
 	case containsStr(userAccessReasons, reason):
 		return !change
 	case reason == DenialReasonSubjectNotAPerson:
-		return !read
+		return !read && !change
 	}
 	return (read || change) && containsStr(groupOnlyReasons, reason)
 }

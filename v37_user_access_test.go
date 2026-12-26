@@ -37,7 +37,7 @@ func TestUserAccess_TheTwoActionsConform(t *testing.T) {
 			accessRec(a, RecordPhaseResult, OutcomeFailure),
 			accessRec(a, RecordPhaseResult, OutcomeUnknown),
 		}
-		for _, r := range slices.Concat(UserAccessReasons(), ReasonsExcusingGroup()) {
+		for _, r := range slices.Concat(UserAccessReasons(), ReasonsBeforePersonLookup()) {
 			recs = append(recs, accessRefused(a, r))
 		}
 		for i, rec := range recs {
@@ -47,6 +47,10 @@ func TestUserAccess_TheTwoActionsConform(t *testing.T) {
 		}
 	}
 	// the returned slices are copies
+	ReasonsBeforePersonLookup()[0] = "x"
+	if want := append(ReasonsExcusingGroup(), "subject_not_a_person"); !slices.Equal(ReasonsBeforePersonLookup(), want) {
+		t.Errorf("ReasonsBeforePersonLookup() = %v, want %v", ReasonsBeforePersonLookup(), want)
+	}
 	UserAccessActions()[0], UserAccessReasons()[0], GroupOnlyReasons()[0] = "x", "x", "x"
 	if UserAccessActions()[0] != ActionUserDeactivate || UserAccessReasons()[0] != DenialReasonOwnAccess || GroupOnlyReasons()[0] != DenialReasonGroupProtected {
 		t.Error("a caller can change the package's lists")
@@ -112,13 +116,10 @@ func TestUserAccess_AReasonBelongsToItsActions(t *testing.T) {
 	d, _ := LookupKey(KeyDenialReason)
 	for _, r := range d.Writers[WriterAction].Values {
 		n := 0
-		for _, l := range [][]string{UserAccessReasons(), GroupOnlyReasons(), ReasonsExcusingGroup()} {
+		for _, l := range [][]string{UserAccessReasons(), GroupOnlyReasons(), ReasonsBeforePersonLookup()} {
 			if slices.Contains(l, r) {
 				n++
 			}
-		}
-		if r == DenialReasonSubjectNotAPerson { // user.read's own
-			n++
 		}
 		if n != 1 {
 			t.Errorf("the reason %s is on %d of the three lists, want 1", r, n)
@@ -178,7 +179,7 @@ func TestUserAccess_TheIDIsThereOrTheAccountIsGone(t *testing.T) {
 				t.Errorf("%s %s, no id and no mark: %v", a, name, got)
 			}
 			got := Check(WriterAction, with(gone, mark))
-			if name == DenialReasonStateConflict {
+			if name == DenialReasonStateConflict || name == DenialReasonProtectionUnknown {
 				if !slicesEqualViolations(got, []Violation{vio(KeyAffectedUserUID, ReasonIncomplete)}) {
 					t.Errorf("%s %s, the id marked: %v", a, name, got)
 				}
@@ -196,10 +197,12 @@ func TestUserAccess_TheIDIsThereOrTheAccountIsGone(t *testing.T) {
 				t.Errorf("%s: the id %q conforms", a, bad)
 			}
 		}
-		// both gaps on one record: the account is gone and no name is known
-		both := with(without(recs[DenialReasonStateConflict], KeyAffectedUserUID, KeyAffectedUser), accessMarks(MarkerAffectedUserName+","+MarkerAffectedUserUID))
-		if got := Check(WriterAction, both); len(got) != 2 || !has(got, vio(KeyAffectedUserUID, ReasonIncomplete)) || !has(got, vio(KeyAffectedUser, ReasonIncomplete)) {
-			t.Errorf("%s, both marked: %v", a, got)
+		// both gaps on one record: no id, and no name is known
+		for _, r := range []string{DenialReasonStateConflict, DenialReasonProtectionUnknown} {
+			both := with(without(recs[r], KeyAffectedUserUID, KeyAffectedUser), accessMarks(MarkerAffectedUserName+","+MarkerAffectedUserUID))
+			if got := Check(WriterAction, both); len(got) != 2 || !has(got, vio(KeyAffectedUserUID, ReasonIncomplete)) || !has(got, vio(KeyAffectedUser, ReasonIncomplete)) {
+				t.Errorf("%s %s, both marked: %v", a, r, got)
+			}
 		}
 	}
 	// a membership change of the action writer: the mark excuses nothing, as before
@@ -212,7 +215,7 @@ func TestUserAccess_TheIDIsThereOrTheAccountIsGone(t *testing.T) {
 // A refusal before the person was looked up names nobody, and needs no mark.
 func TestUserAccess_ARefusalBeforeThePersonIsKnown(t *testing.T) {
 	for _, a := range UserAccessActions() {
-		for _, r := range ReasonsExcusingGroup() {
+		for _, r := range ReasonsBeforePersonLookup() {
 			if got := Check(WriterAction, without(accessRefused(a, r), KeyAffectedUserUID, KeyAffectedUser)); len(got) != 0 {
 				t.Errorf("%s refused with %s, nobody named: %v", a, r, got)
 			}
@@ -234,7 +237,7 @@ func TestUserAccess_OwnAccess(t *testing.T) {
 		if got := Check(WriterAction, with(accessRefused(a, DenialReasonOwnAccess), alice)); len(got) != 0 {
 			t.Errorf("%s of one's own access, refused as own_access: %v", a, got)
 		}
-		for _, r := range slices.Concat(UserAccessReasons(), ReasonsExcusingGroup()) {
+		for _, r := range slices.Concat(UserAccessReasons(), ReasonsBeforePersonLookup()) {
 			if r == DenialReasonOwnAccess {
 				continue
 			}
@@ -284,7 +287,11 @@ func TestUserAccess_EmitMarksWhatIsNotKnown(t *testing.T) {
 			{"no name", func(e *Event) { e.AffectedUser = "" }, []string{MarkerAffectedUserName}, []Violation{name}},
 			{"no id", func(e *Event) { e.AffectedUserUID = "" }, nil, []Violation{vio(KeyAffectedUserUID, ReasonMissing)}},
 			{"the account is gone", func(e *Event) { deny(DenialReasonStateConflict)(e); e.AffectedUser = "bob" }, []string{MarkerAffectedUserUID}, []Violation{uid}},
+			{"the protection could not be found out", func(e *Event) { deny(DenialReasonProtectionUnknown)(e); e.AffectedUser = "bob" }, []string{MarkerAffectedUserUID}, []Violation{uid}},
+			{"the last administrator, no id", func(e *Event) { deny(DenialReasonLastAdministrator)(e); e.AffectedUser = "bob" }, nil, []Violation{vio(KeyAffectedUserUID, ReasonMissing)}},
 			{"refused before the person was looked up", deny(DenialReasonNotAdministrator), nil, nil},
+			{"refused, the caller is not a person", deny(DenialReasonSubjectNotAPerson), nil, nil},
+			{"one's own access, no name", func(e *Event) { deny(DenialReasonOwnAccess)(e); e.AffectedUserUID = exampleUID }, []string{MarkerAffectedUserName}, []Violation{name}},
 			{"one's own access", func(e *Event) { deny(DenialReasonOwnAccess)(e); e.AffectedUser, e.AffectedUserUID = "alice", exampleUID }, nil, nil},
 		} {
 			got := emitAccess(t, WriterAction, base(a, tc.more))
@@ -322,8 +329,7 @@ func readRec(reason string) []attribute.KeyValue {
 }
 
 func TestUserRead_ARefusedReadConforms(t *testing.T) {
-	own := append(ReasonsExcusingGroup(), DenialReasonSubjectNotAPerson)
-	for _, r := range own {
+	for _, r := range ReasonsBeforePersonLookup() {
 		for name, rec := range map[string][]attribute.KeyValue{"a person": readRec(r), "the list": without(readRec(r), KeyAffectedUserUID)} {
 			if got := Check(WriterAction, rec); len(got) != 0 {
 				t.Errorf("%s refused with %s: %v", name, r, got)
@@ -335,13 +341,9 @@ func TestUserRead_ARefusedReadConforms(t *testing.T) {
 			t.Errorf("user.read refused with %s: %v, want unexpected", r, got)
 		}
 	}
-	// subject_not_a_person is the action writer's on user.read only
-	for _, a := range slices.Concat(UserAccessActions(), GroupActions()) {
-		rec := groupRec(a, RecordPhaseResult, "")
-		if slices.Contains(UserAccessActions(), a) {
-			rec = accessRec(a, RecordPhaseResult, "")
-		}
-		if got := Check(WriterAction, refused(rec, DenialReasonSubjectNotAPerson)); !has(got, un(KeyDenialReason)) {
+	// subject_not_a_person is the action writer's on the three actions only
+	for _, a := range GroupActions() {
+		if got := Check(WriterAction, refused(groupRec(a, RecordPhaseResult, ""), DenialReasonSubjectNotAPerson)); !has(got, un(KeyDenialReason)) {
 			t.Errorf("%s refused with subject_not_a_person: %v, want unexpected", a, got)
 		}
 	}

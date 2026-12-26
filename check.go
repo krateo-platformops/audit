@@ -570,8 +570,8 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return userAccessAction(present), true
 	case CondUserAccessPerson:
 		return userAccessPerson(present), true
-	case CondUserAccessStateConflict:
-		return userAccessAction(present) && strOf(present, KeyDenialReason) == DenialReasonStateConflict, true
+	case CondUserAccessUIDUnknown:
+		return userAccessAction(present) && containsStr(uidUnknownReasons, strOf(present, KeyDenialReason)), true
 	case CondUserAccessReasonMismatch:
 		return userAccessReasonMismatch(present), true
 	case CondPhaseAction:

@@ -16,15 +16,15 @@ timestamp: 2026-12-27T00:00:00Z
   - **A refused read of a person or of the list of people.** `user.read` (`audit.ActionUserRead`), the action writer's:
     one result, outcome `denied` only; a successful read is not recorded, on purpose. For one person it carries
     `krateo.audit.affected_user.uid` when known, a UUID or nothing (Emit leaves any other value out), and never a name; a
-    listing names nobody, and no marker says so. Reasons: the five of a refusal before the person was looked up, and
-    `subject_not_a_person`, which the action writer has on this action only.
+    listing names nobody, and no marker says so. Reasons: the six of a refusal before the person was looked up.
   - **Five denial reasons**, on the first two actions only (`audit.UserAccessReasons()`; `unexpected` on any other):
     `own_access`, `last_administrator`, `account_protected`, `protection_unknown` and `state_conflict`. The two actions
-    also take `not_administrator`, `human_required`, `group_names_not_full`, `step_up_required` and
-    `origin_not_allowed`, for a refusal before the person was looked up. The reasons about a group
+    also take `not_administrator`, `human_required`, `group_names_not_full`, `step_up_required`, `origin_not_allowed`
+    and `subject_not_a_person`, for a refusal before the person was looked up (`audit.ReasonsBeforePersonLookup()`). The
+    last is new for the action writer, and `unexpected` on its other actions. The reasons about a group
     (`audit.GroupOnlyReasons()`) are `unexpected` on them.
-  - **The person.** `krateo.audit.affected_user.uid` is required. With `state_conflict` it may be absent and marked
-    `affected_user_uid` (the account is gone). `krateo.audit.affected_user.name` is required or marked with the new
+  - **The person.** `krateo.audit.affected_user.uid` is required. With `state_conflict` or `protection_unknown` it may be
+    absent and marked `affected_user_uid` (the account is gone, or could not be read). `krateo.audit.affected_user.name` is required or marked with the new
     marker `affected_user_name` (no platform name exists yet, or it could not be found out). On a refusal before the
     person was looked up both are optional. Emit writes the marks itself.
   - **The affected user may be the actor on one record of these actions**: outcome `denied`, reason `own_access`.

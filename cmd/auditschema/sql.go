@@ -28,7 +28,7 @@ const uuidPattern = `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 var (
 	userAccessActionSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + ")"
 	userReadSQL         = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionUserRead) + ")"
-	userAccessPersonSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingGroup()) + ")"
+	userAccessPersonSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsBeforePersonLookup()) + ")"
 	ownAccessRefusedSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonOwnAccess) + ")"
 )
 
@@ -73,8 +73,8 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondPersonKnown:                 "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingPerson()) + ")",
 	audit.CondUserAccessAction:            userAccessActionSQL,
 	audit.CondUserAccessPerson:            userAccessPersonSQL,
-	audit.CondUserAccessStateConflict:     "(" + userAccessActionSQL + " AND " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonStateConflict) + ")",
-	audit.CondUserAccessReasonMismatch:    "((" + attr(audit.KeyDenialReason) + " IN " + inList(audit.UserAccessReasons()) + " AND NOT " + userAccessActionSQL + ") OR (" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonSubjectNotAPerson) + " AND NOT " + userReadSQL + ") OR (" + attr(audit.KeyDenialReason) + " IN " + inList(audit.GroupOnlyReasons()) + " AND (" + userAccessActionSQL + " OR " + userReadSQL + ")))",
+	audit.CondUserAccessUIDUnknown:        "(" + userAccessActionSQL + " AND " + attr(audit.KeyDenialReason) + " IN " + inList([]string{audit.DenialReasonStateConflict, audit.DenialReasonProtectionUnknown}) + ")",
+	audit.CondUserAccessReasonMismatch:    "((" + attr(audit.KeyDenialReason) + " IN " + inList(audit.UserAccessReasons()) + " AND NOT " + userAccessActionSQL + ") OR (" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonSubjectNotAPerson) + " AND NOT (" + userAccessActionSQL + " OR " + userReadSQL + ")) OR (" + attr(audit.KeyDenialReason) + " IN " + inList(audit.GroupOnlyReasons()) + " AND (" + userAccessActionSQL + " OR " + userReadSQL + ")))",
 	audit.CondUserRead:                    userReadSQL,
 	audit.CondUserReadUIDMalformed:        "(" + userReadSQL + " AND " + attr(audit.KeyAffectedUserUID) + " != '' AND NOT match(" + attr(audit.KeyAffectedUserUID) + ", " + reLit(uuidPattern) + "))",
 	audit.CondPhaseAction:                 "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + " OR " + userAccessActionSQL + " OR " + userReadSQL + ")",
