@@ -18,10 +18,6 @@ const table = "default.krateo_audit"
 
 const window = "Timestamp >= {start:DateTime64(9)} AND Timestamp < {end:DateTime64(9)}"
 
-// uuidPattern is the format uuid, as audit.ValidUUID enforces it (a test
-// compares the two through the condition user_read_uid_malformed).
-const uuidPattern = `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
-
 // userReadSQL is the condition user_read, userAccessActionSQL the condition
 // user_access_action, userAccessPersonSQL the condition user_access_person, and ownAccessRefusedSQL the one record on
 // which the affected user may be the actor for these two actions (v0.37.0).
@@ -76,7 +72,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondUserAccessUIDUnknown:        "(" + userAccessActionSQL + " AND " + attr(audit.KeyDenialReason) + " IN " + inList([]string{audit.DenialReasonStateConflict, audit.DenialReasonProtectionUnknown}) + ")",
 	audit.CondUserAccessReasonMismatch:    "((" + attr(audit.KeyDenialReason) + " IN " + inList(audit.UserAccessReasons()) + " AND NOT " + userAccessActionSQL + ") OR (" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonSubjectNotAPerson) + " AND NOT (" + userAccessActionSQL + " OR " + userReadSQL + ")) OR (" + attr(audit.KeyDenialReason) + " IN " + inList(audit.GroupOnlyReasons()) + " AND (" + userAccessActionSQL + " OR " + userReadSQL + ")))",
 	audit.CondUserRead:                    userReadSQL,
-	audit.CondUserReadUIDMalformed:        "(" + userReadSQL + " AND " + attr(audit.KeyAffectedUserUID) + " != '' AND NOT match(" + attr(audit.KeyAffectedUserUID) + ", " + reLit(uuidPattern) + "))",
+	audit.CondUserReadUIDMalformed:        "(" + userReadSQL + " AND " + attr(audit.KeyAffectedUserUID) + " != '' AND NOT match(" + attr(audit.KeyAffectedUserUID) + ", " + reLit("^"+audit.UUIDPattern+"$") + "))",
 	audit.CondPhaseAction:                 "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + " OR " + userAccessActionSQL + " OR " + userReadSQL + ")",
 	audit.CondAffectedUIDAction:           "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave, audit.ActionUserRead}) + " OR " + userAccessActionSQL + ")",
 	audit.CondAffectedUIDExpected:         "((" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingPerson()) + ") OR " + userAccessPersonSQL + ")",
