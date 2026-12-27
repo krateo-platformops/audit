@@ -28,7 +28,8 @@ timestamp: 2026-12-27T00:00:00Z
     marker `affected_user_name` (no platform name exists yet, or it could not be found out). On a refusal before the
     person was looked up both are optional. Emit writes the marks itself.
   - **The affected user may be the actor on one record of these actions**: outcome `denied`, reason `own_access`.
-    Anywhere else on them it stays `affected-user-is-actor`, in `Check` and in the live queries.
+    Anywhere else on them, and on every other writer, it stays `affected-user-is-actor`, in `Check` and in the live
+    queries.
   - **A marker that holds on some records only.** `Requirement.MarkableWhen` (`markable_when` in the schema) is the
     condition a writer may name a key's marker under; anywhere else the marker makes `krateo.audit.incomplete`
     `bad-format` and excuses nothing. A membership change of the action writer is judged as before.

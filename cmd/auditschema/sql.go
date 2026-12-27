@@ -20,7 +20,7 @@ const window = "Timestamp >= {start:DateTime64(9)} AND Timestamp < {end:DateTime
 
 // userReadSQL is the condition user_read, userAccessActionSQL the condition
 // user_access_action, userAccessPersonSQL the condition user_access_person, and ownAccessRefusedSQL the one record on
-// which the affected user may be the actor for these two actions (v0.37.0).
+// which the affected user may be the actor for these two actions, on the action writer only (v0.37.0).
 var (
 	userAccessActionSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + ")"
 	userReadSQL         = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionUserRead) + ")"
@@ -543,8 +543,11 @@ func rulesSQL(w audit.Writer) string {
 	}
 	add("w1_legacy_disagrees", strings.Join(disagree, " OR "))
 	add("w1_legacy_without_replacement", strings.Join(orphan, " OR "))
-	add("affected_user_is_actor", attr(audit.KeyAffectedUser)+" != '' AND "+attr(audit.KeyAffectedUser)+" = "+attr(audit.KeyUserName)+" AND "+attr(audit.KeyAction)+" NOT IN "+inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave})+
-		" AND NOT "+ownAccessRefusedSQL)
+	isActor := attr(audit.KeyAffectedUser) + " != '' AND " + attr(audit.KeyAffectedUser) + " = " + attr(audit.KeyUserName) + " AND " + attr(audit.KeyAction) + " NOT IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave})
+	if w == audit.WriterAction {
+		isActor += " AND NOT " + ownAccessRefusedSQL
+	}
+	add("affected_user_is_actor", isActor)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "-- Conditional keys, enums, closed set, target rule and W1 pairs, writer %s.\n", w)

@@ -264,6 +264,19 @@ func TestUserAccess_OwnAccess(t *testing.T) {
 	}
 }
 
+// The exception for one's own access is the action writer's alone.
+func TestUserAccess_OwnAccessIsTheActionWritersAlone(t *testing.T) {
+	self := vio(KeyAffectedUser, ReasonAffectedUserIsActor)
+	for _, w := range Writers() {
+		for _, a := range UserAccessActions() {
+			rec := with(accessRefused(a, DenialReasonOwnAccess), attribute.String(KeyAffectedUser, "alice"), attribute.String(KeyUserName, "alice"))
+			if got := has(Check(w, rec), self); got != (w != WriterAction) {
+				t.Errorf("%s of one's own access, refused as own_access, on the %s writer: affected-user-is-actor reported %v", a, w, got)
+			}
+		}
+	}
+}
+
 func TestUserAccess_EmitMarksWhatIsNotKnown(t *testing.T) {
 	base := func(action string, more func(*Event)) Event {
 		ev := Event{Action: action, Verb: "put", UserName: "alice", ActorClass: ClassHuman, ServerAddress: "idp.example.com",

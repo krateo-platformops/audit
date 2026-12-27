@@ -81,7 +81,8 @@ const (
 	// ReasonAffectedUserIsActor: krateo.audit.affected_user.name equals
 	// user.name. The affected user is someone the actor acted on; when the
 	// actor acted on themselves, user.name already says so. A refused change of
-	// the actor's own access (own_access, v0.37.0) is no such violation.
+	// the actor's own access (own_access, v0.37.0) is no such violation on the
+	// action writer.
 	ReasonAffectedUserIsActor Reason = "affected-user-is-actor"
 	// ReasonUnknownWriter: the writer class is not in the schema.
 	ReasonUnknownWriter Reason = "unknown-writer"
@@ -304,8 +305,9 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 				accessBindingWriteOf(act.AsString(), strVal(present[KeyObjectAPIGroup]), strVal(present[KeyObjectResource]), strVal(present[KeyVerb]))
 		}
 		// A person who asked for a change of their own access was refused for
-		// exactly that (v0.37.0): with any other outcome or reason the rule holds.
-		selfChange = selfChange || ownAccessRefused(view)
+		// exactly that (v0.37.0): with any other outcome or reason, and on any
+		// writer but the action writer, the rule holds.
+		selfChange = selfChange || w == WriterAction && ownAccessRefused(view)
 		if u, ok := present[KeyUserName]; ok && !selfChange && a.Type() == attribute.STRING && a.AsString() == u.AsString() {
 			out = append(out, Violation{Key: KeyAffectedUser, Reason: ReasonAffectedUserIsActor})
 		}

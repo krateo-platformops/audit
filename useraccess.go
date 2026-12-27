@@ -108,7 +108,8 @@ func userReadUIDMalformed(present *record.Record) bool {
 
 // ownAccessRefused reports whether the record is of a change of the actor's own
 // access that was refused for that reason: the one record of the two actions on
-// which the affected user may be the actor.
+// which the affected user may be the actor. The exception is the action writer's
+// alone: the caller asks for the writer.
 func ownAccessRefused(present *record.Record) bool {
 	return userAccessAction(present) && strOf(present, KeyOutcome) == OutcomeDenied && strOf(present, KeyDenialReason) == DenialReasonOwnAccess
 }

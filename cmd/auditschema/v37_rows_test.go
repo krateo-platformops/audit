@@ -115,3 +115,33 @@ func TestSQL_AffectedUserIsActorOnTheTwoAccessActions(t *testing.T) {
 		t.Errorf("counted on %d rows, not counted on %d; the arm needs both", counted, notCounted)
 	}
 }
+
+// The exception for own_access is in the action writer's query alone: on every
+// other writer the column counts such a row, as Check reports it.
+func TestSQL_OwnAccessIsTheActionWritersAlone(t *testing.T) {
+	_, sql, _ := runIt(t, "", "sql")
+	s := attribute.String
+	others := 0
+	for _, w := range audit.Writers() {
+		pred := countIfOf(t, rulesQuery(t, sql, w), "affected_user_is_actor")
+		for _, a := range audit.UserAccessActions() {
+			rich := dropKeys(richRow(t, w), func(k string) bool { return k == audit.KeyObjectAPIGroup }) // not a write of a role binding, which has its own exception
+			row := setKey(rich, s(audit.KeyAction, a), s(audit.KeyOutcome, audit.OutcomeDenied), s(audit.KeyDenialReason, audit.DenialReasonOwnAccess),
+				s(audit.KeyUserName, "example-actor"), s(audit.KeyAffectedUser, "example-actor"))
+			got, err := evalSQL(pred, rowOf(row))
+			if err != nil {
+				t.Fatalf("%v\n%s", err, pred)
+			}
+			checked := slices.Contains(audit.Check(w, row), audit.Violation{Key: audit.KeyAffectedUser, Reason: audit.ReasonAffectedUserIsActor})
+			if want := w != audit.WriterAction; got != want || checked != want {
+				t.Errorf("%s on the %s writer: SQL counts %v, Check reports %v, want %v", a, w, got, checked, want)
+			}
+			if w != audit.WriterAction {
+				others++
+			}
+		}
+	}
+	if others == 0 {
+		t.Error("no other writer was looked at")
+	}
+}
