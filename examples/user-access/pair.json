@@ -59,13 +59,43 @@
                 {
                   "key": "krateo.audit.verb",
                   "value": {
-                    "stringValue": "put"
+                    "stringValue": "patch"
                   }
                 },
                 {
-                  "key": "server.address",
+                  "key": "krateo.audit.preview",
                   "value": {
-                    "stringValue": "idp.example.com"
+                    "boolValue": false
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.api_group",
+                  "value": {
+                    "stringValue": "example.org"
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.api_version",
+                  "value": {
+                    "stringValue": "v1"
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.resource",
+                  "value": {
+                    "stringValue": "examples"
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.name",
+                  "value": {
+                    "stringValue": "example-object"
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.scope",
+                  "value": {
+                    "stringValue": "cluster"
                   }
                 },
                 {
@@ -142,13 +172,43 @@
                 {
                   "key": "krateo.audit.verb",
                   "value": {
-                    "stringValue": "put"
+                    "stringValue": "patch"
                   }
                 },
                 {
-                  "key": "server.address",
+                  "key": "krateo.audit.preview",
                   "value": {
-                    "stringValue": "idp.example.com"
+                    "boolValue": false
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.api_group",
+                  "value": {
+                    "stringValue": "example.org"
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.api_version",
+                  "value": {
+                    "stringValue": "v1"
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.resource",
+                  "value": {
+                    "stringValue": "examples"
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.name",
+                  "value": {
+                    "stringValue": "example-object"
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.scope",
+                  "value": {
+                    "stringValue": "cluster"
                   }
                 },
                 {

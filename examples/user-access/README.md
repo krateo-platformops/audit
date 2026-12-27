@@ -20,9 +20,9 @@ go run ./cmd/auditschema check -writer action < examples/user-access/pair.json
 
 | File | What it shows |
 |---|---|
-| `pair.json` | `user.deactivate`: an `intent` (no outcome) and its `result` (success), one request id |
-| `refusal.json` | a refusal is one record: `result`, `denied`, a reason, and no person (refused before the person was looked up) |
-| `own-access.json` | a person asked for a change of their own access: `denied` with `own_access`, the one record of these actions whose `affected_user.name` may equal `user.name` |
+| `pair.json` | `user.deactivate`: an `intent` (no outcome) and its `result` (success), one request id; the target is a Kubernetes object, here a made-up cluster-scoped one |
+| `refusal.json` | a refusal is one record: `result`, `denied`, a reason, and no person (refused before the person was looked up); the target is an external endpoint, `server.address` |
+| `own-access.json` | a person asked for a change of their own access: `denied` with `own_access`, the one record of these actions whose `affected_user.name` may equal `user.name`; the target is an object, as in `pair.json` |
 | `read-refused.json` | `user.read`: a refused read of the list of people, one record that names nobody |
 
 The scope name, `service.name` and the identifiers are placeholders. The test

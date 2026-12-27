@@ -1844,6 +1844,8 @@ A record that uses none of them is as in v0.36.0, byte for byte.
   `Emit` marks the record
   `affected_user_uid`. With any other reason or outcome that mark makes `krateo.audit.incomplete` `bad-format`, and
   the id is `missing`.
+- **The target** is a Kubernetes object or an external endpoint (`ServerAddress`), never both. An action may name a
+  cluster-scoped object: set `Preview` to `audit.PreviewFalse` and `ObjectScope` to `cluster`.
 - **The person is the actor** only on a record with the outcome `denied` and the reason `own_access`. On every other
   record of these actions `Check` reports `affected-user-is-actor`.
 

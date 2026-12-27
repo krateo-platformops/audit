@@ -343,6 +343,9 @@ func readRec(reason string) []attribute.KeyValue {
 
 func TestUserRead_ARefusedReadConforms(t *testing.T) {
 	for _, r := range ReasonsBeforePersonLookup() {
+		if v, _ := valOf(readRec(r), KeyVerb); v.AsString() != "get" {
+			t.Fatalf("the verb of a refused read is %q, want get", v.AsString())
+		}
 		for name, rec := range map[string][]attribute.KeyValue{"a person": readRec(r), "the list": without(readRec(r), KeyAffectedUserUID)} {
 			if got := Check(WriterAction, rec); len(got) != 0 {
 				t.Errorf("%s refused with %s: %v", name, r, got)
@@ -420,5 +423,70 @@ func TestUserRead_NamesNobodyAndTheIDIsAUUID(t *testing.T) {
 		if v := Check(WriterAction, got); len(v) != 0 {
 			t.Errorf("Emit with the id %q: %v", uid, v)
 		}
+	}
+}
+
+// onObjectTarget is rec with a made-up cluster-scoped object as its target,
+// instead of the external endpoint.
+func onObjectTarget(rec []attribute.KeyValue) []attribute.KeyValue {
+	return with(without(rec, KeyServerAddress), attribute.String(KeyObjectAPIGroup, "example.org"),
+		attribute.String(KeyObjectAPIVersion, "v1"), attribute.String(KeyObjectResource, "examples"),
+		attribute.String(KeyObjectName, "example-object"), attribute.Bool(KeyPreview, false))
+}
+
+// A record of the two actions names an object or an external
+// endpoint: each conforms, both together and neither are a finding.
+func TestUserAccess_TheTargetIsAnObjectOrAnEndpoint(t *testing.T) {
+	for _, a := range UserAccessActions() {
+		for name, rec := range map[string][]attribute.KeyValue{
+			"intent":  accessRec(a, RecordPhaseIntent, ""),
+			"success": accessRec(a, RecordPhaseResult, OutcomeSuccess),
+			"failure": accessRec(a, RecordPhaseResult, OutcomeFailure),
+			"unknown": accessRec(a, RecordPhaseResult, OutcomeUnknown),
+			"refused": accessRefused(a, DenialReasonLastAdministrator),
+		} {
+			object := onObjectTarget(rec)
+			for _, tc := range []struct {
+				name string
+				rec  []attribute.KeyValue
+				want []Violation
+			}{
+				{"the endpoint", rec, nil},
+				{"the object", object, nil},
+				{"the object, its scope said", with(object, attribute.String(KeyObjectScope, "cluster")), nil},
+				{"both", with(object, attribute.String(KeyServerAddress, "idp.example.com")), []Violation{vio(RuleTarget, ReasonTwoTargets)}},
+				{"the object, created", with(object, attribute.String(KeyVerb, "create")), nil},
+				{"the object, patched", with(object, attribute.String(KeyVerb, "patch")), nil},
+				{"the endpoint, create", with(rec, attribute.String(KeyVerb, "create")), nil},
+				{"the endpoint, patch", with(rec, attribute.String(KeyVerb, "patch")), nil},
+				{"neither", without(rec, KeyServerAddress), []Violation{vio(RuleTarget, ReasonMissing)}},
+				{"the object, preview not said", without(object, KeyPreview), []Violation{vio(KeyPreview, ReasonMissing)}},
+			} {
+				if got := Check(WriterAction, tc.rec); !slicesEqualViolations(got, tc.want) {
+					t.Errorf("%s, %s, %s: %v, want %v", a, name, tc.name, got, tc.want)
+				}
+			}
+		}
+	}
+}
+
+// Emit writes preview=false as said, with no mark; not said, it marks it.
+func TestUserAccess_EmitOnTheObject(t *testing.T) {
+	ev := Event{Action: ActionUserDeactivate, Verb: "patch", UserName: "alice", ActorClass: ClassHuman,
+		Group: "example.org", Version: "v1", Resource: "examples", ObjectName: "example-object", ObjectScope: "cluster", Preview: PreviewFalse,
+		RecordPhase: RecordPhaseResult, Outcome: OutcomeSuccess, RequestID: exampleReqID, AffectedUser: "bob", AffectedUserUID: exampleUID}
+	got := emitAccess(t, WriterAction, ev)
+	if v, ok := valOf(got, KeyPreview); !ok || v.AsBool() {
+		t.Errorf("preview is %v, there %v; want false", v, ok)
+	}
+	if _, ok := valOf(got, KeyIncomplete); ok {
+		t.Errorf("a complete record is marked: %v", got)
+	}
+	if v := Check(WriterAction, got); len(v) != 0 {
+		t.Errorf("the object, preview=false: %v", v)
+	}
+	ev.Preview = PreviewUnknown
+	if v := Check(WriterAction, emitAccess(t, WriterAction, ev)); !slicesEqualViolations(v, []Violation{vio(KeyPreview, ReasonIncomplete)}) {
+		t.Errorf("the object, preview not said: %v", v)
 	}
 }
