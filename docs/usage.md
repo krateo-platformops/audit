@@ -1653,7 +1653,8 @@ returns the number of records and bytes that wait or are being sent, and `Since`
 nothing waits. An HTTP answer with the status 408, 429, 502, 503 or 504 is repeated whatever its body says.
 
 `Queue.NotSent()` is the number counted, and the metric `krateo.audit.queue.not_sent` counts the
-same by `reason` (`queue_full`, `refused`, `too_large` or `shutdown`, and nothing else).
+same by `reason` (`queue_full`, `refused`, `too_large` or `shutdown`, and nothing else). It starts at
+0 for each reason.
 `WithQueueGapReporter` is called, with no lock held, once there is room again, with a `Gap` (the
 number, the time of the first and of the last record, the reason, the writer): pass it to
 `Emit(ctx, audit.GapEvent(gap))` of the writer that uses the queue. The record, action `audit.gap`,

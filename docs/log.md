@@ -33,6 +33,7 @@ timestamp: 2026-12-27T00:00:00Z
   - **A marker that holds on some records only.** `Requirement.MarkableWhen` (`markable_when` in the schema) is the
     condition a writer may name a key's marker under; anywhere else the marker makes `krateo.audit.incomplete`
     `bad-format` and excuses nothing. A membership change of the action writer is judged as before.
+  - **The counter `krateo.audit.queue.not_sent` starts at 0 for each reason.**
   - **Order of the update.** An older `auditschema` or `Check` reports the new actions, reasons and marker as findings;
     update the reader's library before the writer uses them. Nothing drops such a record.
 - **2026-12-26**: v0.36.0. Additive: a record that uses none of it is as in v0.35.0, byte for byte.
