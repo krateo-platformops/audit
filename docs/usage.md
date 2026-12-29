@@ -1658,6 +1658,8 @@ same by `reason` (`queue_full`, `refused`, `too_large` or `shutdown`, and nothin
 `WithQueueMeterProvider`: what is counted before the global provider is set is in `Queue.NotSent()` and not
 in the metric. If records are counted before the first export, the first exported value is that number, so a
 rule should count a new series as an increase.
+The numbers for `refused`, `too_large` and `shutdown` can include records the receiver stored without its
+answer arriving; `queue_full` counts only records that never entered the queue.
 `WithQueueGapReporter` is called, with no lock held, once there is room again, with a `Gap` (the
 number, the time of the first and of the last record, the reason, the writer): pass it to
 `Emit(ctx, audit.GapEvent(gap))` of the writer that uses the queue. The record, action `audit.gap`,
@@ -1827,13 +1829,29 @@ A record that uses none of them is as in v0.36.0, byte for byte.
 
 - **Two records per change, or one refusal**, as for a group action: an `intent` with no outcome before the change, a
   `result` with the outcome after it, both with one `audit.NewRequestID()`. A refusal is one `result`, `denied`, with
-  a reason and no intent.
+  a reason and no intent. The reason is required: `Check` reports a refusal without one as `missing`, on `user.read` too.
 - **The person.** `Event.AffectedUserUID` is the identity provider's unchanging id, never a name or a mail address. It
   is required. `Event.AffectedUser` is the platform name. Leave it empty when no platform name exists yet or it could
   not be found out: `Emit` then marks the record `affected_user_name`, and `Check` answers `incomplete` for the key.
 - **Refused before the person was looked up** (`not_administrator`, `human_required`, `group_names_not_full`,
-  `step_up_required`, `origin_not_allowed`, `subject_not_a_person`: `audit.ReasonsBeforePersonLookup()`): the id and the
-  name are optional, and nothing marks their absence.
+  `step_up_required`, `origin_not_allowed`, `subject_not_a_person`: `audit.ReasonsBeforePersonLookup()`): the id is
+  optional and always a UUID (`audit.ValidUUID`), the name is never written, and nothing marks their absence.
+- **What such a refusal, and `user.read`, may carry.** What the Event says of the person can only come from the request
+  there, so the record has the keys of `audit.EarlyRefusalKeys()` and no other: the time, the action, the verb, the phase,
+  the outcome, the reason, the request id, the trace, the person who asks, the source address (IP addresses only), and the
+  target. The target is `ServerAddress`, or an object by `Group`, `Version`, `Resource`, `Preview` and `ObjectScope`; its
+  name only when it is a UUID (never on `user.read`), its uid only when it is a UUID. Group (it has a dot), version and resource are written only in the form Kubernetes
+  gives them, and one word can still pass as a resource: all three are fixed values in the program, never something from
+  the request. So is `ServerAddress`: one word passes as a host, and `first.last` passes as a host and as a group. `Emit` leaves every other key or value out and marks the record `refused_value`
+  (`audit.MarkerRefusedValue`) when the value could name a person; that means left out, not wrong, and `Check` accepts the
+  record. The User-Agent, the HTTP method, `session.id`, a number, a yes or no, a time and a value of a list go without a mark. On a record written another way `Check` reports it as
+  `not-on-early-refusal`. The LogRecord body is built from the record: `Event.Message` is not used, and nothing marks that.
+  The rule goes by the action, whichever writer the Emitter declares, or none. The two actions
+  are written in full in three cases only: the outcome is `success`, `failure` or `unknown`, with no reason or one of
+  `audit.UserAccessReasons()`; the outcome is `denied`, with one of them; or the record is an intent, with no outcome and
+  no reason. Everything else is written in the short form: an outcome in another spelling, none, or another reason. Use the
+  library's constants for the outcome. A refusal written as `failure` with no reason cannot be told from a change that was
+  tried: write `audit.OutcomeDenied` and the reason.
 - **The reasons of these two actions** (`audit.UserAccessReasons()`), `unexpected` on any other action:
 
 | reason | meaning |
@@ -1856,9 +1874,8 @@ A record that uses none of them is as in v0.36.0, byte for byte.
 - **A refused read (`user.read`).** Only a refused read of a person or of the list of people is recorded; a successful
   one is not, on purpose. The record is one `result`, outcome `denied`, with `not_administrator`,
   `subject_not_a_person`, `human_required`, `step_up_required`, `origin_not_allowed` or `group_names_not_full`. For one
-  person set `Event.AffectedUserUID` when known, and never `Event.AffectedUser`: `Check` reports a name as
-  `unexpected`. The id can come from the request, so only a UUID (`audit.ValidUUID`) is written: `Emit` leaves any other
-  value out. A listing names nobody, and nothing marks that. Write every refusal, with the same limit as for
+  person set `Event.AffectedUserUID` when known, always a UUID. The record carries what is listed above and nothing else:
+  no name, no request URI, no name of an object. A listing names nobody, and nothing marks that. Write every refusal, with the same limit as for
   `group.read` and the same log line after it: no key of the record says how many were left out.
 
 Example: `Event{Action: audit.ActionUserDeactivate, RecordPhase: audit.RecordPhaseResult, Outcome: audit.OutcomeDenied, DenialReason: audit.DenialReasonStateConflict, AffectedUser: "example-user"}`.

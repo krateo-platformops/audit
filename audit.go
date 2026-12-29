@@ -114,7 +114,9 @@ type Link struct {
 // Never put identity in Message either: the affected user goes in AffectedUser.
 type Event struct {
 	// Message is the LogRecord body. A strict writer's Emit (StrictEmit, v0.19.0:
-	// pam) ignores it and builds the body from the record.
+	// pam) ignores it and builds the body from the record, and so does every
+	// writer's on user.read and on a user.deactivate or user.reactivate refused
+	// before the person was looked up (v0.37.0).
 	Message string
 
 	// The actor: who performs the action. When UserName is empty and the
@@ -162,8 +164,10 @@ type Event struct {
 	// Required on an action writer's user.deactivate and user.reactivate
 	// (v0.37.0), except on a refusal before the person was looked up; empty with
 	// the denial reason state_conflict or protection_unknown (the account is
-	// gone, or could not be read) marks the record affected_user_uid. Optional on user.read (v0.37.0), where only a UUID is
-	// written and AffectedUser stays empty.
+	// gone, or could not be read) marks the record affected_user_uid. On such an
+	// early refusal and on user.read (v0.37.0) it is optional and only a UUID is
+	// written; AffectedUser stays empty there. Emit leaves any other value out
+	// and marks the record refused_value.
 	AffectedUserUID string
 	// GroupMemberCount is the number of people in a group when it is deleted
 	// -> krateo.audit.group.member_count (v0.25.0), on both group.delete
@@ -1022,6 +1026,8 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// The id of a change is the library's (v0.25.0), never the client's.
 		ev.RequestID = NewRequestID()
 	}
+	// A refusal made before anybody was looked up (v0.37.0), whichever writer is declared, or none.
+	early := fromRequest(ev.Action, ev.RecordPhase, ev.Outcome, ev.DenialReason)
 	now := clock()
 	timeErr, write := timeError(e.writer, ev.TimeSource, ev.Time, now)
 	if !write {
@@ -1107,6 +1113,13 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		attrs = append(attrs, attribute.Bool(KeyDryRun, dry))
 	}
 	attrs = withLegacyKeysFor(e.writer, attrs)
+	requestTextLeftOut := false
+	if early {
+		// Only the keys of EarlyRefusalKeys: what is added to the record above needs no thought here.
+		attrs, requestTextLeftOut = earlyRefusalAttributes(ev.Action, attrs)
+		// an id that is no printable text never became an attribute
+		requestTextLeftOut = requestTextLeftOut || ev.AffectedUserUID != "" && !ValidUUID(ev.AffectedUserUID)
+	}
 	// Every value has a size limit (v0.33.0): ONE rule over every key, so that a key added later
 	// is limited too. A value that was cut, or an entry that was left out, is marked.
 	var leftOutBytes int
@@ -1138,7 +1151,7 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	// a marker of a cut stays only for a key the record still has
 	cutMarkers := markersOfKeys(cutByKey, attrs, extraMarkers)
 	body := ev.Message
-	if StrictEmit(e.writer) {
+	if StrictEmit(e.writer) || early {
 		body = strictBody(e.writer, attrs)
 	}
 	if !utf8.ValidString(body) {
@@ -1187,6 +1200,10 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 			markers = insertMarker(markers, m)
 		}
 	}
+	if requestTextLeftOut {
+		// A refusal before anybody was looked up (v0.37.0): a value that can only come from the request was left out.
+		markers = insertMarker(markers, MarkerRefusedValue)
+	}
 	if accessLeftOut && (e.writer == "" || MarkerAllowed(MarkerAccessListEntry, e.writer)) {
 		markers = insertMarker(markers, MarkerAccessListEntry)
 	}
@@ -1227,7 +1244,7 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		// named, never filled with the person who invited them.
 		markers = insertMarker(markers, "acted_by_name")
 	}
-	if e.writer != WriterPAM && ev.hasPAMFields(e.writer) {
+	if e.writer != WriterPAM && ev.hasPAMFields(e.writer) && !(early && e.writer == WriterAction) {
 		// pam fields, but not the pam writer's rules: nothing withheld the v0.3
 		// keys and no gap of pam's own was marked. Say so.
 		markers = insertMarker(markers, MarkerWriter)
@@ -1447,8 +1464,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 			attrs = append(attrs, attribute.Int64(KeyRepeatedLastTime, r.Last.UnixNano()))
 		}
 	}
-	if ValidPrintableText(ev.AffectedUserUID) && (ev.Action != ActionUserRead || ValidUUID(ev.AffectedUserUID)) {
-		// The id of a refused read (v0.37.0) can come from the request: only a UUID is written.
+	if ValidPrintableText(ev.AffectedUserUID) {
 		add(KeyAffectedUserUID, ev.AffectedUserUID)
 	}
 	if ev.GroupMemberCount != nil && *ev.GroupMemberCount >= 0 {
@@ -1819,7 +1835,9 @@ func hostPort(addr string) string {
 }
 
 // MarkerRefusedValue is the standalone marker of a strict writer's record
-// whose Emit refused a value (v0.19.0) for a key with no marker of its own.
+// whose Emit refused a value (v0.19.0) for a key with no marker of its own, and
+// of a refusal made before the person was looked up (v0.37.0) whose Event gave a
+// value such a record does not carry (EarlyRefusalKeys): left out, not wrong.
 const MarkerRefusedValue = "refused_value"
 
 // strictAttributes is attrs without the keys a strict writer omits, by this

@@ -1,6 +1,13 @@
 package audit
 
 import (
+	"net/netip"
+	"regexp"
+	"slices"
+	"strings"
+
+	"go.opentelemetry.io/otel/attribute"
+
 	"github.com/krateo-platformops/audit/internal/record"
 )
 
@@ -19,8 +26,11 @@ const (
 	// record is outcome denied and phase result. For one person it carries
 	// krateo.audit.affected_user.uid when it is known, never a name; a listing
 	// names nobody, and nothing marks that. The id can come from the request, so
-	// it is written only when it is a UUID (ValidUUID): Emit leaves any other
-	// value out.
+	// it is written only when it is a UUID (ValidUUID). The record
+	// carries the keys of EarlyRefusalKeys and no other. Emit leaves any other
+	// key or value out, marks the record MarkerRefusedValue when it could name a
+	// person, and builds the
+	// LogRecord body from the record: Event.Message is not used.
 	ActionUserRead = "user.read"
 )
 
@@ -62,8 +72,10 @@ var reasonsBeforePersonLookup = append(append([]string(nil), reasonsExcusingGrou
 
 // ReasonsBeforePersonLookup returns the six denial reasons of a refusal made
 // before the person was looked up (v0.37.0). On user.deactivate and
-// user.reactivate krateo.audit.affected_user.uid and .name are then optional,
-// and nothing marks their absence. They are also the reasons of user.read.
+// user.reactivate krateo.audit.affected_user.uid is then optional and always a
+// UUID, krateo.audit.affected_user.name is never written, and nothing marks
+// their absence; the record carries the keys of EarlyRefusalKeys and no other,
+// as on user.read. They are also the reasons of user.read.
 // subject_not_a_person is not one of a group action's.
 func ReasonsBeforePersonLookup() []string {
 	return append([]string(nil), reasonsBeforePersonLookup...)
@@ -82,9 +94,10 @@ func GroupOnlyReasons() []string { return append([]string(nil), groupOnlyReasons
 func userAccessAction(present *record.Record) bool { return actionIs(present, userAccessActions...) }
 
 // userAccessPerson is the condition user_access_person: the record is of one of
-// the two actions, and not of a refusal made before the person was looked up.
+// the two actions, and not of a refusal made before the person was looked up
+// (person_from_request).
 func userAccessPerson(present *record.Record) bool {
-	return userAccessAction(present) && !containsStr(reasonsBeforePersonLookup, strOf(present, KeyDenialReason))
+	return userAccessAction(present) && !personFromRequest(present)
 }
 
 // userAccessReasonMismatch is the condition user_access_reason_mismatch.
@@ -100,10 +113,187 @@ func userAccessReasonMismatch(present *record.Record) bool {
 	return (read || change) && containsStr(groupOnlyReasons, reason)
 }
 
-// userReadUIDMalformed is the condition user_read_uid_malformed.
-func userReadUIDMalformed(present *record.Record) bool {
-	uid := strOf(present, KeyAffectedUserUID)
-	return actionIs(present, ActionUserRead) && uid != "" && !ValidUUID(uid)
+// fromRequest reports whether a record of this action, phase, outcome and denial
+// reason is written in the short form (EarlyRefusalKeys), because what it says of
+// the person can only come from the request: every user.read, and a
+// user.deactivate or user.reactivate unless the record shows that the person was
+// looked up.
+func fromRequest(action, phase, outcome, reason string) bool {
+	if action == ActionUserRead {
+		return true
+	}
+	return containsStr(userAccessActions, action) &&
+		!lookedUp(phase, outcome, reason)
+}
+
+// lookedUp names the only records of user.deactivate and user.reactivate that
+// are written in full: a change that was tried (no reason, or one of
+// UserAccessReasons), a refusal with one of UserAccessReasons, and an intent,
+// which has no outcome and no reason. Anything else, an outcome in another
+// spelling included, is taken as made before anybody was looked up.
+func lookedUp(phase, outcome, reason string) bool {
+	switch outcome {
+	case OutcomeSuccess, OutcomeFailure, OutcomeUnknown:
+		return reason == "" || containsStr(userAccessReasons, reason)
+	case OutcomeDenied:
+		return containsStr(userAccessReasons, reason)
+	case "":
+		return reason == "" && phase == RecordPhaseIntent
+	}
+	return false
+}
+
+// personFromRequest is the condition person_from_request.
+func personFromRequest(present *record.Record) bool {
+	return fromRequest(strOf(present, KeyAction), strOf(present, KeyRecordPhase), strOf(present, KeyOutcome), strOf(present, KeyDenialReason))
+}
+
+// earlyRefusalKeys are the only keys of a record on which person_from_request
+// holds, whatever its writer: set by the program itself, established about the
+// person who asks, or of a form that no name, address or search text has
+// (earlyRefusalForms). A key that is not here is left out by Emit and reported
+// by Check, a key added to the schema later included.
+var earlyRefusalKeys = []string{
+	KeyEventName, KeySchemaVersion, KeyAction, KeyVerb, KeyRecordPhase, KeyOutcome, KeyDenialReason, KeyRequestID, KeyDryRun,
+	KeyUserName, KeyUserRoles, KeyUserRolesCount, KeyActorClass, KeyOnBehalfOf, KeyDelegation,
+	KeyImpersonatedUser, KeyImpersonatedRoles, KeyImpersonatedRolesCount,
+	KeySourceIPs, KeyClientAddress, KeyRequestReceivedTime, KeyNoTraceContext,
+	KeyServerAddress, KeyObjectAPIGroup, KeyObjectAPIVersion, KeyObjectResource, KeyObjectScope, KeyPreview, KeyObjectName, KeyObjectUID,
+	KeyAffectedUserUID, KeyIncomplete, KeyLeftOutBytes,
+	KeyLegacyOutcome, KeyLegacyEndUserID, KeyLegacyResourceGroup, KeyLegacyResourceVersion, KeyLegacyResourceResource, KeyLegacyResourceName, KeyLegacyObjectUID,
+}
+
+// EarlyRefusalKeys returns the only keys of a record of user.read, and of
+// user.deactivate and user.reactivate refused before the person was looked up
+// (v0.37.0, the condition person_from_request). Emit leaves every other key out,
+// whichever writer is declared, or none, and marks the record MarkerRefusedValue
+// when the value could name a person: the User-Agent, the HTTP method, session.id, a number,
+// a yes or no, a time and a value of a list go without a mark. Check reports any of them
+// as ReasonNotOnEarlyRefusal.
+func EarlyRefusalKeys() []string { return append([]string(nil), earlyRefusalKeys...) }
+
+// The forms of the object's type on such a record, as Kubernetes has them. A
+// group has a dot; the core group is written by no key at all.
+const (
+	EarlyRefusalGroupPattern    = `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?){1,8}`
+	EarlyRefusalVersionPattern  = `v[0-9]{1,4}((alpha|beta)[0-9]{1,4})?`
+	EarlyRefusalResourcePattern = `[a-z][a-z0-9-]{0,62}`
+)
+
+var (
+	earlyGroupRe    = regexp.MustCompile("^" + EarlyRefusalGroupPattern + "$")
+	earlyVersionRe  = regexp.MustCompile("^" + EarlyRefusalVersionPattern + "$")
+	earlyResourceRe = regexp.MustCompile("^" + EarlyRefusalResourcePattern + "$")
+)
+
+// earlyRefusalForms are the keys of earlyRefusalKeys whose value has to have a
+// form: read says whether the action is user.read, which names no object.
+var earlyRefusalForms = map[string]func(value string, read bool) bool{
+	KeyAffectedUserUID:        func(v string, _ bool) bool { return ValidUUID(v) },
+	KeyObjectUID:              func(v string, _ bool) bool { return ValidUUID(v) },
+	KeyLegacyObjectUID:        func(v string, _ bool) bool { return ValidUUID(v) },
+	KeyObjectName:             func(v string, read bool) bool { return !read && ValidUUID(v) },
+	KeyLegacyResourceName:     func(v string, read bool) bool { return !read && ValidUUID(v) },
+	KeyObjectAPIGroup:         func(v string, _ bool) bool { return earlyGroupRe.MatchString(v) },
+	KeyLegacyResourceGroup:    func(v string, _ bool) bool { return earlyGroupRe.MatchString(v) },
+	KeyObjectAPIVersion:       func(v string, _ bool) bool { return earlyVersionRe.MatchString(v) },
+	KeyLegacyResourceVersion:  func(v string, _ bool) bool { return earlyVersionRe.MatchString(v) },
+	KeyObjectResource:         func(v string, _ bool) bool { return earlyResourceRe.MatchString(v) },
+	KeyLegacyResourceResource: func(v string, _ bool) bool { return earlyResourceRe.MatchString(v) },
+}
+
+// isAddress reports whether s is an IP address, with or without a port, and
+// nothing else (no zone, which can be any text).
+func isAddress(s string) bool {
+	if a, err := netip.ParseAddr(s); err == nil {
+		return a.Zone() == ""
+	}
+	a, err := netip.ParseAddrPort(s)
+	return err == nil && a.Addr().Zone() == ""
+}
+
+// onEarlyRefusal reports whether a record on which person_from_request holds
+// may carry the key with this value.
+func onEarlyRefusal(k string, v attribute.Value, read bool) bool {
+	if !containsStr(earlyRefusalKeys, k) {
+		return false
+	}
+	if k == KeySourceIPs {
+		return hasType(TypeStringSlice, v) && !slices.ContainsFunc(stringList(v), func(s string) bool { return !isAddress(s) })
+	}
+	form := earlyRefusalForms[k]
+	return form == nil || v.Type() == attribute.STRING && form(v.AsString(), read)
+}
+
+// actorKeys are the keys of earlyRefusalKeys about the person who asks: written
+// as on any other record.
+var actorKeys = []string{KeyUserName, KeyUserRoles, KeyUserRolesCount, KeyActorClass, KeyOnBehalfOf, KeyDelegation,
+	KeyImpersonatedUser, KeyImpersonatedRoles, KeyImpersonatedRolesCount, KeyLegacyEndUserID}
+
+// ofItsList reports whether the value is one of the key's own list or of its
+// format: the verb, the phase, the outcome, the reason (one of the action
+// writer's) and the request id of such a record are no free text. Emit alone
+// asks: Check reports such a value as bad-enum or bad-format on any record.
+func ofItsList(k string, v attribute.Value) bool {
+	switch k {
+	case KeyRecordPhase:
+		return v.AsString() == RecordPhaseIntent || v.AsString() == RecordPhaseResult
+	case KeyDenialReason:
+		return containsStr(schemaKeys[schemaIndex[KeyDenialReason]].Writers[WriterAction].Values, v.AsString())
+	}
+	if containsStr(actorKeys, k) {
+		return true
+	}
+	_, bad := checkValue(&schemaKeys[schemaIndex[k]], Requirement{}, v)
+	return !bad
+}
+
+// leftOutSilently reports whether a key that is not one of earlyRefusalKeys is
+// left out with no mark: what a program sets on every record (the User-Agent,
+// the HTTP method and session.id, which a client can set to a text), and a key whose values cannot name a person (a number, a yes
+// or no, a time, a value of a list). Everything else is marked.
+func leftOutSilently(k string) bool {
+	i, ok := schemaIndex[k]
+	if !ok || containsStr(earlyRefusalKeys, k) {
+		return false
+	}
+	spec := &schemaKeys[i]
+	return k == KeyUserAgent || k == KeySessionID || k == KeyHTTPMethodOriginal || spec.Type == TypeInt || spec.Type == TypeBool || len(spec.Values) > 0 ||
+		spec.Format == FormatRFC3339 || spec.Format == FormatRFC3339UTC
+}
+
+// earlyRefusalAttributes is attrs with only what such a record carries, and
+// whether something that is to be marked was left out. Of the source addresses only the entries that
+// are no address go.
+func earlyRefusalAttributes(action string, attrs []attribute.KeyValue) ([]attribute.KeyValue, bool) {
+	var kept []attribute.KeyValue
+	leftOut := false
+	for _, kv := range attrs {
+		if onEarlyRefusal(string(kv.Key), kv.Value, action == ActionUserRead) && ofItsList(string(kv.Key), kv.Value) {
+			kept = append(kept, kv)
+			continue
+		}
+		leftOut = leftOut || !leftOutSilently(string(kv.Key))
+		if kv.Key == KeySourceIPs && hasType(TypeStringSlice, kv.Value) {
+			if l := slices.DeleteFunc(slices.Clone(stringList(kv.Value)), func(s string) bool { return !isAddress(s) }); len(l) > 0 {
+				kept = append(kept, attribute.StringSlice(KeySourceIPs, l))
+			}
+		}
+	}
+	return kept, leftOut
+}
+
+// refusedValueOutOfPlace reports whether the krateo.audit.incomplete value v
+// lists MarkerRefusedValue on a record that is neither a strict writer's nor
+// one on which person_from_request holds.
+func refusedValueOutOfPlace(w Writer, v attribute.Value, attrs []attribute.KeyValue) bool {
+	return !StrictEmit(w) && v.Type() == attribute.STRING && containsStr(strings.Split(v.AsString(), ","), MarkerRefusedValue) && !Holds(CondPersonFromRequest, attrs)
+}
+
+// accessRefusal is the condition access_refused: a refusal of one of the three
+// actions, which says why.
+func accessRefusal(present *record.Record) bool {
+	return (userAccessAction(present) || actionIs(present, ActionUserRead)) && strOf(present, KeyOutcome) == OutcomeDenied
 }
 
 // ownAccessRefused reports whether the record is of a change of the actor's own
@@ -126,6 +316,7 @@ func markableHere(r Requirement, present *record.Record) bool {
 
 // dropMarkersOutOfPlace takes out of marked every marker writer w may not name
 // on this record, so that it excuses nothing, and reports whether there was one.
+// MarkerRefusedValue excuses nothing anywhere: refusedValueOutOfPlace has its rule.
 func dropMarkersOutOfPlace(marked map[string]bool, w Writer, present *record.Record) bool {
 	found := false
 	for m := range marked {

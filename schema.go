@@ -282,6 +282,8 @@ func Markers() []string { return slices.Clone(schemaMarkers) }
 // MarkerAllowed reports whether a record of writer w may list marker m in
 // krateo.audit.incomplete: every marker may be listed, except one the schema
 // restricts to some writers (v0.19.0: the markers of pam's own keys).
+// MarkerRefusedValue is allowed to every writer (v0.37.0), but outside a strict
+// writer only on some records: Check reports it on any other (person_from_request).
 func MarkerAllowed(m string, w Writer) bool {
 	ws, restricted := schemaMarkerWriters[m]
 	return !restricted || slices.Contains(ws, w)

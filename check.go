@@ -52,6 +52,10 @@ const (
 	// the condition it is never written under (KeySpec.NotWhen) holds, e.g.
 	// http.response.status_code on a denied record.
 	ReasonUnexpected Reason = "unexpected"
+	// ReasonNotOnEarlyRefusal: a key, or a value of a form, that a record of
+	// user.read, or of a user.deactivate or user.reactivate refused before the
+	// person was looked up, does not carry (v0.37.0, EarlyRefusalKeys).
+	ReasonNotOnEarlyRefusal Reason = "not-on-early-refusal"
 	// ReasonNotForAction: a key whose values depend on the record's
 	// krateo.action (Requirement.ActionValues) is written on a record whose
 	// action declares no set for it, or that carries no krateo.action.
@@ -166,7 +170,7 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 		}
 		if r, bad := checkValue(spec, spec.Writers[w], kv.Value); bad {
 			out = append(out, Violation{Key: k, Reason: r})
-		} else if k == KeyIncomplete && markerNotAllowed(w, kv.Value) {
+		} else if k == KeyIncomplete && (markerNotAllowed(w, kv.Value) || refusedValueOutOfPlace(w, kv.Value, attrs)) {
 			// A marker this writer cannot raise makes the list itself bad
 			// (v0.19.0: the markers of pam's own keys on any other writer's
 			// record), reported where the list's own format is.
@@ -237,6 +241,16 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 		spec := &schemaKeys[i]
 		if _, here := present[spec.Name]; here && (unexpected(spec, view) || unexpectedFor(spec.Writers[w], view)) {
 			out = append(out, Violation{Key: spec.Name, Reason: ReasonUnexpected})
+		}
+	}
+	if personFromRequest(view) {
+		// Only the keys and forms of an early refusal (v0.37.0), on any writer.
+		read := actionIs(view, ActionUserRead)
+		for i := range schemaKeys {
+			k := schemaKeys[i].Name
+			if v, here := present[k]; here && !onEarlyRefusal(k, v, read) && !slices.ContainsFunc(out, func(o Violation) bool { return o.Key == k }) {
+				out = append(out, Violation{Key: k, Reason: ReasonNotOnEarlyRefusal})
+			}
 		}
 	}
 	if credentialTarget(present) {
@@ -568,8 +582,6 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return ok, true
 	case CondPersonKnown:
 		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave) && !excusesPerson(present), true
-	case CondUserAccessAction:
-		return userAccessAction(present), true
 	case CondUserAccessPerson:
 		return userAccessPerson(present), true
 	case CondUserAccessUIDUnknown:
@@ -578,10 +590,10 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return userAccessReasonMismatch(present), true
 	case CondPhaseAction:
 		return actionIs(present, groupActions...) || userAccessAction(present) || actionIs(present, ActionUserRead), true
-	case CondUserRead:
-		return actionIs(present, ActionUserRead), true
-	case CondUserReadUIDMalformed:
-		return userReadUIDMalformed(present), true
+	case CondPersonFromRequest:
+		return personFromRequest(present), true
+	case CondAccessRefused:
+		return accessRefusal(present), true
 	case CondAffectedUIDAction:
 		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave, ActionUserRead) || userAccessAction(present), true
 	case CondAffectedUIDExpected:

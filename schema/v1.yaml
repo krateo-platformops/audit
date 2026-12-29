@@ -343,11 +343,6 @@ conditions:
       (an intent has no outcome): the record is not a refusal, so the number
       of people in the group is known.
   # v0.37.0: ending and restoring a person's access.
-  - id: user_access_action
-    go: CondUserAccessAction
-    description: >-
-      krateo.action is user.deactivate or user.reactivate: the record is of a
-      person's access being ended or restored.
   - id: user_access_person
     go: CondUserAccessPerson
     description: >-
@@ -372,17 +367,49 @@ conditions:
       or it is subject_not_a_person and the action is not one of those two or
       user.read, or it is one of group_protected, group_declared, group_in_use,
       group_too_large and group_changed and the action is one of those three.
-  - id: user_read
-    go: CondUserRead
+  - id: person_from_request
+    go: CondPersonFromRequest
     description: >-
-      krateo.action is user.read: the record is of a refused read of a person
-      or of the list of people.
-  - id: user_read_uid_malformed
-    go: CondUserReadUIDMalformed
+      Nobody was looked up, so what is said of the person can only come from the
+      request: krateo.action is user.read, or it is user.deactivate or
+      user.reactivate and the record does not show that the person was looked
+      up. It shows it in three cases only: krateo.audit.outcome is success,
+      failure or unknown, with no krateo.audit.denial_reason or one of the two
+      actions' own; the outcome is denied, with one of their own; or the record
+      is an intent with no outcome and no reason. So the six refusals made
+      before the person was looked up are meant (not_administrator,
+      human_required, group_names_not_full, step_up_required,
+      origin_not_allowed, subject_not_a_person), and so are any other reason and
+      an outcome that is absent or no word of the list. On any writer such a
+      record carries the keys of a fixed list and no other
+      (audit.EarlyRefusalKeys: what the program sets itself, the person who
+      asks, the source address, the type of the target, and an id only when it
+      is a UUID). The keys are
+      `event.name`, `krateo.audit.schema_version`, `krateo.action`,
+      `krateo.audit.verb`, `krateo.audit.record_phase`, `krateo.audit.outcome`,
+      `krateo.audit.denial_reason`, `krateo.audit.request_id`,
+      `krateo.audit.dry_run`, `user.name`, `user.roles`,
+      `krateo.audit.user.roles_count`, `krateo.audit.actor_class`,
+      `krateo.audit.on_behalf_of.user.name`, `krateo.audit.delegation`,
+      `krateo.audit.impersonated_user.name`,
+      `krateo.audit.impersonated_user.roles`,
+      `krateo.audit.impersonated_user.roles_count`, `krateo.request.source_ips`,
+      `krateo.request.client_address`, `krateo.request.received_time_unix_nano`,
+      `krateo.audit.no_trace_context`, `server.address`,
+      `krateo.audit.object_ref.api_group`,
+      `krateo.audit.object_ref.api_version`, `krateo.audit.object_ref.resource`,
+      `krateo.audit.object_ref.scope`, `krateo.audit.preview`,
+      `krateo.audit.object_ref.name`, `krateo.audit.object_ref.uid`,
+      `krateo.audit.affected_user.uid`, `krateo.audit.incomplete`,
+      `krateo.audit.left_out_bytes`, `outcome`, `enduser.id`,
+      `k8s.resource.group`, `k8s.resource.version`, `k8s.resource.resource`,
+      `k8s.resource.name`, `k8s.object.uid`;
+      Check reports anything else as not-on-early-refusal.
+  - id: access_refused
+    go: CondAccessRefused
     description: >-
-      krateo.action is user.read and krateo.audit.affected_user.uid is not a
-      UUID (format uuid): the id of a refused read can come from the request, so
-      only a value of that form is written.
+      krateo.action is user.deactivate, user.reactivate or user.read and
+      krateo.audit.outcome is denied: the refusal says why.
   - id: phase_action
     go: CondPhaseAction
     description: >-
@@ -1642,12 +1669,16 @@ authorization_metadata:
 # Markers no key owns: a gap of the record as a whole.
 standalone_markers:
   - id: refused_value
-    only: [pam, identity_provider]
     description: >-
       a strict writer (v0.19.0: pam) refused a value of its own record because
       it did not fit the key's format, enum or bounds, and omitted it; the
       key's absence is the only trace of which. Raised for a value whose key
-      has no marker of its own.
+      has no marker of its own. On the record of
+      any other writer (v0.37.0) it is valid only where the condition
+      person_from_request holds, and means LEFT OUT, not wrong: the Event gave a
+      key or a value that such a record does not carry, and Emit did not write
+      it. The rest of the record is complete and Check accepts it. Anywhere else
+      krateo.audit.incomplete is bad-format.
   - id: writer
     only: [pam]
     description: >-
@@ -1753,12 +1784,20 @@ populations:
   - scope: rest-dynamic-controller/audit
     writer: controller
     historical: true
-    who: rest-dynamic-controller
+    who: rest-dynamic-controller's rows from before it moved to its module path
     note: >-
       rest-dynamic-controller's bare scope, with no module path, is a
       historical exception, kept so its rows stay selectable. Every new scope
       is the emitting module's path plus /audit
       (github.com/krateo-platformops/<module>/audit).
+  # v0.37.0.
+  - scope: github.com/krateo-platformops/rest-dynamic-controller/audit
+    writer: controller
+    who: rest-dynamic-controller's writes to the API a RestDefinition describes (rest.write), for every generated provider
+    note: >-
+      Each generated provider runs its own rest-dynamic-controller, with its own
+      ServiceName, and every one emits on this scope: select its rows by scope,
+      not by ServiceName.
   - scope: github.com/krateo-platformops/composition-dynamic-controller/audit
     writer: controller
     who: >-
@@ -2138,9 +2177,9 @@ keys:
       user.reactivate: the platform name of the person whose access is ended or
       restored. Required there, or marked affected_user_name when no platform
       name exists yet or it could not be found out; on a refusal made before
-      the person was looked up it is optional. It may equal user.name on these
-      two actions only when the outcome is denied and the reason is own_access.
-      It is never written on user.read.
+      the person was looked up it is never written (person_from_request). It
+      may equal user.name on these two actions only when the outcome is denied
+      and the reason is own_access. It is never written on user.read.
       The request writer and the controller writer (v0.33.0) write it on the
       writes of role bindings and cluster role bindings (access_binding_write)
       when the binding has exactly one recipient and it is a person (kind User,
@@ -2152,7 +2191,7 @@ keys:
     writers:
       request: {level: conditional, when: "the action is authn.session.end or authn.session.unblock and the outcome is success, or a role binding has exactly one recipient and it is a person (otherwise optional: written when known)", check: affected_user_required, only_when: affected_user_named}
       gateway: not_applicable
-      action: {level: conditional, when: "the action is user.deactivate or user.reactivate and the person was looked up (v0.37.0: required, or marked affected_user_name); otherwise optional", check: user_access_person, markable: true, markable_when: user_access_action, not_when: user_read}
+      action: {level: conditional, when: "the action is user.deactivate or user.reactivate and the person was looked up (v0.37.0: required, or marked affected_user_name); otherwise optional", check: user_access_person, markable: true, markable_when: user_access_person}
       controller: {level: conditional, when: "the action is access.mark.set, access.mark.remove (v0.30.0: required), accessrequest.expire, user.delete, membership.request or membership.withdraw (v0.34.0: required), or the object is about a user, or a role binding has exactly one recipient and it is a person (v0.33.0)", check: person_named, not_when: review_person_unexpected}
       pam: {level: conditional, when: "the action is pam.replay and the outcome is success (v0.32.0: required; on a failure written when known)", check: pam_replay_person, only_when: pam_replay_answered, format: printable_text}
       identity_provider: {level: optional, only_when: idp_account, format: printable_text}
@@ -2185,7 +2224,7 @@ keys:
       krateo.audit.affected_user.name stays optional beside it. On
       user.deactivate and user.reactivate (v0.37.0) it is required of the
       action writer in the same way, except on a refusal made before the person
-      was looked up; with krateo.audit.denial_reason state_conflict or
+      was looked up, where it is optional and always a UUID; with krateo.audit.denial_reason state_conflict or
       protection_unknown it may be absent when the account is gone or could not
       be read, and the record is then marked affected_user_uid. On user.read
       (v0.37.0) it is optional, never marked, and always a UUID; a refused read of the list of people has none. Only on
@@ -2205,7 +2244,7 @@ keys:
     writers:
       request: {level: optional, only_when: account_named}
       gateway: not_applicable
-      action: {level: conditional, when: "the action is membership.join, membership.leave, user.deactivate or user.reactivate and the person is known", check: affected_uid_expected, markable: true, markable_when: user_access_uid_unknown, only_when: affected_uid_action, not_when: user_read_uid_malformed}
+      action: {level: conditional, when: "the action is membership.join, membership.leave, user.deactivate or user.reactivate and the person is known", check: affected_uid_expected, markable: true, markable_when: user_access_uid_unknown, only_when: affected_uid_action}
       controller: {level: optional, only_when: affected_uid_allowed}
       pam: not_applicable
       identity_provider: {level: conditional, when: "an account action that succeeded: whose account it is, also when it is the actor's own", check: idp_account_succeeded, only_when: idp_account}
@@ -3080,7 +3119,7 @@ keys:
       #   request writer value; for the action writer on user.read and, for a
       #   refusal made before the person was looked up, on user.deactivate and
       #   user.reactivate.
-      action: {level: optional, not_when: user_access_reason_mismatch, values: [group_protected, group_declared, group_in_use, group_too_large, group_changed, group_names_not_full, not_administrator, human_required, step_up_required, origin_not_allowed, own_access, last_administrator, account_protected, protection_unknown, state_conflict, subject_not_a_person]}
+      action: {level: conditional, when: "the action is user.deactivate, user.reactivate or user.read and the outcome is denied (v0.37.0: required); otherwise optional", check: access_refused, not_when: user_access_reason_mismatch, values: [group_protected, group_declared, group_in_use, group_too_large, group_changed, group_names_not_full, not_administrator, human_required, step_up_required, origin_not_allowed, own_access, last_administrator, account_protected, protection_unknown, state_conflict, subject_not_a_person]}
       # endpoint_not_allowed (v0.29.0): the target host is not on the list of
       # permitted endpoints, so nothing was sent. A refusal of the writer's
       # own rule: outcome denied, no error.type, no status code.
@@ -3731,7 +3770,9 @@ keys:
     go: ObjectName
     type: string
     semconv: none
-    description: The object's name (objectRef.name).
+    description: >-
+      The object's name (objectRef.name). Where the condition
+      person_from_request holds (v0.37.0) only a UUID, and none on user.read.
     writers:
       request: {level: conditional, when: the target is a named object}
       gateway: not_established
@@ -3782,7 +3823,8 @@ keys:
       The uid of the object written, as the authority returned it; for a
       controller, of the object it wrote or acted on. A request row's
       object_ref.uid is the join key to the reconciles it caused, whose
-      controller rows carry it as krateo.audit.cause_ref.uid.
+      controller rows carry it as krateo.audit.cause_ref.uid. Where the
+      condition person_from_request holds (v0.37.0) only a UUID.
     writers:
       request: {level: conditional, when: "a successful, non-dry-run write, unless krateo.audit.no_change says nothing was written", not_when: no_change}
       gateway: not_established
@@ -4013,7 +4055,9 @@ keys:
     description: >-
       The path and query the writer received (Kubernetes requestURI). Never a
       scheme or host. Not on a summary of repeated attempts (v0.26.0), which
-      stands for attempts that each had their own.
+      stands for attempts that each had their own. Not where the
+      condition person_from_request holds (v0.37.0): the path and query can name
+      a person.
     writers:
       request: {level: conditional, when: "the record is one attempt, not a summary of repeated attempts", check: individual, not_when: repeated}
       gateway: {level: conditional, when: the gateway proves no credential reaches the URI}

@@ -18,13 +18,17 @@ const table = "default.krateo_audit"
 
 const window = "Timestamp >= {start:DateTime64(9)} AND Timestamp < {end:DateTime64(9)}"
 
-// userReadSQL is the condition user_read, userAccessActionSQL the condition
-// user_access_action, userAccessPersonSQL the condition user_access_person, and ownAccessRefusedSQL the one record on
+// userAccessActionSQL is a row of user.deactivate or user.reactivate, userReadSQL a row of user.read,
+// personFromRequestSQL the condition person_from_request, userAccessPersonSQL the condition user_access_person, and ownAccessRefusedSQL the one record on
 // which the affected user may be the actor for these two actions, on the action writer only (v0.37.0).
 var (
-	userAccessActionSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + ")"
-	userReadSQL         = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionUserRead) + ")"
-	userAccessPersonSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsBeforePersonLookup()) + ")"
+	userAccessActionSQL  = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + ")"
+	userReadSQL          = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionUserRead) + ")"
+	userAccessPersonSQL  = "(" + userAccessActionSQL + " AND NOT " + personFromRequestSQL + ")"
+	personFromRequestSQL = "(" + userReadSQL + " OR (" + userAccessActionSQL + " AND NOT " + lookedUpSQL + "))"
+	lookedUpSQL          = "((" + attr(audit.KeyOutcome) + " IN " + inList([]string{audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeUnknown}) + " AND " + attr(audit.KeyDenialReason) + " IN " + inList(append([]string{""}, audit.UserAccessReasons()...)) + ") OR (" +
+		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyDenialReason) + " IN " + inList(audit.UserAccessReasons()) + ") OR (" +
+		attr(audit.KeyOutcome) + " = '' AND " + attr(audit.KeyDenialReason) + " = '' AND " + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseIntent) + "))"
 	ownAccessRefusedSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonOwnAccess) + ")"
 )
 
@@ -67,12 +71,11 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondGroupDelete:                 "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupDelete) + ")",
 	audit.CondGroupKnown:                  "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionGroupRead) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingGroup()) + ")",
 	audit.CondPersonKnown:                 "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingPerson()) + ")",
-	audit.CondUserAccessAction:            userAccessActionSQL,
 	audit.CondUserAccessPerson:            userAccessPersonSQL,
 	audit.CondUserAccessUIDUnknown:        "(" + userAccessActionSQL + " AND " + attr(audit.KeyDenialReason) + " IN " + inList([]string{audit.DenialReasonStateConflict, audit.DenialReasonProtectionUnknown}) + ")",
 	audit.CondUserAccessReasonMismatch:    "((" + attr(audit.KeyDenialReason) + " IN " + inList(audit.UserAccessReasons()) + " AND NOT " + userAccessActionSQL + ") OR (" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonSubjectNotAPerson) + " AND NOT (" + userAccessActionSQL + " OR " + userReadSQL + ")) OR (" + attr(audit.KeyDenialReason) + " IN " + inList(audit.GroupOnlyReasons()) + " AND (" + userAccessActionSQL + " OR " + userReadSQL + ")))",
-	audit.CondUserRead:                    userReadSQL,
-	audit.CondUserReadUIDMalformed:        "(" + userReadSQL + " AND " + attr(audit.KeyAffectedUserUID) + " != '' AND NOT match(" + attr(audit.KeyAffectedUserUID) + ", " + reLit("^"+audit.UUIDPattern+"$") + "))",
+	audit.CondPersonFromRequest:           personFromRequestSQL,
+	audit.CondAccessRefused:               "((" + userAccessActionSQL + " OR " + userReadSQL + ") AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + ")",
 	audit.CondPhaseAction:                 "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + " OR " + userAccessActionSQL + " OR " + userReadSQL + ")",
 	audit.CondAffectedUIDAction:           "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave, audit.ActionUserRead}) + " OR " + userAccessActionSQL + ")",
 	audit.CondAffectedUIDExpected:         "((" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave}) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.ReasonsExcusingPerson()) + ") OR " + userAccessPersonSQL + ")",
@@ -528,6 +531,7 @@ func rulesSQL(w audit.Writer) string {
 		add("acted_by_name_and_mark", attr(audit.KeyAction)+" IN "+inList([]string{audit.ActionGrantRequest, audit.ActionGrantApprove, audit.ActionGrantDeny, audit.ActionGrantRevoke})+
 			" AND "+attr(audit.KeyActedByName)+" != '' AND "+marked(audit.MarkerActedByName))
 	}
+	add("not_on_early_refusal", notOnEarlyRefusalSQL())
 	add("value_too_long", valueTooLongSQL())
 	if len(notForWriter) > 0 {
 		add("not_for_writer", "arrayExists(k -> has("+lits(notForWriter)+", k), mapKeys(LogAttributes))")
@@ -561,6 +565,25 @@ func rulesSQL(w audit.Writer) string {
 	fmt.Fprintf(&b, "  AND ScopeName IN %s\n", inList(scopesOf(w, false)))
 	b.WriteString("GROUP BY ScopeName, ServiceName\nORDER BY ScopeName, ServiceName;\n\n")
 	return b.String()
+}
+
+// notOnEarlyRefusalSQL is a row of a refusal made before the person was looked up (v0.37.0) with a key that is not
+// one of audit.EarlyRefusalKeys, or a value of another form. The entries of the source addresses are Check's alone.
+func notOnEarlyRefusalSQL() string {
+	other := []string{"arrayExists(k -> NOT has(" + lits(audit.EarlyRefusalKeys()) + ", k), mapKeys(LogAttributes))"}
+	form := func(pattern string, keys ...string) {
+		for _, k := range keys {
+			other = append(other, "("+attr(k)+" != '' AND NOT match("+attr(k)+", "+reLit("^"+pattern+"$")+"))")
+		}
+	}
+	form(audit.UUIDPattern, audit.KeyAffectedUserUID, audit.KeyObjectUID, audit.KeyLegacyObjectUID, audit.KeyObjectName, audit.KeyLegacyResourceName)
+	form(audit.EarlyRefusalGroupPattern, audit.KeyObjectAPIGroup, audit.KeyLegacyResourceGroup)
+	form(audit.EarlyRefusalVersionPattern, audit.KeyObjectAPIVersion, audit.KeyLegacyResourceVersion)
+	form(audit.EarlyRefusalResourcePattern, audit.KeyObjectResource, audit.KeyLegacyResourceResource)
+	for _, k := range []string{audit.KeyObjectName, audit.KeyLegacyResourceName} {
+		other = append(other, "("+userReadSQL+" AND "+attr(k)+" != '')")
+	}
+	return personFromRequestSQL + " AND (" + strings.Join(other, " OR ") + ")"
 }
 
 // valueTooLongSQL is the size rule (v0.33.0), for a record that shows v0.33.0 (v33_signal): a

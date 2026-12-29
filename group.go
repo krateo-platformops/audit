@@ -126,7 +126,11 @@ func RecordKey(requestID, phase, action, affectedUserUID string) string {
 // RecordKey is the key of the record this Event writes (the package function),
 // with the id Emit will use: set RequestID (NewRequestID) before asking.
 func (ev Event) RecordKey() string {
-	return RecordKey(ev.RequestID, ev.RecordPhase, ev.Action, ev.AffectedUserUID)
+	uid := ev.AffectedUserUID
+	if fromRequest(ev.Action, ev.RecordPhase, ev.Outcome, ev.DenialReason) && !ValidUUID(uid) {
+		uid = "" // Emit leaves it out (v0.37.0)
+	}
+	return RecordKey(ev.RequestID, ev.RecordPhase, ev.Action, uid)
 }
 
 // RecordKeyOf is the key of a record read back from its attributes. ok is false

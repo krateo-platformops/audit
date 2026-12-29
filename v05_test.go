@@ -193,6 +193,9 @@ func TestSchema_CauseRefAndDenialReason(t *testing.T) {
 		if w == WriterPAM {
 			wantLevel = LevelConditional // v0.19.0: required on a denied record
 		}
+		if w == WriterAction {
+			wantLevel = LevelConditional // v0.37.0: required on a refused user.deactivate, user.reactivate or user.read
+		}
 		if r.Level != wantLevel {
 			t.Errorf("denial_reason for %s = %v, want %v", w, r.Level, wantLevel)
 		}
