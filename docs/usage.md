@@ -4,7 +4,7 @@ title: audit — usage
 description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0, v0.18.0, v0.19.0 and v0.20.0, testing a writer against the schema, and checking the live table.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, usage]
-timestamp: 2026-12-22T00:00:00Z
+timestamp: 2026-12-29T00:00:00Z
 ---
 
 # Usage
@@ -1653,7 +1653,13 @@ returns the number of records and bytes that wait or are being sent, and `Since`
 nothing waits. An HTTP answer with the status 408, 429, 502, 503 or 504 is repeated whatever its body says.
 
 `Queue.NotSent()` is the number counted, and the metric `krateo.audit.queue.not_sent` counts the
-same by `reason` (`queue_full`, `refused`, `too_large` or `shutdown`, and nothing else).
+same by `reason` (`queue_full`, `refused`, `too_large` or `shutdown`, and nothing else). It starts at
+0 for each reason. Set the meter provider before you make the queue, or pass it with
+`WithQueueMeterProvider`: what is counted before the global provider is set is in `Queue.NotSent()` and not
+in the metric. If records are counted before the first export, the first exported value is that number, so a
+rule should count a new series as an increase.
+The numbers for `refused`, `too_large` and `shutdown` can include records the receiver stored without its
+answer arriving; `queue_full` counts only records that never entered the queue.
 `WithQueueGapReporter` is called, with no lock held, once there is room again, with a `Gap` (the
 number, the time of the first and of the last record, the reason, the writer): pass it to
 `Emit(ctx, audit.GapEvent(gap))` of the writer that uses the queue. The record, action `audit.gap`,
@@ -1815,6 +1821,66 @@ Two values more for the pam writer. A record that uses neither is as in v0.35.0,
   the recording is larger than the service is set to open. Only with the outcome `failure`: on a success, and on a
   refusal, it is `unexpected`. `content.given_head_sha256` is not written with it, `content.pieces` may be, as with
   the other failures. It says nothing about whether the recording is intact.
+
+## Ending and restoring a person's access (v0.37.0)
+
+Two actions of the action writer, `user.deactivate` and `user.reactivate`, and `user.read` for a refused read.
+A record that uses none of them is as in v0.36.0, byte for byte.
+
+- **Two records per change, or one refusal**, as for a group action: an `intent` with no outcome before the change, a
+  `result` with the outcome after it, both with one `audit.NewRequestID()`. A refusal is one `result`, `denied`, with
+  a reason and no intent. The reason is required: `Check` reports a refusal without one as `missing`, on `user.read` too.
+- **The person.** `Event.AffectedUserUID` is the identity provider's unchanging id, never a name or a mail address. It
+  is required. `Event.AffectedUser` is the platform name. Leave it empty when no platform name exists yet or it could
+  not be found out: `Emit` then marks the record `affected_user_name`, and `Check` answers `incomplete` for the key.
+  Once the person was looked up, the writer passes on the provider's id as it is, and an id that holds a name (some
+  directories make such ids) must not be written: the writer has to see to that.
+- **Refused before the person was looked up** (`not_administrator`, `human_required`, `group_names_not_full`,
+  `step_up_required`, `origin_not_allowed`, `subject_not_a_person`: `audit.ReasonsBeforePersonLookup()`): the id is
+  optional and always a UUID (`audit.ValidUUID`), the name is never written, and nothing marks their absence.
+- **What such a refusal, and `user.read`, may carry.** What the Event says of the person can only come from the request
+  there, so the record has the keys of `audit.EarlyRefusalKeys()` and no other: the time, the action, the verb, the phase,
+  the outcome, the reason, the request id, the trace, the person who asks, the source address (IP addresses only), and the
+  target. The target is `ServerAddress`, or an object by `Group`, `Version`, `Resource`, `Preview` and `ObjectScope`; its
+  name only when it is a UUID (never on `user.read`), its uid only when it is a UUID. Group (it has a dot), version and resource are written only in the form Kubernetes
+  gives them, and one word can still pass as a resource: all three are fixed values in the program, never something from
+  the request. So is `ServerAddress`: one word passes as a host, and `first.last` passes as a host and as a group. `Emit` leaves every other key or value out and marks the record `refused_value`
+  (`audit.MarkerRefusedValue`) when the value could name a person; that means left out, not wrong, and `Check` accepts the
+  record. The User-Agent, the HTTP method, `session.id`, a number, a yes or no, a time and a value of a list go without a mark. On a record written another way `Check` reports it as
+  `not-on-early-refusal`. The LogRecord body is built from the record: `Event.Message` is not used, and nothing marks that.
+  The rule goes by the action, whichever writer the Emitter declares, or none. The two actions
+  are written in full in three cases only: the outcome is `success`, `failure` or `unknown`, with no reason or one of
+  `audit.UserAccessReasons()`; the outcome is `denied`, with one of them; or the record is an intent, with no outcome and
+  no reason. Everything else is written in the short form: an outcome in another spelling, none, or another reason. Use the
+  library's constants for the outcome. A refusal written as `failure` with no reason cannot be told from a change that was
+  tried: write `audit.OutcomeDenied` and the reason.
+- **The reasons of these two actions** (`audit.UserAccessReasons()`), `unexpected` on any other action:
+
+| reason | meaning |
+|---|---|
+| `own_access` | the person asked for a change of their own access |
+| `last_administrator` | nobody would be left who can administer |
+| `account_protected` | the account is protected from this change |
+| `protection_unknown` | whether the account is protected could not be found out, so nothing was changed |
+| `state_conflict` | the person's record or its state does not allow the change now; which case it was is in the writer's own log, by `krateo.audit.request_id` |
+
+- **The account is gone, or could not be read.** Only with `state_conflict` or `protection_unknown` may the id be absent:
+  `Emit` marks the record
+  `affected_user_uid`. With any other reason or outcome that mark makes `krateo.audit.incomplete` `bad-format`, and
+  the id is `missing`.
+- **The target** is a Kubernetes object or an external endpoint (`ServerAddress`), never both. An action may name a
+  cluster-scoped object: set `Preview` to `audit.PreviewFalse` and `ObjectScope` to `cluster`.
+- **The person is the actor** only on a record with the outcome `denied` and the reason `own_access`. On every other
+  record of these actions `Check` reports `affected-user-is-actor`.
+
+- **A refused read (`user.read`).** Only a refused read of a person or of the list of people is recorded; a successful
+  one is not, on purpose. The record is one `result`, outcome `denied`, with `not_administrator`,
+  `subject_not_a_person`, `human_required`, `step_up_required`, `origin_not_allowed` or `group_names_not_full`. For one
+  person set `Event.AffectedUserUID` when known, always a UUID. The record carries what is listed above and nothing else:
+  no name, no request URI, no name of an object. A listing names nobody, and nothing marks that. Write every refusal, with the same limit as for
+  `group.read` and the same log line after it: no key of the record says how many were left out.
+
+Example: `Event{Action: audit.ActionUserDeactivate, RecordPhase: audit.RecordPhaseResult, Outcome: audit.OutcomeDenied, DenialReason: audit.DenialReasonStateConflict, AffectedUser: "example-user"}`.
 
 ## Adopting v0.32.0: the link between a sign-in's two records
 

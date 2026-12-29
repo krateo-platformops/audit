@@ -253,6 +253,9 @@ type requirement struct {
 	Check    string   `yaml:"check"`
 	Markable bool     `yaml:"markable"`
 	Values   []string `yaml:"values"`
+	// MarkableWhen is the condition this writer may name the key's marker
+	// under, and only under (v0.37.0). None means wherever the key is markable.
+	MarkableWhen string `yaml:"markable_when"`
 	// OnlyWhen is a condition this writer may write the key under, and only
 	// under (v0.19.0): the key's own only_when holds for every writer, this
 	// one for this writer alone. Check reports the key anywhere else as
@@ -275,7 +278,7 @@ type requirement struct {
 // the mapping by hand loses the decoder's KnownFields, so UnmarshalYAML checks
 // them itself: an unquoted comma in a flow mapping's `when` silently starts a
 // new, unknown field ({when: a, b} is when "a" and a field "b").
-var requirementFields = []string{"level", "when", "check", "markable", "values", "only_when", "not_when", "format", "minimum", "maximum", "actions"}
+var requirementFields = []string{"level", "when", "check", "markable", "markable_when", "values", "only_when", "not_when", "format", "minimum", "maximum", "actions"}
 
 func (r *requirement) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.ScalarNode {
@@ -469,7 +472,7 @@ func (s *schema) validate() error {
 				if !writerIDs[w] {
 					return fmt.Errorf("key %q: a replaced key's override names unknown writer %q", k.Name, w)
 				}
-				if (r.Level != "not_applicable" && r.Level != "not_established") || r.When != "" || r.Check != "" || r.Markable || r.Values != nil || r.Actions != nil || r.OnlyWhen != "" || r.NotWhen != "" || r.Format != "" || r.Minimum != nil || r.Maximum != nil {
+				if (r.Level != "not_applicable" && r.Level != "not_established") || r.When != "" || r.Check != "" || r.Markable || r.MarkableWhen != "" || r.Values != nil || r.Actions != nil || r.OnlyWhen != "" || r.NotWhen != "" || r.Format != "" || r.Minimum != nil || r.Maximum != nil {
 					return fmt.Errorf("key %q: a replaced key takes its replacement's writer levels; it may only override a writer to not_applicable or not_established", k.Name)
 				}
 			}
@@ -531,6 +534,9 @@ func (s *schema) validate() error {
 			}
 			if r.Markable && r.Level != "required" && r.Level != "conditional" {
 				return fmt.Errorf("key %q, writer %q: only a required or conditional key is markable", k.Name, w.ID)
+			}
+			if r.MarkableWhen != "" && (!r.Markable || !condIDs[r.MarkableWhen]) {
+				return fmt.Errorf("key %q, writer %q: markable_when %q needs a markable key and a declared condition", k.Name, w.ID, r.MarkableWhen)
 			}
 			if k.Asserted && r.Level == "required" {
 				return fmt.Errorf("key %q, writer %q: an asserted key is never required (a client may send nothing)", k.Name, w.ID)
@@ -1141,6 +1147,7 @@ var schemaKeys = []KeySpec{
 				{{- if $w.When}}, When: {{q $w.When}}{{end}}
 				{{- if $w.Check}}, Check: {{condGo $w.Check}}{{end}}
 				{{- if $w.Markable}}, Markable: true{{end}}
+				{{- if $w.MarkableWhen}}, MarkableWhen: {{condGo $w.MarkableWhen}}{{end}}
 				{{- if $w.OnlyWhen}}, OnlyWhen: {{condGo $w.OnlyWhen}}{{end}}
 				{{- if $w.NotWhen}}, NotWhen: {{condGo $w.NotWhen}}{{end}}
 				{{- if $w.Format}}, Format: {{q $w.Format}}{{end}}

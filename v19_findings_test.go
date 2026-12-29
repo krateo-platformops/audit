@@ -47,8 +47,9 @@ func TestMarkers_OfPAMsOwnKeysAreNotValidOnOtherWriters(t *testing.T) {
 			if !has(got, Violation{Key: KeyIncomplete, Reason: ReasonBadFormat}) {
 				t.Errorf("%s with marker %s: %v", w, m, got)
 			}
-			if MarkerAllowed(m, w) {
-				t.Errorf("MarkerAllowed(%s, %s)", m, w)
+			// v0.37.0: any writer has refused_value on a refusal made before the person was looked up, not on this record
+			if MarkerAllowed(m, w) != (m == MarkerRefusedValue) {
+				t.Errorf("MarkerAllowed(%s, %s) = %v", m, w, MarkerAllowed(m, w))
 			}
 		}
 		// A marker the writer already had is as before.

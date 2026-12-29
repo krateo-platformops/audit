@@ -43,7 +43,8 @@ const QueueShutdownMessage = "audit queue: records could not be sent before shut
 const recordOverhead = 512
 
 // MetricQueueNotSent counts the records the queue could not send, by reason (one of GapQueueFull,
-// GapRefused, GapTooLarge, GapShutdown). The attribute is the reason and nothing else.
+// GapRefused, GapTooLarge, GapShutdown). The attribute is the reason and nothing else. It starts at 0 for
+// each reason.
 const MetricQueueNotSent = "krateo.audit.queue.not_sent"
 
 // Gap is what the queue could not send for one Reason since the last Gap of that reason: Count
@@ -134,7 +135,9 @@ func WithQueueGapInterval(d time.Duration) QueueOption {
 }
 
 // WithQueueMeterProvider sets where the queue counts what it could not send (MetricQueueNotSent). The
-// default is the global MeterProvider.
+// default is the global MeterProvider. Set the meter provider before you make the queue, or pass it with
+// WithQueueMeterProvider: what is counted before the global provider is set is in Queue.NotSent() and not in
+// the metric.
 func WithQueueMeterProvider(mp metric.MeterProvider) QueueOption {
 	return func(o *queueOptions) { o.meter = mp }
 }
@@ -259,13 +262,18 @@ func NewQueue(exp sdklog.Exporter, opts ...QueueOption) *Queue {
 	}
 	q.counter, _ = mp.Meter("github.com/krateo-platformops/audit").Int64Counter(MetricQueueNotSent,
 		metric.WithUnit("{record}"), metric.WithDescription("Records the export queue could not send, by reason."))
+	q.startCounter()
 	m := mp.Meter("github.com/krateo-platformops/audit")
 	waiting, err1 := m.Int64ObservableGauge(MetricQueueWaiting,
 		metric.WithUnit("{record}"), metric.WithDescription("Records that wait in the export queue, or are being sent."))
 	age, err2 := m.Float64ObservableGauge(MetricQueueWaitingOldestAge,
 		metric.WithUnit("s"), metric.WithDescription("Age of the oldest record that waits in the export queue; 0 when none waits."))
 	if err1 == nil && err2 == nil {
+		// The global provider keeps nothing that is added before the program sets its own, so the counter is
+		// started once more at the first collection, which only a provider that is set makes.
+		var first sync.Once
 		q.reg, _ = m.RegisterCallback(func(_ context.Context, ob metric.Observer) error {
+			first.Do(q.startCounter)
 			w := q.Waiting()
 			ob.ObserveInt64(waiting, w.Records)
 			a := 0.0
@@ -279,6 +287,20 @@ func NewQueue(exp sdklog.Exporter, opts ...QueueOption) *Queue {
 	q.abortCtx, q.abortCancel = context.WithCancel(context.Background())
 	go q.run()
 	return q
+}
+
+// startCounter adds 0 to the counter for every reason, so that each series exists from the start.
+func (q *Queue) startCounter() {
+	for _, reason := range gapReasons {
+		q.addNotSent(0, reason)
+	}
+}
+
+// addNotSent adds n to the counter for reason. The attribute is the reason and nothing else.
+func (q *Queue) addNotSent(n int64, reason string) {
+	if q.counter != nil {
+		q.counter.Add(context.Background(), n, metric.WithAttributes(attribute.String("reason", reason)))
+	}
 }
 
 // NotSentBy is NotSent for one reason (GapQueueFull, GapRefused, GapTooLarge or GapShutdown); any
@@ -376,9 +398,7 @@ func (q *Queue) notSentLocked(n int, t time.Time, reason string) {
 	g.count += int64(n)
 	q.notSent += int64(n)
 	q.notSentBy[i] += int64(n)
-	if q.counter != nil {
-		q.counter.Add(context.Background(), int64(n), metric.WithAttributes(attribute.String("reason", reason)))
-	}
+	q.addNotSent(int64(n), reason)
 	q.cond.Broadcast()
 }
 

@@ -126,7 +126,11 @@ func RecordKey(requestID, phase, action, affectedUserUID string) string {
 // RecordKey is the key of the record this Event writes (the package function),
 // with the id Emit will use: set RequestID (NewRequestID) before asking.
 func (ev Event) RecordKey() string {
-	return RecordKey(ev.RequestID, ev.RecordPhase, ev.Action, ev.AffectedUserUID)
+	uid := ev.AffectedUserUID
+	if fromRequest(ev.Action, ev.RecordPhase, ev.Outcome, ev.DenialReason) && !ValidUUID(uid) {
+		uid = "" // Emit leaves it out (v0.37.0)
+	}
+	return RecordKey(ev.RequestID, ev.RecordPhase, ev.Action, uid)
 }
 
 // RecordKeyOf is the key of a record read back from its attributes. ok is false
@@ -154,8 +158,8 @@ func RecordKeyOf(attrs []attribute.KeyValue) (key string, ok bool) {
 	return RecordKey(id, phase, action, uid), true
 }
 
-// outcomePhaseConflict is the condition outcome_phase_conflict (also a group.read
-// that was not refused, v0.30.0): the record is
+// outcomePhaseConflict is the condition outcome_phase_conflict (also a
+// group.read, v0.30.0, or a user.read, v0.37.0, that was not refused): the record is
 // an intent (written before the change, so it has no outcome), or its outcome
 // is unknown and it is not a result.
 func outcomePhaseConflict(present *record.Record) bool {
@@ -163,8 +167,8 @@ func outcomePhaseConflict(present *record.Record) bool {
 		return true
 	}
 	o, ok := present.Get(KeyOutcome)
-	if ok && actionIs(present, ActionGroupRead) && (o.Type() != attribute.STRING || o.AsString() != OutcomeDenied) {
-		return true // only a refused read is recorded (v0.30.0)
+	if ok && actionIs(present, ActionGroupRead, ActionUserRead) && (o.Type() != attribute.STRING || o.AsString() != OutcomeDenied) {
+		return true // only a refused read is recorded (v0.30.0; user.read, v0.37.0)
 	}
 	if ok && actionIs(present, ActionAuditCompare) {
 		// A comparison that could not be made is a failure, one that was made a success (v0.30.0).

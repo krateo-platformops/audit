@@ -164,7 +164,7 @@ func TestSchema_CauseRefAndDenialReason(t *testing.T) {
 			"username_lookup_not_allowed"}, // v0.32.0: authn.username.lookup
 		WriterController: {"kept_resource_policy", "kept_existing_value", "endpoint_not_allowed"}, // v0.29.0: endpoint_not_allowed
 		// v0.25.0: the group service's refusals.
-		WriterAction: {"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed"},                                                                                                                                                  // v0.14.0: kept_existing_value
+		WriterAction: {"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed", "own_access", "last_administrator", "account_protected", "protection_unknown", "state_conflict", "subject_not_a_person"},                         // v0.14.0: kept_existing_value
 		WriterPAM:    {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}, // v0.19.0: pam-hop's own refusals; only audience_mismatch is the request writer's
 	}
 	for _, w := range Writers() {
@@ -192,6 +192,9 @@ func TestSchema_CauseRefAndDenialReason(t *testing.T) {
 		wantLevel := map[bool]Level{true: LevelOptional, false: LevelNotApplicable}[want[w] != nil]
 		if w == WriterPAM {
 			wantLevel = LevelConditional // v0.19.0: required on a denied record
+		}
+		if w == WriterAction {
+			wantLevel = LevelConditional // v0.37.0: required on a refused user.deactivate, user.reactivate or user.read
 		}
 		if r.Level != wantLevel {
 			t.Errorf("denial_reason for %s = %v, want %v", w, r.Level, wantLevel)

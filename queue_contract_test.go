@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -75,7 +76,7 @@ func TestQueue_TheWordingOfTheAlertContractIsPinned(t *testing.T) {
 	if err := reader.Collect(context.Background(), &rm); err != nil {
 		t.Fatal(err)
 	}
-	var found bool
+	counted := map[string]int64{}
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			if m.Name != "krateo.audit.queue.not_sent" {
@@ -86,17 +87,15 @@ func TestQueue_TheWordingOfTheAlertContractIsPinned(t *testing.T) {
 				t.Fatalf("the metric is %T, want a sum of integers", m.Data)
 			}
 			for _, dp := range sum.DataPoints {
-				found = true
 				if dp.Attributes.Len() != 1 {
 					t.Errorf("the metric has %d attributes, want only reason", dp.Attributes.Len())
 				}
-				if r, _ := dp.Attributes.Value("reason"); r.AsString() != "shutdown" {
-					t.Errorf("reason %q, want shutdown", r.AsString())
-				}
+				r, _ := dp.Attributes.Value("reason")
+				counted[r.AsString()] += dp.Value
 			}
 		}
 	}
-	if !found {
-		t.Errorf("no metric named krateo.audit.queue.not_sent")
+	if want := map[string]int64{"queue_full": 0, "refused": 0, "too_large": 0, "shutdown": 10}; !maps.Equal(counted, want) {
+		t.Errorf("krateo.audit.queue.not_sent has %v, want %v", counted, want)
 	}
 }

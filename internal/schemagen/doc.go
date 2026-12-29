@@ -605,6 +605,10 @@ var actionLiterals = []actionLiteral{
 	{"controller", "consent.record", "a consent a person gave was recorded (v0.35.0); it says that a consent was recorded, not that anything was written elsewhere. Outcome success. Required: krateo.audit.consent.kind, krateo.audit.consent.text_version and krateo.audit.consent.given_at, and no mark excuses them; the object as on the writer's other records (krateo.audit.object_ref.*)"},
 	{"controller", "consent.withdraw", "a consent was withdrawn (v0.35.0); outcome success. krateo.audit.consent.kind, krateo.audit.consent.text_version and krateo.audit.consent.given_at are optional here but still all three or none; given_at is the time of the consent that is withdrawn, and the time of the record is the time of the withdrawal"},
 	{"action", "membership.leave", "a person was removed from a group (v0.25.0, also the controller writer's): an intent and a result, or one denied result; the person is krateo.audit.affected_user.uid"},
+	// Ending and restoring a person's access (v0.37.0).
+	{"action", "user.deactivate", "a person's access was ended (v0.37.0): an intent and a result, or one denied result, sharing krateo.audit.request_id; the person is krateo.audit.affected_user.uid and krateo.audit.affected_user.name"},
+	{"action", "user.reactivate", "a person's access was restored (v0.37.0): an intent and a result, or one denied result, sharing krateo.audit.request_id; the person is krateo.audit.affected_user.uid and krateo.audit.affected_user.name"},
+	{"action", "user.read", "a read of a person, or of the list of people, was refused (v0.37.0): one record, phase result, outcome denied only; a successful read is not recorded, on purpose; for one person it carries krateo.audit.affected_user.uid when known, never a name, and a listing names nobody"},
 	// The nightly comparison of two sources (v0.30.0).
 	{"action", "audit.compare", "the result of the nightly comparison of one stream of the identity provider's events (`krateo.audit.compare.source`) of one realm (`krateo.audit.identity_provider.realm`) with the audit table (v0.30.0): one record per realm and source every night, also when nothing is missing; the day, whether it is the second look, seven counts, or a not-comparable reason and no counts at all (outcome failure); no name, no address, no id; outcome success when the comparison ran, whatever it found"},
 	// The record of what could not be sent (v0.34.0).
@@ -775,6 +779,11 @@ func keyNotes(k key) string {
 	}
 	if len(k.MarkerOnly) > 0 {
 		notes = append(notes, "Its marker `"+k.Marker+"` is only valid on a `"+strings.Join(k.MarkerOnly, "`, `")+"` record; on any other writer's, `krateo.audit.incomplete` is `bad-format`.")
+	}
+	for _, w := range slices.Sorted(maps.Keys(k.Writers)) {
+		if r := k.Writers[w]; r.MarkableWhen != "" && k.ReplacedBy == "" {
+			notes = append(notes, "For the `"+w+"` writer, the marker is only valid when `"+r.MarkableWhen+"` holds; anywhere else `krateo.audit.incomplete` is `bad-format`.")
+		}
 	}
 	if k.NotWhen != "" {
 		notes = append(notes, "**Never when** `"+k.NotWhen+"` holds; there `Check` reports it `unexpected`.")

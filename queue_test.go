@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -459,8 +460,8 @@ func TestQueue_AGapIsReportedOncePerReasonAndInterval(t *testing.T) {
 			}
 		}
 	}
-	if counted[GapRefused] != 50 || counted[GapTooLarge] != 50 || len(counted) != 2 {
-		t.Errorf("the metric has %v, want refused 50 and too_large 50", counted)
+	if want := map[string]int64{GapQueueFull: 0, GapRefused: 50, GapTooLarge: 50, GapShutdown: 0}; !maps.Equal(counted, want) {
+		t.Errorf("the metric has %v, want %v", counted, want)
 	}
 }
 

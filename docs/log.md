@@ -4,11 +4,55 @@ title: audit — log
 description: Curated history of the audit package.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, log]
-timestamp: 2026-12-22T00:00:00Z
+timestamp: 2026-12-29T00:00:00Z
 ---
 
 # Log
 
+- **2026-12-29**: v0.37.0. Additive: a record that uses none of it is as in v0.36.0, byte for byte.
+  - **Two actions for ending and restoring a person's access.** `user.deactivate` (`audit.ActionUserDeactivate`) and
+    `user.reactivate` (`audit.ActionUserReactivate`), the action writer's: an intent and a result, or one denied
+    result, sharing `krateo.audit.request_id`. `audit.UserAccessActions()` lists them; they are not group actions.
+  - **A refused read of a person or of the list of people.** `user.read` (`audit.ActionUserRead`), the action writer's:
+    one result, outcome `denied` only; a successful read is not recorded, on purpose. For one person it carries
+    `krateo.audit.affected_user.uid` when known, a UUID or nothing, and never a name; a
+    listing names nobody, and no marker says so. It carries no `krateo.request.uri` and no
+    `krateo.audit.object_ref.name`. Reasons: the six of a refusal before the person was looked up.
+  - **Five denial reasons**, on the first two actions only (`audit.UserAccessReasons()`; `unexpected` on any other):
+    `own_access`, `last_administrator`, `account_protected`, `protection_unknown` and `state_conflict`. The two actions
+    also take `not_administrator`, `human_required`, `group_names_not_full`, `step_up_required`, `origin_not_allowed`
+    and `subject_not_a_person`, for a refusal before the person was looked up (`audit.ReasonsBeforePersonLookup()`). The
+    last is new for the action writer, and `unexpected` on its other actions. The reasons about a group
+    (`audit.GroupOnlyReasons()`) are `unexpected` on them.
+  - **A refusal says why.** On the three actions `krateo.audit.denial_reason` is required with outcome `denied`.
+  - **The person.** `krateo.audit.affected_user.uid` is required. With `state_conflict` or `protection_unknown` it may be
+    absent and marked `affected_user_uid` (the account is gone, or could not be read). `krateo.audit.affected_user.name` is required or marked with the new
+    marker `affected_user_name` (no platform name exists yet, or it could not be found out). On a refusal before the
+    person was looked up the id is optional and always a UUID, and the name is never written. Emit writes the marks itself.
+  - **A refusal before the person was looked up carries a fixed list of keys** (`audit.EarlyRefusalKeys()`): on `user.read`,
+    and on the two actions unless the record shows that the person was looked up: the outcome `success`, `failure` or
+    `unknown` with no reason or one of `audit.UserAccessReasons()`, the outcome `denied` with one of them, or an intent. An
+    outcome that is absent or no word of the list, and any other reason, is written in the short form. What the program sets itself, the person who asks, the source address
+    (IP addresses only), the type of the target, and an id only when it is a UUID. A name of the object: only a UUID, and none on `user.read`. Emit leaves any
+    other key or value out, and marks the record `refused_value` (`audit.MarkerRefusedValue`) when the value could name a
+    person: left out, not wrong. The User-Agent, the HTTP method, `session.id`, a number, a yes or no, a time and a value of a list go without a mark. The
+    LogRecord body is built from the record; `Event.Message` is not used. `Check` reports a key or a value that is not of the
+    list as `not-on-early-refusal` (`audit.ReasonNotOnEarlyRefusal`), the live queries count it in the column of the same name (a text among the source
+    addresses is reported by `Check` alone). The rule goes by the action, whichever writer an
+    Emitter declares, or none. `refused_value` is `bad-format` on any other record of a writer that is not strict, as
+    before. `Event.RecordKey()` is the key of the record as written.
+  - **The affected user may be the actor on one record of these actions**: outcome `denied`, reason `own_access`.
+    Anywhere else on them, and on every other writer, it stays `affected-user-is-actor`, in `Check` and in the live
+    queries.
+  - **A marker that holds on some records only.** `Requirement.MarkableWhen` (`markable_when` in the schema) is the
+    condition a writer may name a key's marker under; anywhere else the marker makes `krateo.audit.incomplete`
+    `bad-format` and excuses nothing. A membership change of the action writer is judged as before.
+  - **rest-dynamic-controller's scope.** `github.com/krateo-platformops/rest-dynamic-controller/audit` (controller) is a population, so
+    `auditschema sql` reads its rows. The bare `rest-dynamic-controller/audit` stays for the older ones. These records carry the
+    mark `preview`, and older ones lack more keys: findings that show up now are about rows that were not read before.
+  - **The counter `krateo.audit.queue.not_sent` starts at 0 for each reason.**
+  - **Order of the update.** An older `auditschema` or `Check` reports the new actions, reasons and marker as findings;
+    update the reader's library before the writer uses them. Nothing drops such a record.
 - **2026-12-26**: v0.36.0. Additive: a record that uses none of it is as in v0.35.0, byte for byte.
   - **Two values for the pam writer.** `krateo.audit.content.capture` gains `stream_cut` (`audit.ContentCaptureStreamCut`):
     everything the proxy received is stored, the end piece included, but the stream from the API server ended without its

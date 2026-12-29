@@ -1,0 +1,156 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "example"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "github.com/krateo-platformops/example/audit/action"
+          },
+          "logRecords": [
+            {
+              "eventName": "audit",
+              "attributes": [
+                {
+                  "key": "event.name",
+                  "value": {
+                    "stringValue": "audit"
+                  }
+                },
+                {
+                  "key": "krateo.audit.schema_version",
+                  "value": {
+                    "stringValue": "1"
+                  }
+                },
+                {
+                  "key": "user.name",
+                  "value": {
+                    "stringValue": "example-admin"
+                  }
+                },
+                {
+                  "key": "enduser.id",
+                  "value": {
+                    "stringValue": "example-admin"
+                  }
+                },
+                {
+                  "key": "krateo.audit.actor_class",
+                  "value": {
+                    "stringValue": "human"
+                  }
+                },
+                {
+                  "key": "krateo.action",
+                  "value": {
+                    "stringValue": "user.deactivate"
+                  }
+                },
+                {
+                  "key": "krateo.audit.verb",
+                  "value": {
+                    "stringValue": "patch"
+                  }
+                },
+                {
+                  "key": "krateo.audit.preview",
+                  "value": {
+                    "boolValue": false
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.api_group",
+                  "value": {
+                    "stringValue": "example.org"
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.api_version",
+                  "value": {
+                    "stringValue": "v1"
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.resource",
+                  "value": {
+                    "stringValue": "examples"
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.name",
+                  "value": {
+                    "stringValue": "example-object"
+                  }
+                },
+                {
+                  "key": "krateo.audit.object_ref.scope",
+                  "value": {
+                    "stringValue": "cluster"
+                  }
+                },
+                {
+                  "key": "krateo.audit.record_phase",
+                  "value": {
+                    "stringValue": "result"
+                  }
+                },
+                {
+                  "key": "krateo.audit.request_id",
+                  "value": {
+                    "stringValue": "Q3k9mX1b7nT0aVx2pLw8Zg"
+                  }
+                },
+                {
+                  "key": "krateo.audit.outcome",
+                  "value": {
+                    "stringValue": "denied"
+                  }
+                },
+                {
+                  "key": "outcome",
+                  "value": {
+                    "stringValue": "denied"
+                  }
+                },
+                {
+                  "key": "krateo.audit.denial_reason",
+                  "value": {
+                    "stringValue": "own_access"
+                  }
+                },
+                {
+                  "key": "krateo.audit.affected_user.uid",
+                  "value": {
+                    "stringValue": "0b7c1d2e-0000-4000-8000-000000000001"
+                  }
+                },
+                {
+                  "key": "krateo.audit.affected_user.name",
+                  "value": {
+                    "stringValue": "example-admin"
+                  }
+                },
+                {
+                  "key": "krateo.audit.dry_run",
+                  "value": {
+                    "boolValue": false
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

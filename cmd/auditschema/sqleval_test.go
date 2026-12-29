@@ -123,6 +123,35 @@ func (e *sqlEval) and(row map[string]string) (bool, error) {
 	return v, err
 }
 
+// keyNotIn reads the rest of arrayExists(k -> NOT has([...], k), mapKeys(LogAttributes)):
+// whether the row has a key that is not in the list.
+func (e *sqlEval) keyNotIn(row map[string]string) (bool, error) {
+	for _, t := range []string{"NOT", "has", "(", "["} {
+		if err := e.eat(t); err != nil {
+			return false, err
+		}
+	}
+	var list []string
+	for strings.HasPrefix(e.peek(), "'") {
+		list = append(list, e.peek()[1:])
+		e.pos++
+		if e.peek() == "," {
+			e.pos++
+		}
+	}
+	for _, t := range []string{"]", ",", "k", ")", ",", "mapKeys", "(", "LogAttributes", ")", ")"} {
+		if err := e.eat(t); err != nil {
+			return false, err
+		}
+	}
+	for k := range row {
+		if !slices.Contains(list, k) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (e *sqlEval) unary(row map[string]string) (bool, error) {
 	switch e.peek() {
 	case "NOT":
@@ -141,8 +170,17 @@ func (e *sqlEval) unary(row map[string]string) (bool, error) {
 		// predicate, as a name for a value computed once.
 		return e.arrayMap(row)
 	case "arrayExists":
-		// arrayExists(k -> startsWith(k, '<prefix>'), mapKeys(LogAttributes))
-		for _, t := range []string{"arrayExists", "(", "k", "->", "startsWith", "(", "k", ","} {
+		// arrayExists(k -> startsWith(k, '<prefix>'), mapKeys(LogAttributes)), or
+		// arrayExists(k -> NOT has(['<key>', ...], k), mapKeys(LogAttributes))
+		for _, t := range []string{"arrayExists", "(", "k", "->"} {
+			if err := e.eat(t); err != nil {
+				return false, err
+			}
+		}
+		if e.peek() == "NOT" {
+			return e.keyNotIn(row)
+		}
+		for _, t := range []string{"startsWith", "(", "k", ","} {
 			if err := e.eat(t); err != nil {
 				return false, err
 			}
@@ -367,25 +405,27 @@ func rowOf(attrs []attribute.KeyValue) map[string]string {
 func TestSQLEval_Controls(t *testing.T) {
 	row := map[string]string{"a": "x", "p.q": "1", "m": "verb,preview"}
 	for pred, want := range map[string]bool{
-		"LogAttributes['a'] NOT IN ('', 'x')":                           false,
-		"LogAttributes['a'] NOT IN ('', 'y')":                           true,
-		"LogAttributes['b'] NOT IN ('', 'y')":                           false,
-		"has(splitByChar(',', LogAttributes['m']), 'preview')":          true,
-		"has(splitByChar(',', LogAttributes['m']), 'actor')":            false,
-		"has(splitByChar(',', LogAttributes['b']), 'actor')":            false,
-		"NOT has(splitByChar(',', LogAttributes['m']), 'verb')":         false,
-		"LogAttributes['a'] = 'x'":                                      true,
-		"LogAttributes['a'] = 'y'":                                      false,
-		"LogAttributes['a'] != 'x'":                                     false,
-		"LogAttributes['b'] = ''":                                       true,
-		"LogAttributes['a'] IN ('y', 'x')":                              true,
-		"LogAttributes['a'] IN ('y', 'z')":                              false,
-		"NOT (LogAttributes['a'] = 'x')":                                false,
-		"LogAttributes['a'] = 'x' AND LogAttributes['b'] != ''":         false,
-		"LogAttributes['a'] = 'y' OR LogAttributes['b'] = ''":           true,
-		"arrayExists(k -> startsWith(k, 'p.'), mapKeys(LogAttributes))": true,
-		"arrayExists(k -> startsWith(k, 'z.'), mapKeys(LogAttributes))": false,
-		`LogAttributes['a'] = 'it\'s'`:                                  false,
+		"LogAttributes['a'] NOT IN ('', 'x')":                                     false,
+		"arrayExists(k -> NOT has(['a', 'p.q', 'm'], k), mapKeys(LogAttributes))": false,
+		"arrayExists(k -> NOT has(['a', 'm'], k), mapKeys(LogAttributes))":        true,
+		"LogAttributes['a'] NOT IN ('', 'y')":                                     true,
+		"LogAttributes['b'] NOT IN ('', 'y')":                                     false,
+		"has(splitByChar(',', LogAttributes['m']), 'preview')":                    true,
+		"has(splitByChar(',', LogAttributes['m']), 'actor')":                      false,
+		"has(splitByChar(',', LogAttributes['b']), 'actor')":                      false,
+		"NOT has(splitByChar(',', LogAttributes['m']), 'verb')":                   false,
+		"LogAttributes['a'] = 'x'":                                                true,
+		"LogAttributes['a'] = 'y'":                                                false,
+		"LogAttributes['a'] != 'x'":                                               false,
+		"LogAttributes['b'] = ''":                                                 true,
+		"LogAttributes['a'] IN ('y', 'x')":                                        true,
+		"LogAttributes['a'] IN ('y', 'z')":                                        false,
+		"NOT (LogAttributes['a'] = 'x')":                                          false,
+		"LogAttributes['a'] = 'x' AND LogAttributes['b'] != ''":                   false,
+		"LogAttributes['a'] = 'y' OR LogAttributes['b'] = ''":                     true,
+		"arrayExists(k -> startsWith(k, 'p.'), mapKeys(LogAttributes))":           true,
+		"arrayExists(k -> startsWith(k, 'z.'), mapKeys(LogAttributes))":           false,
+		`LogAttributes['a'] = 'it\'s'`:                                            false,
 	} {
 		got, err := evalSQL(pred, row)
 		if err != nil || got != want {
@@ -847,6 +887,7 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 	rows = append(rows, v35ActedByRows()...)
 	rows = append(rows, v35AffectedUIDRows()...)
 	rows = append(rows, v36Rows()...)
+	rows = append(rows, v37Rows()...)
 	for _, c := range audit.Conditions() {
 		pred := conditionSQL[c]
 		trues, falses := 0, 0

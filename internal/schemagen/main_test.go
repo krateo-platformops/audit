@@ -90,6 +90,9 @@ func TestParse_RefusesABrokenSchema(t *testing.T) {
 		// A `when` with an unquoted comma splits into a second, unknown field.
 		"unquoted comma in when":    {`when: "a successful, non-dry-run write"}`, `when: a successful, non-dry-run write}`, `requirement field "non-dry-run write" is not one of`},
 		"unknown requirement field": {"controller: {level: optional, values: [kept_resource_policy, kept_existing_value, endpoint_not_allowed]}", "controller: {level: optional, values: [kept_resource_policy], colour: red}", `requirement field "colour" is not one of`},
+		// v0.37.0: the condition a writer may name a key's marker under.
+		"markable_when, not markable": {"markable: true, markable_when: user_access_person}", "markable_when: user_access_person}", "needs a markable key and a declared condition"},
+		"unknown markable_when":       {"markable: true, markable_when: user_access_person}", "markable: true, markable_when: user_access_persn}", `markable_when "user_access_persn" needs a markable key and a declared condition`},
 		// Per-action values (v0.9.0, audit#23): a closed set per krateo.action,
 		// declared by every writer that may write the key, and by no other.
 		"per-action and per-writer values":  {"request: {level: optional, actions: {authn.username.check:", "request: {level: optional, values: [x], actions: {authn.username.check:", "per-writer values and per-action values exclude each other"},
@@ -479,7 +482,7 @@ func TestParse_StrictWriterFormatBoundsMarkersAndScopes(t *testing.T) {
 		"a writer bound on a string key":               {"pam: {level: conditional, when: the header was sent, format: printable_text}", "pam: {level: conditional, when: the header was sent, format: printable_text, minimum: 1}", "bound an int key"},
 		"a minimum above the maximum":                  {"minimum: 100, maximum: 599", "minimum: 600, maximum: 599", "is above maximum"},
 		"a marker_only writer that does not exist":     {"    marker_only: [pam]\n    description: >-\n      The addressed subresource", "    marker_only: [pamm]\n    description: >-\n      The addressed subresource", `marker_only names unknown writer "pamm"`},
-		"a standalone only writer that is unknown":     {"    only: [pam, identity_provider]\n    description: >-\n      a strict writer", "    only: [pamm]\n    description: >-\n      a strict writer", `only names unknown writer "pamm"`},
+		"a standalone only writer that is unknown":     {"    only: [pam]\n    description: >-\n      the record carries keys of a writer", "    only: [pamm]\n    description: >-\n      the record carries keys of a writer", `only names unknown writer "pamm"`},
 		"a scope outside the organisations":            {"  - scope: github.com/krateo-platformops/snowplow/audit\n", "  - scope: github.com/someone-else/snowplow/audit\n", "a scope is a module path under one of"},
 		"a historical scope inside the rule":           {"    historical: true\n", "", "a scope is a module path under one of"},
 		"a replaced key override with a writer format": {"    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: not_applicable, identity_provider: not_applicable}\n", "    replaced_by: krateo.audit.object_ref.resource\n    writers: {pam: {level: not_applicable, format: dns_label}, identity_provider: not_applicable}\n", "may only override a writer to not_applicable or not_established"},
