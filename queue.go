@@ -135,7 +135,9 @@ func WithQueueGapInterval(d time.Duration) QueueOption {
 }
 
 // WithQueueMeterProvider sets where the queue counts what it could not send (MetricQueueNotSent). The
-// default is the global MeterProvider.
+// default is the global MeterProvider. Set the meter provider before you make the queue, or pass it with
+// WithQueueMeterProvider: what is counted before the global provider is set is in Queue.NotSent() and not in
+// the metric.
 func WithQueueMeterProvider(mp metric.MeterProvider) QueueOption {
 	return func(o *queueOptions) { o.meter = mp }
 }

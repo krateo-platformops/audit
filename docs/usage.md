@@ -1654,7 +1654,10 @@ nothing waits. An HTTP answer with the status 408, 429, 502, 503 or 504 is repea
 
 `Queue.NotSent()` is the number counted, and the metric `krateo.audit.queue.not_sent` counts the
 same by `reason` (`queue_full`, `refused`, `too_large` or `shutdown`, and nothing else). It starts at
-0 for each reason.
+0 for each reason. Set the meter provider before you make the queue, or pass it with
+`WithQueueMeterProvider`: what is counted before the global provider is set is in `Queue.NotSent()` and not
+in the metric. If records are counted before the first export, the first exported value is that number, so a
+rule should count a new series as an increase.
 `WithQueueGapReporter` is called, with no lock held, once there is room again, with a `Gap` (the
 number, the time of the first and of the last record, the reason, the writer): pass it to
 `Emit(ctx, audit.GapEvent(gap))` of the writer that uses the queue. The record, action `audit.gap`,
