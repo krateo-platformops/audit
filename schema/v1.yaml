@@ -99,7 +99,7 @@
 # emitted without it and names the key's marker in krateo.audit.incomplete;
 # Check reports it as incomplete.
 
-updated: "2026-12-27T00:00:00Z" # the generated docs/schema.md timestamp
+updated: "2026-12-29T00:00:00Z" # the generated docs/schema.md timestamp
 schema_version: "1"
 event_name: audit
 
@@ -347,10 +347,8 @@ conditions:
     go: CondUserAccessPerson
     description: >-
       krateo.action is user.deactivate or user.reactivate and the person is
-      expected to be known: krateo.audit.denial_reason is not one of the six
-      refusals made before the person was looked up (not_administrator,
-      human_required, group_names_not_full, step_up_required,
-      origin_not_allowed, subject_not_a_person).
+      expected to be known: the record shows that the person was looked up, so
+      person_from_request does not hold.
   - id: user_access_uid_unknown
     go: CondUserAccessUIDUnknown
     description: >-

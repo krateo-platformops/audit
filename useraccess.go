@@ -37,7 +37,8 @@ const (
 // MarkerAffectedUserName is the marker of a user.deactivate or a
 // user.reactivate that names no platform name (v0.37.0): none exists yet, or it
 // could not be found out. Emit writes it when Event.AffectedUser is empty and
-// the refusal, if any, did not come before the person was looked up.
+// the record shows that the person was looked up (the condition
+// user_access_person).
 const MarkerAffectedUserName = "affected_user_name"
 
 // MarkerAffectedUserUID is the marker of a record whose person's id is not
@@ -164,9 +165,9 @@ var earlyRefusalKeys = []string{
 }
 
 // EarlyRefusalKeys returns the only keys of a record of user.read, and of
-// user.deactivate and user.reactivate refused before the person was looked up
-// (v0.37.0, the condition person_from_request). Emit leaves every other key out,
-// whichever writer is declared, or none, and marks the record MarkerRefusedValue
+// user.deactivate and user.reactivate unless the record shows that the person
+// was looked up (v0.37.0, the condition person_from_request). Emit leaves every
+// other key out, whichever writer is declared, or none, and marks the record MarkerRefusedValue
 // when the value could name a person: the User-Agent, the HTTP method, session.id, a number,
 // a yes or no, a time and a value of a list go without a mark. Check reports any of them
 // as ReasonNotOnEarlyRefusal.

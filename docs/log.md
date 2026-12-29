@@ -4,12 +4,12 @@ title: audit — log
 description: Curated history of the audit package.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, log]
-timestamp: 2026-12-27T00:00:00Z
+timestamp: 2026-12-29T00:00:00Z
 ---
 
 # Log
 
-- **2026-12-27**: v0.37.0. Additive: a record that uses none of it is as in v0.36.0, byte for byte.
+- **2026-12-29**: v0.37.0. Additive: a record that uses none of it is as in v0.36.0, byte for byte.
   - **Two actions for ending and restoring a person's access.** `user.deactivate` (`audit.ActionUserDeactivate`) and
     `user.reactivate` (`audit.ActionUserReactivate`), the action writer's: an intent and a result, or one denied
     result, sharing `krateo.audit.request_id`. `audit.UserAccessActions()` lists them; they are not group actions.

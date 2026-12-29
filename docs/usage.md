@@ -4,7 +4,7 @@ title: audit — usage
 description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0, v0.18.0, v0.19.0 and v0.20.0, testing a writer against the schema, and checking the live table.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, usage]
-timestamp: 2026-12-27T00:00:00Z
+timestamp: 2026-12-29T00:00:00Z
 ---
 
 # Usage
@@ -1833,6 +1833,8 @@ A record that uses none of them is as in v0.36.0, byte for byte.
 - **The person.** `Event.AffectedUserUID` is the identity provider's unchanging id, never a name or a mail address. It
   is required. `Event.AffectedUser` is the platform name. Leave it empty when no platform name exists yet or it could
   not be found out: `Emit` then marks the record `affected_user_name`, and `Check` answers `incomplete` for the key.
+  Once the person was looked up, the writer passes on the provider's id as it is, and an id that holds a name (some
+  directories make such ids) must not be written: the writer has to see to that.
 - **Refused before the person was looked up** (`not_administrator`, `human_required`, `group_names_not_full`,
   `step_up_required`, `origin_not_allowed`, `subject_not_a_person`: `audit.ReasonsBeforePersonLookup()`): the id is
   optional and always a UUID (`audit.ValidUUID`), the name is never written, and nothing marks their absence.

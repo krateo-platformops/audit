@@ -2776,10 +2776,8 @@ const (
 	// not a refusal, so the number of people in the group is known.
 	CondGroupDeleteCounted Condition = "group_delete_counted"
 	// CondUserAccessPerson: krateo.action is user.deactivate or user.reactivate
-	// and the person is expected to be known: krateo.audit.denial_reason is not
-	// one of the six refusals made before the person was looked up
-	// (not_administrator, human_required, group_names_not_full, step_up_required,
-	// origin_not_allowed, subject_not_a_person).
+	// and the person is expected to be known: the record shows that the person was
+	// looked up, so person_from_request does not hold.
 	CondUserAccessPerson Condition = "user_access_person"
 	// CondUserAccessUIDUnknown: krateo.action is user.deactivate or
 	// user.reactivate and krateo.audit.denial_reason is state_conflict or
