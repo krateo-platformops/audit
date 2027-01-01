@@ -16,7 +16,9 @@ type Reason string
 // The violation reasons.
 const (
 	// ReasonMissing: a key the writer must write here is absent and not
-	// marked in krateo.audit.incomplete.
+	// marked in krateo.audit.incomplete. On krateo.audit.incomplete itself
+	// (v0.39.0): the list of groups of a created account is shorter than its count
+	// and no mark says so.
 	ReasonMissing Reason = "missing"
 	// ReasonIncomplete: a key the writer must write here is absent and the
 	// record marks it in krateo.audit.incomplete, or (the gateway writer's
@@ -65,7 +67,8 @@ const (
 	// string, MaxAccessEntryBytes per entry and MaxAccessListBytes in all for a list). Reported
 	// only for a record that shows v0.33.0 (condition v33_signal); an older stored record is
 	// never judged by it. Emit cuts and marks (MarkerValueLength), so a record it wrote is never
-	// reported.
+	// reported. The list krateo.audit.identity_provider.groups_at_reading (v0.39.0) is judged by it on
+	// every record.
 	ReasonTooLong Reason = "too-long"
 	// ReasonNotForTarget: a credential-free key (KeySpec.CredentialFree) is
 	// written on a record whose Kubernetes target carries a credential
@@ -316,6 +319,9 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 				// An identity provider's account action is about an account, also
 				// the actor's own (v0.27.0).
 				w == WriterIdentityProvider && slices.Contains(idpAccountActions, act.AsString()) ||
+				// An administrator may act on their own account (v0.39.0), and a
+				// name may be the same in two realms.
+				w == WriterIdentityProvider && slices.Contains(idpAdminActions, act.AsString()) ||
 				// A person who gives themselves a right is the case an inspector
 				// looks for first (v0.33.0): the writes of role bindings.
 				accessBindingWriteOf(act.AsString(), strVal(present[KeyObjectAPIGroup]), strVal(present[KeyObjectResource]), strVal(present[KeyVerb]))
@@ -344,6 +350,7 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 	}
 	// The lists of the identity_provider writer (v0.27.0).
 	out = append(out, listProblems(present)...)
+	out = append(out, groupsAtReadingProblems(present, view)...)
 	// The sign-in methods are a list without repetition (v0.26.0): a value
 	// twice is reported duplicate.
 	if m, ok := present[KeyAuthenticationMethods]; ok && hasType(TypeStringSlice, m) {
@@ -834,6 +841,10 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return invitationWriteRec(present) && v34Signal(present), true
 	case CondMembershipOriginExpected:
 		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave) && v34Signal(present) || membershipObjectStep(present), true
+	case CondAccessRequestDecision:
+		return actionIs(present, ActionAccessRequestDecision), true
+	case CondAccessRequestRejected:
+		return accessRequestRejected(present), true
 	case CondConsentExpected:
 		return consentExpected(present), true
 	case CondMembershipObjectStep:
@@ -874,7 +885,7 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondBaselineWithoutGroup:
 		return actionIs(present, ActionMembershipBaseline) && !present.Has(KeyMembershipGroup), true
 	case CondGroupNamedAllowed:
-		return actionIs(present, groupActions...) || actionIs(present, ActionMembershipBaseline) || membershipObjectStep(present), true
+		return actionIs(present, groupActions...) || actionIs(present, ActionMembershipBaseline) || membershipObjectStep(present) || idpActionIs(present, idpAdminActions), true
 	case CondGroupCountAllowed:
 		return actionIs(present, ActionGroupDelete) || (actionIs(present, ActionMembershipBaseline) && present.Has(KeyMembershipGroup)), true
 	case CondAccessRoleAllowed:

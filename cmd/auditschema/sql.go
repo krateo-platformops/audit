@@ -226,13 +226,15 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondOriginRefNameAllowed:          "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.request', 'membership.withdraw') AND " + attr(audit.KeyMembershipOrigin) + " = 'invitation')",
 	audit.CondBaselineWithGroup:             "(" + attr(audit.KeyAction) + " = 'membership.baseline' AND " + attr(audit.KeyMembershipGroup) + " != '')",
 	audit.CondBaselineWithoutGroup:          "(" + attr(audit.KeyAction) + " = 'membership.baseline' AND " + attr(audit.KeyMembershipGroup) + " = '')",
-	audit.CondGroupNamedAllowed:             "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + " OR " + attr(audit.KeyAction) + " IN ('membership.baseline', 'membership.request', 'membership.withdraw'))",
+	audit.CondGroupNamedAllowed:             "(" + attr(audit.KeyAction) + " IN " + inList(audit.GroupActions()) + " OR " + attr(audit.KeyAction) + " IN ('membership.baseline', 'membership.request', 'membership.withdraw') OR " + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAdminActions()) + ")",
 	audit.CondGroupCountAllowed:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGroupDelete) + " OR (" + attr(audit.KeyAction) + " = 'membership.baseline' AND " + attr(audit.KeyMembershipGroup) + " != ''))",
 	audit.CondV33Signal:                     v33SignalSQL,
 	audit.CondV34Signal:                     v34SignalSQL,
 	audit.CondAccountGroupExpected:          "(" + accountWriteSQL + " AND " + v34SignalSQL + ")",
 	audit.CondInvitationExpected:            "(" + invitationWriteSQL + " AND " + v34SignalSQL + ")",
 	audit.CondMembershipOriginExpected:      "((" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave') AND " + v34SignalSQL + ") OR " + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + ")",
+	audit.CondAccessRequestDecision:         "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAccessRequestDecision) + ")",
+	audit.CondAccessRequestRejected:         "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAccessRequestDecision) + " AND " + attr(audit.KeyDecision) + " = " + lit(audit.DecisionRejected) + ")",
 	audit.CondConsentExpected:               "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionConsentRecord) + " OR " + attr(audit.KeyConsentKind) + " != '' OR " + attr(audit.KeyConsentTextVersion) + " != '' OR " + attr(audit.KeyConsentGivenAt) + " != '')",
 	audit.CondMembershipObjectStep:          "(" + attr(audit.KeyAction) + " IN " + inList(audit.MembershipObjectActions()) + ")",
 	audit.CondMembershipOriginAllowed:       "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.request', 'membership.withdraw'))",
@@ -269,16 +271,33 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondIDPProfileChanged:        "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPProfileChanged) + ")",
 	audit.CondIDPSetupLink:             "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPSetupLinkUsed) + ")",
 	audit.CondIDPAdmin:                 "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderAdminActions()) + ")",
-	audit.CondIDPNoActor:               "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPResetRequested) + ")",
+	audit.CondIDPNoActor:               "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPResetRequested) + " OR " + accountIsActorSQL + ")",
+	audit.CondIDPAccountOrAdmin:        "(" + attr(audit.KeyAction) + " IN " + inList(append(audit.IdentityProviderAccountActions(), audit.IdentityProviderAdminActions()...)) + ")",
+	audit.CondIDPUserCreated:           "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPAdminCreate) + " AND " + resourceIsAccountSQL + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondIDPGroupsListed:          "(" + attr(audit.KeyIdentityProviderGroupsAtReading) + " != '')",
+	audit.CondIDPGroupsCounted:         "(" + attr(audit.KeyIdentityProviderGroupsAtReadingCount) + " != '')",
+	audit.CondIDPImpersonated:          "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPAccountImpersonated) + ")",
+	audit.CondIDPImpersonatorActions:   "(" + attr(audit.KeyAction) + " IN " + inList(audit.ImpersonatorActions()) + ")",
+	audit.CondIDPImpersonatorNamed:     "(" + attr(audit.KeyIdentityProviderImpersonatorName) + " != '' OR " + attr(audit.KeyIdentityProviderImpersonatorRealm) + " != '')",
 	audit.CondRequestRecordFailed:      "(" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + " AND " + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseRequest) + ")",
 	audit.CondFailedOrUnknown:          "(" + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeFailure) + ", " + lit(audit.OutcomeUnknown) + "))",
 	audit.CondNotSucceeded:             "(" + attr(audit.KeyOutcome) + " != '' AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeSuccess) + ")",
-	audit.CondIDPActorRequired:         "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderActions()) + " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionIDPResetRequested) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondIDPActorRequired:         "(" + attr(audit.KeyAction) + " IN " + inList(audit.IdentityProviderActions()) + " AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionIDPResetRequested) + " AND (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " OR " + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPAccountImpersonated) + "))",
 	audit.CondIDPActorKnown:            "(" + attr(audit.KeyUserID) + " != '')",
-	audit.CondIDPActorUnclassified:     "(" + attr(audit.KeyUserID) + " != '' AND " + attr(audit.KeyActorClass) + " = '')",
+	audit.CondIDPActorUnclassified:     "(" + attr(audit.KeyUserID) + " != '' AND " + attr(audit.KeyActorClass) + " = '' AND " + attr(audit.KeyAction) + " != " + lit(audit.ActionIDPAccountImpersonated) + ")",
 	audit.CondGrantExchangeApprover: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionGrantExchange) + " AND (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
 		" OR " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonGrantNotApproved) + "))",
 }
+
+// resourceIsAccountSQL is a resource that is an account (v0.39.0): by its type, or, where the type is the realm, by
+// its path. A path above the length of its format is that key's own finding and is not measured here.
+var resourceIsAccountSQL = "(" + attr(audit.KeyIdentityProviderResourceType) + " = " + lit(audit.IdentityProviderResourceTypeUser) + " OR (" + attr(audit.KeyIdentityProviderResourceType) + " = " + lit(audit.IdentityProviderResourceTypeRealm) +
+	" AND match(" + attr(audit.KeyIdentityProviderResourcePath) + ", " + reLit(audit.IdentityProviderUserPathPattern) + ")))"
+
+// accountIsActorSQL is an idp.account.impersonated whose actor is the account itself (v0.39.0): the same id, or,
+// with no id and no realm of the actor's other than the event's, the same name.
+var accountIsActorSQL = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionIDPAccountImpersonated) + " AND ((" + attr(audit.KeyUserID) + " != '' AND " + attr(audit.KeyUserID) + " = " + attr(audit.KeyAffectedUserUID) + ") OR (" +
+	attr(audit.KeyUserID) + " = '' AND (" + attr(audit.KeyIdentityProviderActorRealm) + " = '' OR " + attr(audit.KeyIdentityProviderActorRealm) + " = " + attr(audit.KeyIdentityProviderRealm) + ") AND " + attr(audit.KeyUserName) + " != '' AND " + attr(audit.KeyUserName) + " = " + attr(audit.KeyAffectedUser) + ")))"
 
 // The pam conditions' pieces.
 var (
@@ -590,6 +609,12 @@ func rulesSQL(w audit.Writer) string {
 	}
 	if w == audit.WriterRequest {
 		isActor += " AND NOT " + ownMoveRefusedSQL
+	}
+	if w == audit.WriterIdentityProvider {
+		// An account action is about an account, also the actor's own, and an administrator may act on their own.
+		isActor += " AND NOT " + conditionSQL[audit.CondIDPAccountOrAdmin]
+		// Of the groups of a created account these are Check's alone: their order, a count that is not their number, and
+		// their size on a row without the signal of v0.33.0 (the column value_too_long asks for it).
 	}
 	add("affected_user_is_actor", isActor)
 

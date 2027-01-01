@@ -483,6 +483,17 @@ type Event struct {
 	// Check then reports the key as missing.
 	ConsentKind, ConsentTextVersion string
 	ConsentGivenAt                  time.Time
+	// Decision, DecisionReason and DecisionTextGiven are what was decided on an
+	// access request (krateo.audit.decision, decision_reason and
+	// decision_text_given, v0.39.0), the controller writer's, on
+	// ActionAccessRequestDecision only. Decision is one of Decisions. With
+	// DecisionRejected, DecisionReason is one of DecisionReasons and required:
+	// DecisionReasonNotGiven says that no reason was given, and Emit never fills
+	// it in. DecisionTextGiven says whether a text was written (nil is not
+	// stated); the text itself has no place here. A value that is not on its list,
+	// and either of the two without DecisionRejected, is not written.
+	Decision, DecisionReason string
+	DecisionTextGiven        *bool
 	// LookupIdentityClaim is the identity claim a caller of
 	// ActionAuthnUsernameLookup asked about
 	// (krateo.audit.lookup.identity_claim, v0.31.0), of format identity_claim,
@@ -715,7 +726,11 @@ type Event struct {
 	GrantJustificationGiven          *bool
 	// UserID is the provider's own unchanging id of the actor, when known ->
 	// user.id. Identity data. Not on idp.account.reset_requested, which has no
-	// actor. Never a name: user.name is the reader's lookup of this id.
+	// actor. Never a name: user.name is the reader's lookup of this id. On
+	// idp.account.impersonated (v0.39.0) it is the administrator's: empty marks
+	// the record actor_id, and the id of the account itself (AffectedUserUID) is
+	// left out and marked in the same way, with the name and the class;
+	// EmitChecked then returns an error.
 	UserID string
 	// SourceEvent is the provider's own id and type of the event.
 	SourceEvent SourceEvent
@@ -763,7 +778,8 @@ type IdentityProvider struct {
 	ActorRealm string
 	// ClientID is the application the person used ->
 	// krateo.audit.identity_provider.client_id. Required when an actor is known
-	// and its class could not be established (the actor_class is marked).
+	// and its class could not be established (the actor_class is marked), except
+	// on ActionIDPAccountImpersonated (v0.39.0), whose event may name none.
 	ClientID string
 	// Broker is the alias of the outside provider that vouched for the person
 	// -> krateo.audit.identity_provider.broker.
@@ -782,8 +798,44 @@ type IdentityProvider struct {
 	// ResourceType and ResourcePath are what an administrator acted on ->
 	// krateo.audit.identity_provider.resource_type and resource_path. Required
 	// on idp.admin.*, forbidden elsewhere. A path has no query and no fragment.
+	// An empty path, or one the format refuses, marks the record resource_path
+	// (v0.39.0).
 	ResourceType string
 	ResourcePath string
+	// GroupID is the provider's id of the group an administrator's action was
+	// about -> krateo.audit.identity_provider.group_id (v0.39.0), only on
+	// idp.admin.*. The group's path is Event.MembershipGroup.
+	GroupID string
+	// GroupsAtReading are the full paths of the groups of an account an
+	// administrator created, as the provider gave them when the event was read ->
+	// krateo.audit.identity_provider.groups_at_reading and groups_at_reading_count
+	// (v0.39.0). nil is "not known" and writes nothing; an empty list is "none".
+	// Give every group or nil: of a list that was read in part only, say
+	// GroupsAtReadingUnknown, since Emit counts what it is given.
+	// Only on ActionIDPAdminCreate with OutcomeSuccess and the resource type
+	// IdentityProviderResourceTypeUser, or IdentityProviderResourceTypeRealm with
+	// a path of IdentityProviderUserPathPattern (users/<id>). Emit removes the
+	// repeats, sorts the list and counts it; an entry that is no full path is left
+	// out (marker access_list_entry), and a list above 50 entries or 8,192 bytes is
+	// cut (marker value_left_out).
+	GroupsAtReading []string
+	// GroupsAtReadingUnknown says that the groups were asked for and could not be
+	// read: the record is marked groups_at_reading. It changes nothing beside a
+	// list.
+	GroupsAtReadingUnknown bool
+	// AffectedUserNameUnknown says that the name of the person in
+	// Event.AffectedUserUID was looked up and not found: an account or an
+	// administrator action without Event.AffectedUser is marked
+	// affected_user_name (v0.39.0).
+	AffectedUserNameUnknown bool
+	// MembershipGroupUnknown says that the path of the group was looked up and not
+	// found: an administrator action without Event.MembershipGroup is marked
+	// membership_group (v0.39.0). A path that is no full path is left out and
+	// marked in the same way.
+	MembershipGroupUnknown bool
+	// Impersonator is the administrator in whose hands the session of the account
+	// was (v0.39.0).
+	Impersonator Impersonator
 }
 
 // PAM is the stream and the break-glass grant a pam record names (v0.19.0).
@@ -1078,6 +1130,16 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		return timeErr
 	}
 	attrs := attributes(ctx, ev, e.actorOf(ev))
+	idpAttrs, groupLeftOut, groupsCut := idpAdminAttributes(ev)
+	attrs = append(attrs, idpAttrs...)
+	if e.writer == WriterIdentityProvider && slices.Contains(idpAdminActions, ev.Action) && ev.MembershipGroup != "" && !ValidGroupPath(ev.MembershipGroup) {
+		// A path that is no full path (v0.39.0): the strict step refuses it, so that the gap is marked and EmitChecked names it.
+		attrs = append(attrs, attribute.String(KeyMembershipGroup, ev.MembershipGroup))
+	}
+	if e.writer == WriterIdentityProvider && idpPersonRefused(ev) {
+		// An id of the person that is no printable text (v0.39.0): the strict step refuses it, so that the record is marked and EmitChecked names it.
+		attrs = append(attrs, attribute.String(KeyAffectedUserUID, ev.AffectedUserUID))
+	}
 	{
 		// The time of the record itself: the time of the step for a controller that gives one, else the time of the call.
 		recordAt := now
@@ -1085,6 +1147,7 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 			recordAt = ev.Time
 		}
 		attrs = append(attrs, consentAttributes(ev, recordAt)...)
+		attrs = append(attrs, decisionAttributes(ev)...)
 	}
 	if ev.Action == ActionAuditGap && e.writer != "" {
 		// The record of a gap names no actor, no verb and no request (v0.34.0): whatever the schema
@@ -1176,6 +1239,9 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		cutByKey[KeyUserAgent] = append(cutByKey[KeyUserAgent], MarkerUserAgentCut)
 	}
 	var extraMarkers []string
+	if groupsCut {
+		cutByKey[KeyIdentityProviderGroupsAtReading] = append(cutByKey[KeyIdentityProviderGroupsAtReading], MarkerValueLeftOut)
+	}
 	if accessCut {
 		// an access list above its total limit (entries or bytes): the list is made, and cut, in
 		// buildAccessList, so that limitValues finds one that fits
@@ -1262,10 +1328,17 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	}
 	if ev.MembershipGroup != "" && !ValidGroupPath(ev.MembershipGroup) &&
 		(ev.Action == ActionMembershipJoin || ev.Action == ActionMembershipLeave || ev.Action == ActionMembershipRequest || ev.Action == ActionMembershipWithdraw) &&
+		e.writer != WriterIdentityProvider && // its own actions are marked by idpAdminMarkers
 		(e.writer == "" || MarkerAllowed("membership_group", e.writer)) {
 		// A group the Event names that is not a full path: omitted above, and
 		// the gap is named. An absent group is no gap (the key is optional).
 		markers = insertMarker(markers, "membership_group")
+	}
+	if e.writer == "" || e.writer == WriterIdentityProvider {
+		// What the reader of an identity provider asked for and did not find (v0.39.0).
+		for _, m := range idpAdminMarkers(ev, attrs, groupLeftOut) {
+			markers = insertMarker(markers, m)
+		}
 	}
 	if ev.CRMProvider != "" && !ValidProviderToken(ev.CRMProvider) &&
 		slices.Contains(crmActions, ev.Action) &&
@@ -1324,8 +1397,17 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 				bad = append(bad, v)
 			}
 		}
-		if len(refused) > 0 || len(bad) > 0 {
-			result = &EmitError{Writer: e.writer, Omitted: slices.Clone(refused), Violations: bad}
+		omitted := slices.Clone(refused)
+		if ownActorLeftOut(ev) {
+			// The account stood as the actor of idp.account.impersonated (v0.39.0): the gap is marked actor_id.
+			for _, f := range []struct{ k, v string }{{KeyUserID, ev.UserID}, {KeyUserName, ev.UserName}} {
+				if f.v != "" {
+					omitted = append(omitted, f.k)
+				}
+			}
+		}
+		if len(omitted) > 0 || len(bad) > 0 {
+			result = &EmitError{Writer: e.writer, Omitted: omitted, Violations: bad}
 		}
 	}
 	for i, kv := range attrs {
@@ -1466,6 +1548,10 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyEventName, EventName)
 	add(KeySchemaVersion, SchemaVersion)
 
+	ownActor := ownActorLeftOut(ev)
+	if ownActor {
+		actor = principal{}
+	}
 	add(KeyUserName, actor.name)
 	strs(KeyUserRoles, actor.roles)
 	if actor.class.recorded() {
@@ -1482,7 +1568,9 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	if affectedUserWritten(ev) {
 		add(KeyAffectedUser, ev.AffectedUser)
 	}
-	add(KeyUserID, ev.UserID)
+	if !ownActor {
+		add(KeyUserID, ev.UserID)
+	}
 	add(KeySourceEventID, ev.SourceEvent.ID)
 	add(KeySourceEventType, ev.SourceEvent.Type)
 	if !accountRealmLeftOut(ev) {
@@ -1980,6 +2068,13 @@ func strictAttributes(w Writer, attrs []attribute.KeyValue) (kept []attribute.Ke
 			own[string(kv.Key)] = true
 		}
 	}
+	if w == WriterIdentityProvider && !slices.ContainsFunc(kept, func(kv attribute.KeyValue) bool {
+		return string(kv.Key) == KeyAction && kv.Value.Type() == attribute.STRING && slices.Contains(idpAdminActions, kv.Value.AsString())
+	}) {
+		// The path of a group is only for an administrator's action (v0.39.0): beside an action this
+		// writer may not write it is left out, as in v0.38.0, and not kept for the action's sake.
+		own[KeyMembershipGroup] = true
+	}
 	omit(func(k string) bool { return own[k] })
 
 	for {
@@ -2264,7 +2359,7 @@ func keyProbes(k string) []attribute.Value {
 		}
 	}
 	if k == KeyAction {
-		add(ActionAuditGap, ActionPAMRequest, ActionPAMStream, ActionPAMReplay, ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline, ActionCRMRequestCopy, ActionCRMOutcomeUpdate, ActionCRMNewsletterSubscribe, ActionAccessRequestCRMCleanup, ActionAccessRequestExpire, ActionUserDelete, ActionMembershipRequest, ActionMembershipWithdraw, ActionConsentRecord, ActionConsentWithdraw)
+		add(ActionAuditGap, ActionPAMRequest, ActionPAMStream, ActionPAMReplay, ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline, ActionCRMRequestCopy, ActionCRMOutcomeUpdate, ActionCRMNewsletterSubscribe, ActionAccessRequestCRMCleanup, ActionAccessRequestExpire, ActionUserDelete, ActionMembershipRequest, ActionMembershipWithdraw, ActionConsentRecord, ActionConsentWithdraw, ActionAccessRequestDecision)
 	}
 	if k == KeyObjectSubresource {
 		add(streamSubresources...)

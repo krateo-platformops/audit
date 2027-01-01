@@ -44,7 +44,10 @@ const (
 // user.reactivate that names no platform name (v0.37.0): none exists yet, or it
 // could not be found out. Emit writes it when Event.AffectedUser is empty and
 // the record shows that the person was looked up (the condition
-// user_access_person).
+// user_access_person). On an account or administrator action of the
+// identity_provider writer (v0.39.0) it says that the name of the person in
+// krateo.audit.affected_user.uid was looked up and not found
+// (Event.IdentityProvider.AffectedUserNameUnknown).
 const MarkerAffectedUserName = "affected_user_name"
 
 // MarkerAffectedUserUID is the marker of a record whose person's id is not
@@ -342,7 +345,7 @@ func dropMarkersOutOfPlace(marked map[string]bool, w Writer, present *record.Rec
 	found := false
 	for m := range marked {
 		k, ok := markerKey[m]
-		if !ok || markableHere(schemaKeys[schemaIndex[k]].Writers[w], present) {
+		if (!ok || markableHere(schemaKeys[schemaIndex[k]].Writers[w], present)) && !(w == WriterIdentityProvider && idpMarkerOutOfPlace(m, present)) {
 			continue
 		}
 		delete(marked, m)

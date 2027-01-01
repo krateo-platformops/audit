@@ -54,6 +54,15 @@ const (
 	// at that provider is never written. An administrator's creation of an
 	// account is not this action: it is idp.admin.create.
 	ActionIDPAccountCreated = "idp.account.created"
+	// ActionIDPAccountImpersonated: an administrator opened a session of an
+	// account (v0.39.0). The actor is the administrator: Event.UserID, or the
+	// marker actor_id when it is not known, on every outcome, with
+	// Event.IdentityProvider.ActorRealm when it is not the realm of the event.
+	// A class that is not known is marked, and asks for no ClientID: the
+	// provider's event may name no application.
+	// The account is the affected user, its id required on a success. An account
+	// action (IdentityProviderAccountActions), and never the account owner's own.
+	ActionIDPAccountImpersonated = "idp.account.impersonated"
 	// ActionIDPAdminCreate: an administrator created a resource of the
 	// provider.
 	ActionIDPAdminCreate = "idp.admin.create"
@@ -69,7 +78,7 @@ const (
 var (
 	idpAccountActions = []string{ActionIDPCredentialSet, ActionIDPCredentialRemoved, ActionIDPResetRequested,
 		ActionIDPEmailChanged, ActionIDPEmailVerified, ActionIDPProfileChanged, ActionIDPSetupLinkUsed,
-		ActionIDPProviderLinked, ActionIDPProviderUnlinked, ActionIDPAccountCreated}
+		ActionIDPProviderLinked, ActionIDPProviderUnlinked, ActionIDPAccountCreated, ActionIDPAccountImpersonated}
 	idpAdminActions = []string{ActionIDPAdminCreate, ActionIDPAdminUpdate, ActionIDPAdminDelete, ActionIDPAdminAction}
 	idpActions      = slices.Concat([]string{ActionIDPSignin, ActionIDPSignout}, idpAccountActions, idpAdminActions)
 )
@@ -80,12 +89,15 @@ func IdentityProviderActions() []string { return slices.Clone(idpActions) }
 
 // IdentityProviderAccountActions returns the actions of the identity_provider
 // writer that are about an account (idp.account.*): the ones that carry
-// krateo.audit.affected_user.uid.
+// krateo.audit.affected_user.uid. Who acted is another matter: on
+// idp.account.impersonated it is an administrator, and any other may be of a
+// session an administrator opened (ImpersonatedSession).
 func IdentityProviderAccountActions() []string { return slices.Clone(idpAccountActions) }
 
 // IdentityProviderAdminActions returns the actions of the identity_provider
 // writer that an administrator did (idp.admin.*): the ones that carry
-// krateo.audit.identity_provider.resource_type and resource_path.
+// krateo.audit.identity_provider.resource_type and resource_path (or the marker
+// resource_path, v0.39.0).
 func IdentityProviderAdminActions() []string { return slices.Clone(idpAdminActions) }
 
 // The kinds of credential an account action set or removed (the values of
@@ -189,18 +201,21 @@ func evalIdentityProviderCondition(c Condition, present *record.Record) (holds, 
 	case CondIDPAdmin:
 		return idpActionIs(present, idpAdminActions), true
 	case CondIDPNoActor:
-		return actionIs(present, ActionIDPResetRequested), true
+		return actionIs(present, ActionIDPResetRequested) ||
+			idpActorIsAccount(strOf(present, KeyAction), strOf(present, KeyUserID), strOf(present, KeyUserName), strOf(present, KeyIdentityProviderActorRealm), strOf(present, KeyIdentityProviderRealm),
+				strOf(present, KeyAffectedUserUID), strOf(present, KeyAffectedUser)), true
 	case CondNotSucceeded:
 		o := strOf(present, KeyOutcome)
 		return o != "" && o != OutcomeSuccess, true
 	case CondIDPActorRequired:
-		return idpActionIs(present, idpActions) && !actionIs(present, ActionIDPResetRequested) && outcomeIs(present, OutcomeSuccess), true
+		return idpActionIs(present, idpActions) && !actionIs(present, ActionIDPResetRequested) && outcomeIs(present, OutcomeSuccess) ||
+			actionIs(present, ActionIDPAccountImpersonated), true
 	case CondIDPActorKnown:
 		return has(KeyUserID), true
 	case CondIDPActorUnclassified:
-		return has(KeyUserID) && !has(KeyActorClass), true
+		return has(KeyUserID) && !has(KeyActorClass) && !actionIs(present, ActionIDPAccountImpersonated), true
 	}
-	return false, false
+	return evalIDPAdminCondition(c, present)
 }
 
 // listProblems are the findings about the lists of the identity_provider

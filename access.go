@@ -53,6 +53,7 @@ var accessKeys = map[string]bool{
 var controllerOnlyKeys = map[string]bool{
 	KeyMembershipOrigin: true, KeyMembershipOriginRefAPIGroup: true, KeyMembershipOriginRefResource: true, KeyMembershipOriginRefUID: true,
 	KeyMembershipOriginRefNamespace: true, KeyMembershipOriginRefName: true, KeyBaselineGroups: true, KeyHelmHook: true,
+	KeyDecision: true, KeyDecisionReason: true, KeyDecisionTextGiven: true, // v0.39.0
 	KeyConsentKind: true, KeyConsentTextVersion: true, KeyConsentGivenAt: true, // v0.35.0
 	KeyActedByProgram: true, // v0.35.0
 }

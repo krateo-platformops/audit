@@ -161,9 +161,9 @@ func TestUserAccess_TheNameIsThereOrMarked(t *testing.T) {
 			}
 		}
 	}
-	// the mark is the action writer's, on the two actions only
+	// the mark is the action writer's, on the two actions only, and the identity_provider writer's (v0.39.0)
 	for _, w := range Writers() {
-		if got := MarkerAllowed(MarkerAffectedUserName, w); got != (w == WriterAction) {
+		if got := MarkerAllowed(MarkerAffectedUserName, w); got != (w == WriterAction || w == WriterIdentityProvider) {
 			t.Errorf("MarkerAllowed(affected_user_name, %s) = %v", w, got)
 		}
 	}
@@ -522,6 +522,7 @@ var (
 		"EndpointRefName", "URLPath", "Duration", "Container", "PAM", "Content", "TimeSource", "GrantScopeName", "ActedByName", "ActedBySource",
 		"ActedByProgram", "GrantScope", "GrantTargetNamespace", "GrantNotBefore", "GrantExpiresAt", "GrantJustificationGiven", "UserID", "SourceEvent",
 		"IdentityProvider", "CredentialType", "ChangedFields", "RequiredActions", "AffectedUserNoClaim", "MovedToClaim", "MoveReason", "AssertedReference",
+		"Decision", "DecisionReason", "DecisionTextGiven",
 	}
 )
 
@@ -533,7 +534,7 @@ var fieldsSilent = []string{
 	"SessionCredentialsRemaining", "SessionIssuedBefore", "CompareFinal", "CompareAtSource", "CompareInTrail", "CompareFetchedAgain",
 	"CompareStillMissing", "CompareOnlyInTrail", "CompareRefused", "CompareUnknownType", "GapCount", "GapFirst", "GapLast", "Items", "ConsentGivenAt",
 	"LookupNamesFound", "ReviewDecidedAt", "ObjectGeneration", "UserAgent", "Duration", "ActedByProgram", "GrantNotBefore", "GrantExpiresAt",
-	"GrantJustificationGiven",
+	"GrantJustificationGiven", "DecisionTextGiven",
 }
 
 // docs/schema.md shows the same keys as EarlyRefusalKeys, in the condition

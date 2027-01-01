@@ -4,11 +4,66 @@ title: audit — log
 description: Curated history of the audit package.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, log]
-timestamp: 2026-12-31T00:00:00Z
+timestamp: 2027-01-01T00:00:00Z
 ---
 
 # Log
 
+- **2027-01-01**: v0.39.0. Additive: a record that uses none of it is judged and written as in v0.38.0, with the two
+  exceptions named below (the path of a resource, the label of a counter) and one in Check: on `idp.admin.*` a
+  `krateo.audit.membership.group` of a writer that may not carry it is reported once, as `not-for-writer`, and no longer
+  as `unexpected` too.
+  Update the readers of records first, then the writers: a reader with v0.38.0 reports the new keys, markers and the new
+  action of the identity_provider writer as violations.
+  - **What an administrator's action was about.** On `idp.admin.*` the identity_provider writer may name the person,
+    `krateo.audit.affected_user.uid` and `.name`, and the group: `krateo.audit.identity_provider.group_id`
+    (`Event.IdentityProvider.GroupID`, new, identity) as the event names it, and `krateo.audit.membership.group`
+    (`Event.MembershipGroup`) as the path the group had when the event was read. All optional. The person may be the
+    administrator. New condition `idp_account_or_admin`; `group_named_allowed` holds on these actions too, and the action
+    writer's key is refused on them as before.
+  - **The groups of an account an administrator created**, as they were when the event was read:
+    `krateo.audit.identity_provider.groups_at_reading` (identity) and `groups_at_reading_count`
+    (`Event.IdentityProvider.GroupsAtReading`), on `idp.admin.create` with the outcome `success` and the resource type
+    `USER`, or `REALM` where the path of the resource is `users/<id>` and nothing more. Both or none. An empty list is
+    none, nil is not known. At most 50 full paths and 8,192 bytes, sorted, and the
+    count is the real number. They do not say that anybody was added to a group. Check reports a list above these limits
+    (`too-long`), and one that is shorter than its count without `value_left_out` or `access_list_entry`
+    (`krateo.audit.incomplete`, `missing`). New conditions `idp_user_created`, `idp_groups_listed` and
+    `idp_groups_counted`.
+  - **Gaps that are named only when the Event says so**: `groups_at_reading` (`GroupsAtReadingUnknown`),
+    `affected_user_name` (`AffectedUserNameUnknown`, only beside the person's id) and `membership_group`
+    (`MembershipGroupUnknown`, only beside the group's id). A list that was cut is marked `value_left_out`, an entry that
+    does not fit `access_list_entry`.
+  - **An id of the person that cannot be written** is refused on an `idp.admin.*` and on `idp.account.impersonated`: the
+    record is marked `refused_value` and `EmitChecked` returns an error.
+  - **The path of a resource may be absent.** An `idp.admin.*` without `krateo.audit.identity_provider.resource_path` is
+    marked `resource_path`. A path that is refused is marked so too, where the mark was `refused_value`.
+  - **`idp.account.impersonated`** (`audit.ActionIDPAccountImpersonated`): an administrator opened a session of an account.
+    An account action: the account is `krateo.audit.affected_user.uid`, required on a success. The actor is the
+    administrator: `user.id` is required on every outcome, or marked `actor_id`. The account itself is never the actor: Emit
+    leaves such an id, name and class out, marks the record `actor_id` and `EmitChecked` returns an error; Check reports
+    them `unexpected`. With no id it is known by its name, unless the actor's realm is another than the event's; an id or a
+    realm that is refused does not change that. An administrator whose class is not known is marked `actor_class`, and
+    `krateo.audit.identity_provider.client_id` is not required then, since the event may name no application; on every other
+    action it is, as before. New condition `idp_impersonated`; `idp_actor_required` and `idp_no_actor` are wider,
+    `idp_actor_unclassified` does not hold on this action.
+  - **The administrator in the session of an account.** `krateo.audit.identity_provider.impersonator.id` and `.name`
+    (identity) and `.realm` (`Event.IdentityProvider.Impersonator`), on the actions of `audit.ImpersonatorActions()`. The id
+    is present or marked `impersonator_id` as soon as anything is said of the administrator; the marker alone says that
+    nothing is known of them. `audit.ImpersonatedSession(attrs)` answers for a reader whether a record is of such a session,
+    `idp.account.impersonated` included. New conditions `idp_impersonator_actions` and `idp_impersonator_named`.
+  - **An actor whose account could not be looked up** has no class and is marked `actor_class`: not known to be a person, and
+    not known to be a program. The description of `krateo.audit.actor_class` says so.
+  - **The decision on an access request.** `accessrequest.decision` (`audit.ActionAccessRequestDecision`), the controller
+    writer's: `krateo.audit.decision` (`Event.Decision`, `approved` or `rejected`), and on a rejection
+    `krateo.audit.decision_reason` (`Event.DecisionReason`, required: `incomplete`, `not_eligible`, `duplicate`,
+    `not_recognised`, `other` or `not_given`) and, optional, `krateo.audit.decision_text_given` (`Event.DecisionTextGiven`).
+    The text is not part of the record. New conditions `access_request_decision` and `access_request_rejected`. In
+    `krateo.audit.records.not_allowed` the label `action` of this action is its name now.
+  - **The live query** of the identity_provider writer no longer counts an account or an administrator action in
+    `affected_user_is_actor`, as Check does.
+  - `audit.IdentityProvider` has a list now, so two of them cannot be compared with `==`.
+  - **Size.** The limits are unchanged (`audit.MaxRecordBytes` 120,000); the largest record there can be is 116,310 bytes.
 - **2026-12-31**: v0.38.0. Additive: a record that uses none of it is judged and written as in v0.37.0.
   - **A username is moved to the same person's new account.** `authn.username.move` (`audit.ActionAuthnUsernameMove`),
     the request writer's: one record at the end of each call. The actor is the administrator, a person. The username is

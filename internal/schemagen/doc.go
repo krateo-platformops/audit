@@ -542,6 +542,7 @@ var actionLiterals = []actionLiteral{
 	{"identity_provider", "idp.account.provider_linked", "an outside identity provider was linked to an account (krateo.audit.identity_provider.broker names it, on success; the person's name or id at that provider is never written)"},
 	{"identity_provider", "idp.account.provider_unlinked", "an outside identity provider was unlinked from an account (same record as provider_linked)"},
 	{"identity_provider", "idp.account.created", "an account came into being through a sign-in or by self-registration (krateo.audit.identity_provider.broker names the outside provider when it came through one; an administrator's creation is idp.admin.create, not this)"},
+	{"identity_provider", "idp.account.impersonated", "an administrator opened a session of an account; the actor is the administrator (user.id, or the marker actor_id), the account is krateo.audit.affected_user.uid"},
 	{"identity_provider", "idp.admin.create", "an administrator created a resource of the provider (the resource type and path say which)"},
 	{"identity_provider", "idp.admin.update", "an administrator updated a resource of the provider"},
 	{"identity_provider", "idp.admin.delete", "an administrator deleted a resource of the provider"},
@@ -601,6 +602,7 @@ var actionLiterals = []actionLiteral{
 	{"action", "membership.join", "a person was added to a group (v0.25.0, also the controller writer's): an intent and a result, or one denied result; the person is krateo.audit.affected_user.uid"},
 	{"controller", "membership.baseline", "the members of a group at a point in time (v0.34.0): one record per person and group (krateo.audit.membership.group, affected_user, krateo.audit.group.member_count), one record for an empty group (member_count 0, no person), one shared krateo.audit.request_id, and a closing record with no group and no person that carries krateo.audit.baseline.groups; never a membership.join"},
 	{"controller", "accessrequest.expire", "an access request ran out of time and the controller closed it (v0.34.0): the person it was for is krateo.audit.affected_user.name, required"},
+	{"controller", "accessrequest.decision", "an access request was decided (v0.39.0): krateo.audit.decision says approved or rejected, and a rejection has krateo.audit.decision_reason; a text written with it is not part of the record"},
 	{"controller", "user.delete", "a user was deleted (v0.34.0): the person deleted is krateo.audit.affected_user.name and the object the controller reconciled is krateo.audit.cause_ref.*, both required; krateo.audit.affected_user.uid is optional (v0.35.0)"},
 	// Ending and restoring a person's access, the controller's steps (v0.38.0: krateo.audit.affected_user.uid is optional).
 	{"controller", "deactivate.user", "the controller disabled a person's account at the identity provider; krateo.audit.affected_user.uid is optional (v0.38.0), a UUID the writer noted from its own lookup"},
