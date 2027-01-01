@@ -4471,7 +4471,7 @@ keys:
       one entry only, or none when it cannot read the address. On any other
       record forwarded entries may stand before it, as in Kubernetes
       sourceIPs: only the last entry is established by the writer, the earlier
-      entries are those of the request's headers. For the address of the
+      entries are claims of the request's headers. For the address of the
       client, see krateo.request.client_address.
       From the collector otel-collector-daemonset 0.1.59 (v0.27.0) a
       visitor's address is shortened, except for sign-ins, refusals and
