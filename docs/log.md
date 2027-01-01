@@ -25,7 +25,8 @@ timestamp: 2027-01-01T00:00:00Z
     collector move first: an older version of this library reports the key as `not-in-schema`, and a record with the new
     marker as `bad-format`.
   - **`audit.RequestAddresses(req)`** returns the address of the connection, for `Event.SourceIPs`, and the addresses named by the
-    headers, for `Event.ClaimedAddresses`. One function for every writer that serves requests.
+    headers, for `Event.ClaimedAddresses`. One function for every writer that serves requests. It looks at the last 1,024
+    entries of `X-Forwarded-For` at most, and leaves out one above 64 bytes.
   - **`krateo.request.source_ips`: text only, its rules are unchanged.** Beside the new key it holds the address of the
     connection and nothing else. A record with forwarded entries in it stays valid. One rule reads both: the last entry is
     the connection; everything before it, and everything in the new key, is what the headers say.

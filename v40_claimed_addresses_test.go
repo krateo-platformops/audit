@@ -160,6 +160,57 @@ func TestRequestAddresses_ALongListKeepsItsEnd(t *testing.T) {
 	}
 }
 
+// Only the last maxAddressEntries entries of all lines together are looked at, an empty one and one
+// without an address too.
+func TestRequestAddresses_LooksAtABoundedNumberOfEntries(t *testing.T) {
+	const first, last = "198.51.100.4", "203.0.113.7"
+	empty := func(n int) []string { return make([]string, n) }
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  []string
+	}{
+		{"as many entries as are looked at", []string{first + strings.Repeat(",", maxAddressEntries-1)}, []string{first}},
+		{"one more", []string{first + strings.Repeat(",", maxAddressEntries)}, nil},
+		{"as many lines as are looked at", append([]string{first}, empty(maxAddressEntries-1)...), []string{first}},
+		{"one line more", append([]string{first}, empty(maxAddressEntries)...), nil},
+		{"two lines together", []string{first + strings.Repeat(",", maxAddressEntries/2), strings.Repeat(",", maxAddressEntries/2-1)}, nil},
+		{"entries that are no address", []string{first + strings.Repeat(",x", maxAddressEntries)}, nil},
+		{"entries that are too long", []string{first + strings.Repeat(","+strings.Repeat("x", maxAddressEntryBytes+1), maxAddressEntries)}, nil},
+		{"the last ones are taken", []string{first + strings.Repeat(",", maxAddressEntries) + last}, []string{last}},
+		{"both ends are looked at", []string{first + strings.Repeat(",", maxAddressEntries-1) + last}, []string{first, last}},
+	} {
+		connection, claimed := RequestAddresses(request("192.0.2.10:4711", http.Header{"X-Forwarded-For": tc.lines}))
+		if connection != "192.0.2.10" || !slices.Equal(claimed, tc.want) {
+			t.Errorf("%s: %q, %q; want %q", tc.name, connection, claimed, tc.want)
+		}
+	}
+}
+
+// An entry above maxAddressEntryBytes is left out, and the others stay. The space around an entry
+// does not count, and every form of an address fits.
+func TestRequestAddresses_ALongEntryIsLeftOut(t *testing.T) {
+	withPort := func(n int) string { // an address with a port, n bytes long
+		const host, number = "203.0.113.7:", "443"
+		return host + strings.Repeat("0", n-len(host)-len(number)) + number
+	}
+	for _, tc := range []struct {
+		name, entry string
+		want        []string
+	}{
+		{"as long as the limit", withPort(maxAddressEntryBytes), []string{"198.51.100.4", "203.0.113.7", "10.0.0.1"}},
+		{"one byte more", withPort(maxAddressEntryBytes + 1), []string{"198.51.100.4", "10.0.0.1"}},
+		{"space around it", strings.Repeat(" ", 100) + "203.0.113.7" + strings.Repeat("\t", 100), []string{"198.51.100.4", "203.0.113.7", "10.0.0.1"}},
+		{"an IPv4 address in its longest form", "[0000:0000:0000:0000:0000:ffff:203.0.113.255]:65535", []string{"198.51.100.4", "203.0.113.255", "10.0.0.1"}},
+		{"the longest IPv6 address", "[2001:0db8:1111:2222:3333:4444:5555:6666]:65535", []string{"198.51.100.4", "2001:db8:1111:2222:3333:4444:5555:6666", "10.0.0.1"}},
+	} {
+		_, claimed := RequestAddresses(request("192.0.2.10:4711", http.Header{"X-Forwarded-For": {"198.51.100.4," + tc.entry + ",10.0.0.1"}}))
+		if !slices.Equal(claimed, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, claimed, tc.want)
+		}
+	}
+}
+
 func TestKey_ClaimedAddresses(t *testing.T) {
 	if KeyClaimedAddresses != "krateo.request.claimed_addresses" || MarkerClaimedAddressesCut != "claimed_addresses_cut" {
 		t.Fatalf("%q, %q", KeyClaimedAddresses, MarkerClaimedAddressesCut)

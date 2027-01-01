@@ -211,7 +211,8 @@ func RequestAddresses(r *http.Request) (connection string, claimed []string) // 
 `connection` is the address of the TCP peer (`RemoteAddr`), without its port and zone, and empty when there is none.
 `claimed` holds the addresses of every `X-Forwarded-For` line, then that of `X-Real-Ip`, one at most. Of an entry with a
 port or brackets the address stays; an entry without an address that can be written is left out. Both are in canonical
-form. It reads only `Header` and `RemoteAddr`. Call it with `RemoteAddr` as the server set it.
+form. At most the last 1,024 entries of `X-Forwarded-For` are looked at, and an entry above 64 bytes is left out. It reads
+only `Header` and `RemoteAddr`. Call it with `RemoteAddr` as the server set it.
 
 ## A controller's actor
 

@@ -1879,6 +1879,7 @@ ev.ClaimedAddresses = claimed // krateo.request.claimed_addresses: what the head
   with more than 8 entries it keeps the first 8 and the last and writes one `::/0` for all the others. So one `::/0` can
   stand for several addresses, and the number of entries is not the number of addresses.
 - **Always a list of strings**, also for one address. Of a long list the last 32 entries stay, marked `claimed_addresses_cut`.
+  `RequestAddresses` looks at the last 1,024 entries of `X-Forwarded-For` at most, and leaves out one above 64 bytes.
 - **Reading old and new records.** The last entry of `krateo.request.source_ips` is the connection. Everything before it,
   and everything in `krateo.request.claimed_addresses`, is what the headers say.
 
