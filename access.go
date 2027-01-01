@@ -113,13 +113,14 @@ func hasMarkerRec(p *record.Record, m string) bool {
 	return slices.Contains(strings.Split(strOf(p, KeyIncomplete), ","), m)
 }
 
-// v33SignalKeys and v33SignalMarkers are what a record carries that only v0.33.0 writes (condition v33_signal).
+// v33SignalKeys and v33SignalMarkers are what a record carries that only v0.33.0 and later write (condition v33_signal).
 var v33SignalKeys = []string{
 	KeyAccessRecipients, KeyAccessRecipientsCount, KeyAccessRecipientsBefore, KeyAccessRecipientsBeforeCount, KeyAccessBasis,
 	KeyAccessRulesAdded, KeyAccessRulesRemoved, KeyAccessRulesAddedCount, KeyAccessRulesRemovedCount, KeyAccessRuleNamesChanged,
 	KeyApprovalState, KeyAuthenticationTime, KeyAuthenticationStepUp,
+	KeyClaimedAddresses, // v0.40.0
 }
-var v33SignalMarkers = []string{"access_role", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", MarkerAccessListEntry, "authentication_methods", MarkerValueLength, MarkerSourceIPsCut, MarkerNameCut, MarkerValueLeftOut, MarkerRolesCut}
+var v33SignalMarkers = []string{"access_role", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", MarkerAccessListEntry, "authentication_methods", MarkerValueLength, MarkerSourceIPsCut, MarkerNameCut, MarkerValueLeftOut, MarkerRolesCut, MarkerClaimedAddressesCut}
 
 // v34SignalKeys and v34SignalMarkers are what a record carries that only v0.34.0 writes (condition v34_signal). The
 // scope of the object (krateo.audit.object_ref.scope) is in neither list: a v0.34.0 writer writes it on any record.
@@ -148,7 +149,7 @@ func signalOf(p *record.Record, keys, markers []string) bool {
 	return false
 }
 
-// v33Signal is the condition v33_signal: the record shows that its writer knows v0.34.0 (or Check is strict).
+// v33Signal is the condition v33_signal: the record shows that its writer knows v0.33.0 (or Check is strict).
 func v33Signal(p *record.Record) bool { return signalOf(p, v33SignalKeys, v33SignalMarkers) }
 
 // v34Signal is the condition v34_signal: the record shows that its writer knows v0.34.0 (or Check is strict).

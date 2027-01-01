@@ -609,8 +609,19 @@ type Event struct {
 	ServerAddress string
 
 	// What the writer received, for a writer that serves requests.
-	RequestURI string   // krateo.request.uri: path and query only
-	SourceIPs  []string // krateo.request.source_ips: forwarded entries, then the peer
+	RequestURI string // krateo.request.uri: path and query only
+	// SourceIPs is the address of the connection, one entry (krateo.request.source_ips), when the
+	// writer fills ClaimedAddresses: RequestAddresses gives both. A writer that does not may still
+	// put forwarded entries before it: the last entry is the connection.
+	SourceIPs []string
+	// ClaimedAddresses are the addresses named by the request's headers
+	// (krateo.request.claimed_addresses, v0.40.0), as RequestAddresses returns them: not the address
+	// of the client and not a policy key. Emit writes each in its canonical form
+	// (NormalizeClientAddress) without port and brackets, leaves out what holds no address, with no
+	// marker, and keeps the last MaxClaimedAddresses (marker claimed_addresses_cut). Always a list,
+	// also for one address. Fill it only once the log collector treats the key as it treats
+	// krateo.request.source_ips.
+	ClaimedAddresses []string
 	// ClientAddress is the address of the client that made the request, as
 	// established by a trusted edge in front of the writer
 	// (krateo.request.client_address, v0.24.0). Set it only when that edge
@@ -1821,6 +1832,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 
 	add(KeyRequestURI, ev.RequestURI)
 	strs(KeySourceIPs, ev.SourceIPs)
+	strs(KeyClaimedAddresses, onlyAddresses(ev.ClaimedAddresses))
 	// Only a bare address, normalised; anything else is omitted, no marker:
 	// an absent client address is "not established", never a gap.
 	if a, ok := NormalizeClientAddress(ev.ClientAddress); ok {

@@ -116,6 +116,8 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	"krateo.audit.identity_provider.impersonator.id", "krateo.audit.identity_provider.impersonator.name", "krateo.audit.identity_provider.impersonator.realm",
 	// v0.39.0: the decision on an access request.
 	"krateo.audit.decision", "krateo.audit.decision_reason", "krateo.audit.decision_text_given",
+	// v0.40.0: the addresses named by a request's headers.
+	"krateo.request.claimed_addresses",
 	// v0.33.0-rc.2: how many groups a person has, written only where the list was cut.
 	"krateo.audit.user.roles_count", "krateo.audit.impersonated_user.roles_count", "krateo.audit.left_out_bytes",
 	// v0.32.0: a recording kept in pieces, the replay's check, the source of a step's time and the steps of a grant.

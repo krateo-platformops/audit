@@ -209,7 +209,7 @@ func TestSchema_IdentityAndAssertion(t *testing.T) {
 		"krateo.audit.pam.grant_id",       // v0.19.0: a grant's name can carry a person's
 		"krateo.audit.approver.user.name", // the grant exchange: who approved a grant
 		"krateo.audit.membership.group",   // identity-lifecycle#100
-		"krateo.request.client_address",
+		"krateo.request.client_address", "krateo.request.claimed_addresses",
 		"krateo.audit.affected_user.uid",                                                                      // v0.24.0: an address can be personal data
 		"krateo.audit.reserved_for.claim",                                                                     // v0.27.0: the account a name is reserved for
 		"krateo.audit.moved_to.claim",                                                                         // v0.38.0: the account a username is moved to

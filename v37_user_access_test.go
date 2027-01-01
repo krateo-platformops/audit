@@ -504,7 +504,7 @@ var (
 	fieldsWritten = []string{
 		"UserName", "UserRoles", "ActorClass", "EndUserID", "OnBehalfOf", "Delegation", "ImpersonatedUser", "ImpersonatedRoles", "AffectedUserUID",
 		"Action", "Verb", "Outcome", "DenialReason", "Preview", "DryRun", "DryRunUnknown", "SourceIPsOmitted", "Group", "Version", "Resource",
-		"ObjectName", "ObjectScope", "ObjectUID", "ServerAddress", "SourceIPs", "ClientAddress", "ReceivedTime", "RequestID", "RecordPhase", "Time",
+		"ObjectName", "ObjectScope", "ObjectUID", "ServerAddress", "SourceIPs", "ClaimedAddresses", "ClientAddress", "ReceivedTime", "RequestID", "RecordPhase", "Time",
 	}
 	fieldsLeftOut = []string{
 		"Message", "ApproverUserName", "AffectedUser", "GroupMemberCount", "PolicyCode", "ErrorType", "AuthenticationMethods",

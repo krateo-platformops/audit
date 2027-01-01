@@ -9,6 +9,30 @@ timestamp: 2027-01-01T00:00:00Z
 
 # Log
 
+- **2027-01-01**: v0.40.0. Additive: a record that uses none of it is judged and written as in v0.39.0.
+  - **The addresses named by a request's headers have a field of their own.** `krateo.request.claimed_addresses`
+    (`Event.ClaimedAddresses`), optional for the request, gateway and action writers, identity: the entries of every
+    `X-Forwarded-For` line, in order, then the address of `X-Real-Ip`, one at most, when it is not among them. Always a
+    list of strings, also for one address; format `ip_address_or_network` (a network only where the log collector shortened
+    an address; one `::/0` can stand for several addresses it left out). Emit writes only addresses, in canonical form,
+    without port and brackets; an entry that holds no such address is left out with no mark, so the list can have gaps. At
+    most the last 32 entries and 2,048 bytes
+    (`audit.MaxClaimedAddresses`, `MaxClaimedAddressesBytes`); a longer list has the new marker `claimed_addresses_cut`
+    (`audit.MarkerClaimedAddressesCut`).
+  - **A writer may send the key only once the log collector treats it as it treats `krateo.request.source_ips`**: shortened
+    under the same conditions, and kept out of everything that is not an audit record. The version meant to do so first is
+    `otel-collector-daemonset` 0.1.77; what counts is what the collector in use does, not its number. Readers and the
+    collector move first: an older version of this library reports the key as `not-in-schema`, and a record with the new
+    marker as `bad-format`.
+  - **`audit.RequestAddresses(req)`** returns the address of the connection, for `Event.SourceIPs`, and the addresses named by the
+    headers, for `Event.ClaimedAddresses`. One function for every writer that serves requests. It looks at the last 1,024
+    entries of `X-Forwarded-For` at most, and leaves out one above 64 bytes.
+  - **`krateo.request.source_ips`: text only, its rules are unchanged.** Beside the new key it holds the address of the
+    connection and nothing else. A record with forwarded entries in it stays valid. One rule reads both: the last entry is
+    the connection; everything before it, and everything in the new key, is what the headers say.
+  - A refusal made before the person was looked up may carry the key (`audit.EarlyRefusalKeys()`).
+  - A record with the key or its marker shows that its writer is newer than v0.33.0 (condition `v33_signal`): `Check` and
+    `auditschema sql` report a value above its limit in it (`too-long`), also a list of claimed addresses.
 - **2027-01-01**: v0.39.0. Additive: a record that uses none of it is judged and written as in v0.38.0, with the two
   exceptions named below (the path of a resource, the label of a counter) and two in Check, both about
   `krateo.audit.membership.group`: on `idp.admin.*` the key of a writer that may not carry it is reported once, as

@@ -409,8 +409,9 @@ func (s *schema) validate() error {
 		if k.Asserted && (k.Marker != "" || slices.Contains(s.Target.Keys, k.Name)) {
 			return fmt.Errorf("key %q: an asserted key is never marked and never a target", k.Name)
 		}
-		if k.Format != "" && k.Format != "delegation_link" && k.Type != "string" {
-			return fmt.Errorf("key %q: format %s needs a string key, not %s", k.Name, k.Format, k.Type)
+		// Of a list, every entry has the format: Check applies it to each one.
+		if k.Format != "" && k.Type != "string" && k.Type != "string[]" {
+			return fmt.Errorf("key %q: format %s needs a string key or a list of strings, not %s", k.Name, k.Format, k.Type)
 		}
 		if (k.Minimum != nil || k.LessThan != "") && k.Type != "int" {
 			return fmt.Errorf("key %q: minimum and less_than bound an int key, not %s", k.Name, k.Type)
