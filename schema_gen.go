@@ -1303,9 +1303,19 @@ const (
 	// once.
 	KeyAccountGroupsCount = "krateo.audit.account.groups_count"
 	// KeyAccountGroupsBefore is "krateo.audit.account.groups_before". The groups
-	// of the local account before the change (v0.34.0), only when the writer read
-	// them, never guessed: usually absent, because the writer keeps no copy of
-	// these accounts. Never marked.
+	// of the local account before an update or a patch that the API server
+	// accepted (v0.34.0), from the writer's copy or its own read of the old
+	// object, never guessed. From v0.40.0 left out with the marker
+	// account_groups_before when the writer cannot say: the groups the account had
+	// before the write are not known. Never marked when the write created the
+	// account (the answer's code is 201: there was no before, so from v0.40.0 Emit
+	// does not write the list either), on a write to a subresource, on a write
+	// that was refused or not answered, nor with krateo.audit.access.basis
+	// requested. A record without a basis, as when the writer knows no groups at
+	// all, is marked too. On a record that does not show v0.40.0 (see
+	// account_before_expected) a missing value with no marker may be either. A
+	// delete may carry the last groups and never needs them. An empty list says
+	// that the account had no groups.
 	KeyAccountGroupsBefore = "krateo.audit.account.groups_before"
 	// KeyAccountGroupsBeforeCount is "krateo.audit.account.groups_before_count".
 	// How many groups the local account had before. The real number: entries that
@@ -3253,6 +3263,19 @@ const (
 	// cached, and not created by it (access_created_by_update). A refusal, a
 	// failure and a write without a basis are not expected to have one.
 	CondAccessBeforeExpected Condition = "access_before_expected"
+	// CondAccountBeforeExpected: krateo.audit.account.groups_before is written, or
+	// marked: a write to a local account (account_group_write) with the verb
+	// update or patch, not to a subresource, the outcome success,
+	// krateo.audit.access.basis not requested, and not answered with the code 201,
+	// on a record that shows that its writer knows v0.40.0: it carries
+	// krateo.request.claimed_addresses, or names the marker claimed_addresses_cut
+	// or account_groups_before in krateo.audit.incomplete. A record without a
+	// basis, as when the writer knows no groups at all, is expected to have one. A
+	// refusal, a failure and a basis requested are not expected to have one. An
+	// earlier record shows none of these and stays valid. Emit always writes the
+	// key or the marker; audit.CheckStrict judges every record as if it showed
+	// v0.40.0.
+	CondAccountBeforeExpected Condition = "account_before_expected"
 	// CondAccessPersonRecipient: A role binding has exactly one recipient and it
 	// is a person: the count is 1, the list holds one entry and it is
 	// `User/<name>` with a name that does not start with `system:` (components and
@@ -3352,15 +3375,15 @@ const (
 	// groups_before_count, krateo.audit.invitation.groups, groups_count,
 	// krateo.audit.membership.origin or one of its origin_ref keys,
 	// krateo.audit.baseline.groups or krateo.audit.helm_hook, or names one of the
-	// markers account_groups, invitation_groups, membership_origin or
-	// acted_by_name in krateo.audit.incomplete. The scope of the object
-	// (krateo.audit.object_ref.scope) is no signal: a v0.34.0 writer writes it. A
-	// record that was valid in an earlier release (v0.34.0 included) shows none of
-	// them and stays valid under schema 1: the keys of v0.34.0 are required only
-	// of a record that shows the signal. Emit always writes the key or the marker,
-	// so a record of this release always shows it; audit.CheckStrict, which
-	// audittest uses (and Check evaluated for Emit's own marking) judges every
-	// record as if it did.
+	// markers account_groups, account_groups_before (v0.40.0), invitation_groups,
+	// membership_origin or acted_by_name in krateo.audit.incomplete. The scope of
+	// the object (krateo.audit.object_ref.scope) is no signal: a v0.34.0 writer
+	// writes it. A record that was valid in an earlier release (v0.34.0 included)
+	// shows none of them and stays valid under schema 1: the keys of v0.34.0 are
+	// required only of a record that shows the signal. Emit always writes the key
+	// or the marker, so a record of this release always shows it;
+	// audit.CheckStrict, which audittest uses (and Check evaluated for Emit's own
+	// marking) judges every record as if it did.
 	CondV34Signal Condition = "v34_signal"
 	// CondAccessBindingExpected: access_binding_write and v33_signal: a write to a
 	// role binding that shows v0.33.0. krateo.audit.access.role_kind and
@@ -4058,9 +4081,9 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM, WriterIdentityProvider}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondUserAccessPerson, CondUserAccessUIDUnknown, CondUserAccessReasonMismatch, CondPersonFromRequest, CondAccessRefused, CondPhaseAction, CondAffectedUIDAction, CondAffectedUIDExpected, CondCompareAction, CondAuditGap, CondItemsNothingExecuted, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondReviewDecidedByPerson, CondReviewDecidedByNoPerson, CondPersonNamed, CondReviewPersonUnexpected, CondAccessBindingWrite, CondAccessRoleWrite, CondAccessWrite, CondAccessRoleAllowed, CondAccessBasisNeeded, CondAccessBasisContradictsOutcome, CondObjectScopeContradicts, CondAccessCreatedByUpdate, CondAccessBeforeExpected, CondAccessPersonRecipient, CondAccessRecipientsCountMismatch, CondApprovalStepNoneAllowed, CondAffectedUserRequired, CondMembershipOrBaseline, CondAffectedUIDAllowed, CondMembershipOriginReferenced, CondOriginRefNameAllowed, CondBaselineWithGroup, CondBaselineWithoutGroup, CondGroupNamedAllowed, CondGroupCountAllowed, CondAccountGroupWrite, CondInvitationWrite, CondV33Signal, CondV34Signal, CondAccessBindingExpected, CondAccessRoleExpected, CondAccessRulesExpected, CondAccountGroupExpected, CondInvitationExpected, CondMembershipOriginExpected, CondConsentExpected, CondAccessRequestDecision, CondAccessRequestRejected, CondMembershipObjectStep, CondMembershipOriginAllowed, CondMembershipObjectDirect, CondControllerVerbRefused, CondMembershipObjectNamed, CondMembershipObjectUIDExpected, CondMembershipObjectFailed, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPLinkActions, CondIDPSessionLinkActions, CondIDPSessionActions, CondIDPSessionHashNull, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProviderLinkSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondIDPAccountOrAdmin, CondIDPUserCreated, CondIDPGroupsListed, CondIDPGroupsCounted, CondIDPImpersonated, CondIDPImpersonatorActions, CondIDPImpersonatorNamed, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondLookupSucceeded, CondAffectedClaimAllowed, CondSessionAction, CondAssertedCauseAllowed, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionRemovalSucceeded, CondLogoutSucceeded, CondLogoutActorNotHuman, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondUsernameMove, CondUsernameMoveSucceeded, CondDryRunStated, CondAffectedClaimRequired, CondUsernameRetire, CondAccountRealmAction, CondRealmAllowed, CondNoClaimAllowed, CondPersonActorNotHuman, CondSignerTimeoutAllowed, CondPAMTimed, CondPAMAnswered, CondPAMAuthorisedByGrant, CondPAMReplayListing, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondGrantExpire, CondGrantPersonStep, CondActedByExpected, CondActedByNamed, CondActedByProgramAllowed, CondGrantTimesAllowed, CondGrantTimesRequired, CondGrantTimesUnpaired, CondGrantTargetWithoutScope, CondGrantObjectMismatch, CondGrantRequestIDMismatch, CondGrantPhaseMismatch, CondGrantStep, CondPAMReplayAnswered, CondPAMReplayPerson, CondPAMReplayOwnSession, CondPAMCheckContradictsOutcome, CondPAMCheckGiven, CondPAMNullGivenHead, CondPAMStatusExpected, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMCapturePartial, CondPAMCaptureReasoned, CondPAMNotStartedPartial, CondPAMNullHead, CondPAMKeyContradictsPieces, CondPAMInPieces, CondPAMWholeStored, CondPAMObjectStored, CondPAMPiecesAllowed, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondUserAccessPerson, CondUserAccessUIDUnknown, CondUserAccessReasonMismatch, CondPersonFromRequest, CondAccessRefused, CondPhaseAction, CondAffectedUIDAction, CondAffectedUIDExpected, CondCompareAction, CondAuditGap, CondItemsNothingExecuted, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondReviewDecidedByPerson, CondReviewDecidedByNoPerson, CondPersonNamed, CondReviewPersonUnexpected, CondAccessBindingWrite, CondAccessRoleWrite, CondAccessWrite, CondAccessRoleAllowed, CondAccessBasisNeeded, CondAccessBasisContradictsOutcome, CondObjectScopeContradicts, CondAccessCreatedByUpdate, CondAccessBeforeExpected, CondAccountBeforeExpected, CondAccessPersonRecipient, CondAccessRecipientsCountMismatch, CondApprovalStepNoneAllowed, CondAffectedUserRequired, CondMembershipOrBaseline, CondAffectedUIDAllowed, CondMembershipOriginReferenced, CondOriginRefNameAllowed, CondBaselineWithGroup, CondBaselineWithoutGroup, CondGroupNamedAllowed, CondGroupCountAllowed, CondAccountGroupWrite, CondInvitationWrite, CondV33Signal, CondV34Signal, CondAccessBindingExpected, CondAccessRoleExpected, CondAccessRulesExpected, CondAccountGroupExpected, CondInvitationExpected, CondMembershipOriginExpected, CondConsentExpected, CondAccessRequestDecision, CondAccessRequestRejected, CondMembershipObjectStep, CondMembershipOriginAllowed, CondMembershipObjectDirect, CondControllerVerbRefused, CondMembershipObjectNamed, CondMembershipObjectUIDExpected, CondMembershipObjectFailed, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPLinkActions, CondIDPSessionLinkActions, CondIDPSessionActions, CondIDPSessionHashNull, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProviderLinkSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondIDPAccountOrAdmin, CondIDPUserCreated, CondIDPGroupsListed, CondIDPGroupsCounted, CondIDPImpersonated, CondIDPImpersonatorActions, CondIDPImpersonatorNamed, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondLookupSucceeded, CondAffectedClaimAllowed, CondSessionAction, CondAssertedCauseAllowed, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionRemovalSucceeded, CondLogoutSucceeded, CondLogoutActorNotHuman, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondUsernameMove, CondUsernameMoveSucceeded, CondDryRunStated, CondAffectedClaimRequired, CondUsernameRetire, CondAccountRealmAction, CondRealmAllowed, CondNoClaimAllowed, CondPersonActorNotHuman, CondSignerTimeoutAllowed, CondPAMTimed, CondPAMAnswered, CondPAMAuthorisedByGrant, CondPAMReplayListing, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondGrantExpire, CondGrantPersonStep, CondActedByExpected, CondActedByNamed, CondActedByProgramAllowed, CondGrantTimesAllowed, CondGrantTimesRequired, CondGrantTimesUnpaired, CondGrantTargetWithoutScope, CondGrantObjectMismatch, CondGrantRequestIDMismatch, CondGrantPhaseMismatch, CondGrantStep, CondPAMReplayAnswered, CondPAMReplayPerson, CondPAMReplayOwnSession, CondPAMCheckContradictsOutcome, CondPAMCheckGiven, CondPAMNullGivenHead, CondPAMStatusExpected, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMCapturePartial, CondPAMCaptureReasoned, CondPAMNotStartedPartial, CondPAMNullHead, CondPAMKeyContradictsPieces, CondPAMInPieces, CondPAMWholeStored, CondPAMObjectStored, CondPAMPiecesAllowed, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
-var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_name", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "dry_run", "authentication_methods", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "access_role", "membership_origin", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", "account_groups", "invitation_groups", "stream_id", "grant_id", "content_object_key", "content_hash", "content_head_hash", "acted_by_name", "grant_scope_name", "resource_path", "groups_at_reading", "impersonator_id", "actor_id", "refused_value", "writer", "value_length", "value_left_out", "roles_cut", "name_cut", "source_ips_cut", "claimed_addresses_cut", "user_agent_cut", "access_list_entry", "target"}
+var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_name", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "dry_run", "authentication_methods", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "access_role", "membership_origin", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", "account_groups", "account_groups_before", "invitation_groups", "stream_id", "grant_id", "content_object_key", "content_hash", "content_head_hash", "acted_by_name", "grant_scope_name", "resource_path", "groups_at_reading", "impersonator_id", "actor_id", "refused_value", "writer", "value_length", "value_left_out", "roles_cut", "name_cut", "source_ips_cut", "claimed_addresses_cut", "user_agent_cut", "access_list_entry", "target"}
 
 var schemaTarget = TargetRule{
 	Marker: "target",
@@ -8316,7 +8339,7 @@ var schemaKeys = []KeySpec{
 		Semconv:        "none",
 		Values:         nil,
 		Format:         "",
-		Marker:         "",
+		Marker:         "account_groups_before",
 		Identity:       true,
 		Asserted:       false,
 		ReplacedBy:     "",
@@ -8329,9 +8352,9 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       50,
 		EmptyList:      true,
-		Description:    "The groups of the local account before the change (v0.34.0), only when the writer read them, never guessed: usually absent, because the writer keeps no copy of these accounts. Never marked.",
+		Description:    "The groups of the local account before an update or a patch that the API server accepted (v0.34.0), from the writer's copy or its own read of the old object, never guessed. From v0.40.0 left out with the marker account_groups_before when the writer cannot say: the groups the account had before the write are not known. Never marked when the write created the account (the answer's code is 201: there was no before, so from v0.40.0 Emit does not write the list either), on a write to a subresource, on a write that was refused or not answered, nor with krateo.audit.access.basis requested. A record without a basis, as when the writer knows no groups at all, is marked too. On a record that does not show v0.40.0 (see account_before_expected) a missing value with no marker may be either. A delete may carry the last groups and never needs them. An empty list says that the account had no groups.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:          {Level: LevelOptional, Format: "printable_text"},
+			WriterRequest:          {Level: LevelConditional, When: "a local account is updated or patched, the API server accepted it and it did not create the account, on a record that shows v0.40.0 (required, or marked account_groups_before)", Check: CondAccountBeforeExpected, Markable: true, Format: "printable_text"},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},

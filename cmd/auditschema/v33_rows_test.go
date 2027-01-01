@@ -202,7 +202,7 @@ func v33Rows() [][]attribute.KeyValue {
 	for _, k := range []string{audit.KeyAccountGroups, audit.KeyAccountGroupsBefore, audit.KeyInvitationGroups, audit.KeyMembershipOrigin, audit.KeyMembershipOriginRefUID, audit.KeyBaselineGroups, audit.KeyHelmHook} {
 		add(s(k, "x"))
 	}
-	for _, m := range []string{"account_groups", "invitation_groups", "membership_origin", "acted_by_name", "access_role", "subresource"} {
+	for _, m := range []string{"account_groups", "account_groups_before", "invitation_groups", "membership_origin", "acted_by_name", "access_role", "subresource"} {
 		add(s(audit.KeyIncomplete, m))
 	}
 	// audit_gap (v0.34.0): the action alone, and with the outcome.

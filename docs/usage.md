@@ -1843,7 +1843,9 @@ Two values more for the pam writer. A record that uses neither is as in v0.35.0,
 
 ## Adopting v0.40.0
 
-Everything is additive: a record that uses none of it is judged and written as in v0.39.0.
+Everything is additive: a record that uses none of it is judged and written as in v0.39.0. There is one exception, the record
+of a write to a local account, also of a writer that changes nothing: an accepted change without the groups before has a new
+marker, and a list of groups before is no longer written with the code 201 (see below).
 
 **The addresses named by a request's headers have a field of their own.** A writer that serves requests takes both from
 one function:
@@ -1861,7 +1863,7 @@ ev.ClaimedAddresses = claimed // krateo.request.claimed_addresses: what the head
   record. An address can be personal data, and the collector goes by the name of the key. The version meant to do so first
   is `otel-collector-daemonset` 0.1.77; what counts is what the collector in use does, not its number. Readers move first
   too: an older version of this library reports the key as `not-in-schema`. Without `ClaimedAddresses` a writer on this
-  version writes what it wrote before.
+  version writes the addresses as before.
 - **The sizes of the whole record are judged** once it carries the key or its marker: `Check` and `auditschema sql` then report
   every value above its limit as `too-long`, not only this list (condition `v33_signal`). Emit cuts every value to its limit,
   so this concerns a writer that makes its records without Emit: it cuts its values itself (see "Every value has a
@@ -1882,6 +1884,20 @@ ev.ClaimedAddresses = claimed // krateo.request.claimed_addresses: what the head
 - **Always a list of strings**, also for one address. Of a long list the last 32 entries stay, marked `claimed_addresses_cut`.
 - **Reading old and new records.** The last entry of `krateo.request.source_ips` is the connection. Everything before it,
   and everything in `krateo.request.claimed_addresses`, is claimed.
+
+**The groups an account had before a change are there, or marked.** `Event.AccountGroupsBefore` is nil when the writer does
+not know them; an empty list says that the account had none.
+
+- When it is nil, Emit sets the marker `account_groups_before` by itself: on an update or a patch of a local account that the
+  API server accepted, not answered with 201 and not to a subresource, unless `krateo.audit.access.basis` is `requested`. Emit
+  leaves the basis out when the writer hands over no list of groups at all; such a record has the marker too. Nothing to do
+  for a writer, and a sentence about it in the message is no longer needed.
+- With the code 201 the write created the account: there was no before. Emit writes neither the marker nor a list that is
+  handed over, as for `krateo.audit.access.recipients_before`.
+- `Check` and `auditschema sql` ask for the list or the marker only on a record that shows v0.40.0: it carries
+  `krateo.request.claimed_addresses`, or names `claimed_addresses_cut` or `account_groups_before`. A record written before
+  stays valid. `CheckStrict` asks for it on every record.
+- **Readers first:** an older version of this library reports the marker as `bad-format`.
 
 ## Adopting v0.38.0
 

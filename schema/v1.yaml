@@ -576,6 +576,20 @@ conditions:
       outcome success, krateo.audit.access.basis result or cached, and not
       created by it (access_created_by_update). A refusal, a failure and a
       write without a basis are not expected to have one.
+  - id: account_before_expected
+    go: CondAccountBeforeExpected
+    description: >-
+      krateo.audit.account.groups_before is written, or marked: a write to a
+      local account (account_group_write) with the verb update or patch, not to
+      a subresource, the outcome success, krateo.audit.access.basis not
+      requested, and not answered with the code 201, on a record that shows that
+      its writer knows v0.40.0: it carries krateo.request.claimed_addresses, or
+      names the marker claimed_addresses_cut or account_groups_before in
+      krateo.audit.incomplete. A record without a basis, as when the writer
+      knows no groups at all, is expected to have one. A refusal, a failure and
+      a basis requested are not expected to have one. An earlier record shows
+      none of these and stays valid. Emit always writes the key or the marker;
+      audit.CheckStrict judges every record as if it showed v0.40.0.
   - id: access_person_recipient
     go: CondAccessPersonRecipient
     description: >-
@@ -698,20 +712,21 @@ conditions:
   - id: v34_signal
     go: CondV34Signal
     description: >-
-      The record shows that its writer knows v0.34.0: it carries one of the keys
-      krateo.audit.account.groups, groups_count, groups_before,
+      The record shows that its writer knows v0.34.0: it carries one of the
+      keys krateo.audit.account.groups, groups_count, groups_before,
       groups_before_count, krateo.audit.invitation.groups, groups_count,
       krateo.audit.membership.origin or one of its origin_ref keys,
-      krateo.audit.baseline.groups or krateo.audit.helm_hook, or names one of the
-      markers account_groups, invitation_groups, membership_origin or
-      acted_by_name in krateo.audit.incomplete. The scope of the object
+      krateo.audit.baseline.groups or krateo.audit.helm_hook, or names one of
+      the markers account_groups, account_groups_before (v0.40.0),
+      invitation_groups, membership_origin or acted_by_name in
+      krateo.audit.incomplete. The scope of the object
       (krateo.audit.object_ref.scope) is no signal: a v0.34.0 writer writes it.
-      A record that was valid in an earlier release (v0.34.0 included) shows none
-      of them and stays valid under schema 1: the keys of v0.34.0 are required
-      only of a record that shows the signal. Emit always writes the key or the
-      marker, so a record of this release always shows it; audit.CheckStrict,
-      which audittest uses (and Check evaluated for Emit's own marking) judges
-      every record as if it did.
+      A record that was valid in an earlier release (v0.34.0 included) shows
+      none of them and stays valid under schema 1: the keys of v0.34.0 are
+      required only of a record that shows the signal. Emit always writes the
+      key or the marker, so a record of this release always shows it;
+      audit.CheckStrict, which audittest uses (and Check evaluated for Emit's
+      own marking) judges every record as if it did.
   - id: access_binding_expected
     go: CondAccessBindingExpected
     description: >-
@@ -5792,13 +5807,24 @@ keys:
     identity: true
     max_items: 50
     empty_list: true
+    marker: account_groups_before
     only_when: account_group_write
     description: >-
-      The groups of the local account before the change (v0.34.0), only
-      when the writer read them, never guessed: usually absent, because the
-      writer keeps no copy of these accounts. Never marked.
+      The groups of the local account before an update or a patch that the API
+      server accepted (v0.34.0), from the writer's copy or its own read of the
+      old object, never guessed. From v0.40.0 left out with the marker
+      account_groups_before when the writer cannot say: the groups the account
+      had before the write are not known. Never marked when the write created
+      the account (the answer's code is 201: there was no before, so from
+      v0.40.0 Emit does not write the list either), on a write to a
+      subresource, on a write that was refused or not answered, nor with
+      krateo.audit.access.basis requested. A record without a basis, as when
+      the writer knows no groups at all, is marked too. On a record that does
+      not show v0.40.0 (see account_before_expected) a missing value with no
+      marker may be either. A delete may carry the last groups and
+      never needs them. An empty list says that the account had no groups.
     writers:
-      request: {level: optional, format: printable_text}
+      request: {level: conditional, when: "a local account is updated or patched, the API server accepted it and it did not create the account, on a record that shows v0.40.0 (required, or marked account_groups_before)", check: account_before_expected, markable: true, format: printable_text}
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable

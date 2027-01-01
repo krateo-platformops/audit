@@ -253,6 +253,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondAccessCreatedByUpdate:         accessCreatedByUpdateSQL,
 	audit.CondObjectScopeContradicts:        "(" + attr(audit.KeyObjectScope) + " = 'cluster' AND " + attr(audit.KeyNamespace) + " != '' AND NOT (" + attr(audit.KeyObjectAPIGroup) + " = '' AND " + attr(audit.KeyObjectResource) + " = 'namespaces'))",
 	audit.CondAccessBeforeExpected:          "(" + accessBindingWriteSQL + " AND " + attr(audit.KeyVerb) + " IN ('update', 'patch') AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyAccessBasis) + " IN ('result', 'cached') AND NOT " + accessCreatedByUpdateSQL + ")",
+	audit.CondAccountBeforeExpected:         "(" + accountWriteSQL + " AND " + attr(audit.KeyVerb) + " IN ('update', 'patch') AND " + attr(audit.KeyObjectSubresource) + " = '' AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyAccessBasis) + " != 'requested' AND " + attr(audit.KeyHTTPStatusCode) + " != '201' AND " + v40SignalSQL + ")",
 	audit.CondAccessPersonRecipient:         accessPersonRecipientSQL,
 	audit.CondAccessRecipientsCountMismatch: "((" + attr(audit.KeyAccessRecipients) + " = '[]' AND match(" + attr(audit.KeyAccessRecipientsCount) + ", '^[1-9][0-9]*$') AND NOT " + marked("access_list_entry") + ") OR (" + attr(audit.KeyAccessRecipientsCount) + " = '0' AND " + attr(audit.KeyAccessRecipients) + " != '' AND " + attr(audit.KeyAccessRecipients) + " != '[]'))",
 	audit.CondAffectedUserRequired:          "((" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ") OR " + moveSucceededSQL + " OR " + retireSucceededSQL + " OR " + accessPersonRecipientSQL + ")",
@@ -842,7 +843,8 @@ var (
 	v34SignalSQL = signalSQL([]string{audit.KeyAccountGroups, audit.KeyAccountGroupsCount, audit.KeyAccountGroupsBefore, audit.KeyAccountGroupsBeforeCount,
 		audit.KeyInvitationGroups, audit.KeyInvitationGroupsCount, audit.KeyMembershipOrigin, audit.KeyMembershipOriginRefAPIGroup, audit.KeyMembershipOriginRefResource,
 		audit.KeyMembershipOriginRefUID, audit.KeyMembershipOriginRefNamespace, audit.KeyMembershipOriginRefName, audit.KeyBaselineGroups, audit.KeyHelmHook},
-		[]string{"account_groups", "invitation_groups", "membership_origin", "acted_by_name", audit.MarkerUserAgentCut})
+		[]string{"account_groups", "account_groups_before", "invitation_groups", "membership_origin", "acted_by_name", audit.MarkerUserAgentCut})
+	v40SignalSQL             = signalSQL([]string{audit.KeyClaimedAddresses}, []string{audit.MarkerClaimedAddressesCut, "account_groups_before"})
 	accessCreatedByUpdateSQL = "(" + accessBindingWriteSQL + " AND " + attr(audit.KeyVerb) + " IN ('update', 'patch') AND " + attr(audit.KeyHTTPStatusCode) + " = '201')"
 	accessAnyKeySQL          = attr(audit.KeyAccessRoleKind) + " != '' OR " + attr(audit.KeyAccessRoleName) + " != '' OR " + attr(audit.KeyAccessRecipients) + " != '' OR " +
 		attr(audit.KeyAccessRecipientsBefore) + " != '' OR " + attr(audit.KeyAccessRulesAdded) + " != '' OR " + attr(audit.KeyAccessRulesRemoved) + " != ''" + " OR " + attr(audit.KeyAccountGroups) + " != '' OR " + attr(audit.KeyAccountGroupsBefore) + " != '' OR " + attr(audit.KeyInvitationGroups) + " != ''"

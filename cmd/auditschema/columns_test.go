@@ -1104,6 +1104,19 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"an account write without groups", dropKeys(acct, func(k string) bool { return k == audit.KeyAccountGroups })},
 			fixtureRow{"an invitation, complete", inv},
 			fixtureRow{"an invitation without groups", dropKeys(inv, func(k string) bool { return k == audit.KeyInvitationGroups })})
+		// v0.40.0: the groups an account had before an accepted change are there or marked, on a record that shows v0.40.0.
+		changed := dropKeys(setKey(acct, attribute.String(audit.KeyOutcome, audit.OutcomeSuccess), attribute.Int(audit.KeyHTTPStatusCode, 200), attribute.String(audit.KeyAccessBasis, "result")),
+			func(k string) bool { return k == audit.KeyObjectSubresource || k == audit.KeyIncomplete })
+		noBefore := dropKeys(changed, func(k string) bool {
+			return k == audit.KeyAccountGroupsBefore || k == audit.KeyAccountGroupsBeforeCount
+		})
+		rows = append(rows,
+			fixtureRow{"an account changed, the groups before known", changed},
+			fixtureRow{"an account changed, the groups before neither known nor marked", noBefore},
+			fixtureRow{"an account changed, no basis, the groups before neither known nor marked", dropKeys(noBefore, func(k string) bool { return k == audit.KeyAccessBasis })},
+			fixtureRow{"an account changed, the groups before marked", setKey(noBefore, attribute.String(audit.KeyIncomplete, "account_groups_before"))},
+			fixtureRow{"an account changed, a record of before v0.40.0", dropKeys(noBefore, func(k string) bool { return k == audit.KeyClaimedAddresses })},
+			fixtureRow{"an account created by an update", setKey(noBefore, attribute.Int(audit.KeyHTTPStatusCode, 201))})
 	}
 
 	return rows
