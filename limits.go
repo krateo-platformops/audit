@@ -32,6 +32,11 @@ const (
 	// entry above MaxAccessEntryBytes is cut and keeps its place; the record names the marker source_ips_cut.
 	MaxSourceIPs      = 32
 	MaxSourceIPsBytes = 2048
+	// MaxClaimedAddresses and MaxClaimedAddressesBytes limit krateo.request.claimed_addresses
+	// (v0.40.0): a longer list keeps its LAST entries, in order, and the record names the marker
+	// claimed_addresses_cut.
+	MaxClaimedAddresses      = 32
+	MaxClaimedAddressesBytes = 2048
 	// MaxListEntries and MaxListBytes are the general limit of a list of strings with no rule of
 	// its own: 50 entries and 8,192 bytes together, the first entries kept, marked value_left_out. An
 	// entry above MaxAccessEntryBytes is left out, never cut.
@@ -67,6 +72,9 @@ const (
 	// MarkerSourceIPsCut says that krateo.request.source_ips was cut to its last entries (v0.33.0).
 	// The marker source_ips keeps its meaning: the addresses are not known.
 	MarkerSourceIPsCut = "source_ips_cut"
+	// MarkerClaimedAddressesCut says that krateo.request.claimed_addresses was cut to its last
+	// entries (v0.40.0).
+	MarkerClaimedAddressesCut = "claimed_addresses_cut"
 	// MarkerUserAgentCut says that the user agent was cut at maxUserAgentLength and ends with
 	// userAgentTruncateSuffix (v0.34.0): the value is its first part, not the whole user agent.
 	MarkerUserAgentCut = "user_agent_cut"
@@ -141,6 +149,7 @@ type listLimit struct {
 // listLimits are the lists with a rule of their own. Every other list has defaultListLimit.
 var listLimits = map[string]listLimit{
 	KeySourceIPs:              {entries: MaxSourceIPs, bytes: MaxSourceIPsBytes, keepLast: true, marker: MarkerSourceIPsCut},
+	KeyClaimedAddresses:       {entries: MaxClaimedAddresses, bytes: MaxClaimedAddressesBytes, keepLast: true, marker: MarkerClaimedAddressesCut},
 	KeyAccessRecipients:       {entries: maxAccessRecipients, bytes: MaxAccessListBytes, marker: MarkerValueLeftOut},
 	KeyAccessRecipientsBefore: {entries: maxAccessRecipients, bytes: MaxAccessListBytes, marker: MarkerValueLeftOut},
 	KeyAccessRulesAdded:       {entries: maxAccessRules, bytes: MaxAccessListBytes, marker: MarkerValueLeftOut},
@@ -587,7 +596,7 @@ func setLeftOut(attrs []attribute.KeyValue, n int) []attribute.KeyValue {
 //
 //  1. a string of a key that is not protected, the largest first, to 1,024 bytes;
 //  2. a list that is not protected and not an access list, the largest first, halved (the first
-//     entries stay, the groups of the access basis first; source_ips keeps its last ones);
+//     entries stay, the groups of the access basis first; source_ips and claimed_addresses keep their last ones);
 //  3. an access list, the largest first, halved, one entry stays;
 //  4. a string that is not protected, the largest first, to 256 and then to 64 bytes;
 //  5. what remains that is not protected, a string or a list, the largest first, left out.

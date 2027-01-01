@@ -84,6 +84,7 @@ const MetricRecordedMarkerUnattached = "krateo.audit.recorded_marker.unattached"
 | `Cause` (`CauseRef{Group, Version, Resource, Namespace, Name, UID, Generation}`) | `krateo.audit.cause_ref.{api_group,api_version,resource,namespace,name,uid,generation}` | controllers only: the object reconciled. `UID` and `Generation` are the controller side of the join; generation omitted when 0. No v0.3 key |
 | `ServerAddress` | `server.address` | **host[:port] only**: `Emit` drops any scheme, userinfo, path, query and fragment, and omits a value with no parseable host |
 | `RequestURI`, `SourceIPs`, `UserAgent`, `ReceivedTime` | `krateo.request.uri`, `krateo.request.source_ips`, `user_agent.original`, `krateo.request.received_time_unix_nano` | what a request-serving writer received; the User-Agent is cut at 1024 bytes on a character. On `user.read`, and on a `user.deactivate` or `user.reactivate` unless the record shows that the person was looked up (v0.37.0), there is no request URI and no User-Agent, and the source addresses are IP addresses only |
+| `ClaimedAddresses` | `krateo.request.claimed_addresses` | v0.40.0, request, gateway and action writers (optional), identity: the addresses that headers of the request claim, never established and never a policy key. Fill it with `audit.RequestAddresses`, and `SourceIPs` with the address of the connection alone. Always a list of strings, also for one address. Emit writes each address in canonical form, without port and brackets, leaves out what holds no address, with no marker, and keeps the last `MaxClaimedAddresses` entries (marker `claimed_addresses_cut`). A writer may send the key only once the log collector treats it as it treats `krateo.request.source_ips` (see usage.md) |
 | `ClientAddress` | `krateo.request.client_address` | v0.24.0, request, gateway, action and pam writers (optional; never the controller's): the address of the client that made the request, **as established by a trusted edge in front of the writer**. Set it only when that edge vouches for it (for example a gateway that knows which proxies it trusts); leave it empty otherwise, which means "not established" and is no gap (no marker, no condition). **Never fill it from a header a client can write.** It is not identity of an account and never a policy key; it is handled as identity data (`identity: true`: kept out of spans and ordinary logs, covered by the leak detector) because an address can be personal data. Exactly one bare IPv4 or IPv6 address, format `canonical_ip_address` (`audit.ValidCanonicalIPAddress`): `Emit` writes an IPv4-mapped IPv6 address as plain IPv4 and an IPv6 address in its canonical short form (`audit.NormalizeClientAddress`), and omits, with no marker, a value that is not an address (a port, a zone, brackets, a host name, spaces, two addresses, leading zeros). `Check` refuses a value that is not in that form (`bad-format`). The last entry of `SourceIPs` is the TCP peer, not this |
 | `AffectedUserUID` | `krateo.audit.affected_user.uid` | v0.25.0, identity: the identity provider's unchanging id of the person a `membership.join` or `membership.leave` was done to. Required for the action writer except on the refusals `ReasonsExcusingPerson()` lists (the five of `ReasonsExcusingGroup()` and `group_protected`), where it is optional; optional for the controller writer, whose `membership.leave` without it is marked `affected_user_uid` (a `membership.join` is not); optional on `user.delete` (v0.35.0) and on the actions of `audit.PersonIDActions()` (v0.38.0), where only a UUID is written and any other text is left out with no mark; required of the action writer on `user.deactivate` and `user.reactivate` (v0.37.0) except on the six refusals of `ReasonsBeforePersonLookup()`, and marked `affected_user_uid` when it is empty with `state_conflict` or `protection_unknown`. On `user.read`, and on the two actions unless the record shows that the person was looked up, it is optional and only a UUID (`audit.ValidUUID`) is written: Emit leaves any other value out and marks the record `audit.MarkerRefusedValue` |
 | `GroupMemberCount` (`*int64`) | `krateo.audit.group.member_count` | v0.25.0, action writer: the number of people in a group being deleted, on both `group.delete` records (required except on a refusal, where it is written when known); nil omits it, 0 is written |
@@ -200,6 +201,18 @@ func LegacyControls() []Population
 func LegacyKey(key string) string      // the v0.3 twin of a key, during W1
 func SchemaYAML() []byte               // schema/v1.yaml
 ```
+
+## The addresses of a request
+
+```go
+func RequestAddresses(r *http.Request) (connection string, claimed []string) // v0.40.0
+```
+
+`connection` is the address of the TCP peer (`RemoteAddr`), without its port and zone, and empty when there is none: a
+claimed address never takes its place. `claimed` holds the addresses of every `X-Forwarded-For` line, then that of
+`X-Real-Ip`, one at most. Of an entry with a port or brackets the address stays; an entry without an address that can be
+written is left out. Both are in canonical form. It reads only `Header` and `RemoteAddr`; call it with `RemoteAddr` as the
+server set it, not as a middleware overwrote it from a header.
 
 ## A controller's actor
 

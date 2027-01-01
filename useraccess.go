@@ -181,7 +181,7 @@ var earlyRefusalKeys = []string{
 	KeyEventName, KeySchemaVersion, KeyAction, KeyVerb, KeyRecordPhase, KeyOutcome, KeyDenialReason, KeyRequestID, KeyDryRun,
 	KeyUserName, KeyUserRoles, KeyUserRolesCount, KeyActorClass, KeyOnBehalfOf, KeyDelegation,
 	KeyImpersonatedUser, KeyImpersonatedRoles, KeyImpersonatedRolesCount,
-	KeySourceIPs, KeyClientAddress, KeyRequestReceivedTime, KeyNoTraceContext,
+	KeySourceIPs, KeyClaimedAddresses, KeyClientAddress, KeyRequestReceivedTime, KeyNoTraceContext,
 	KeyServerAddress, KeyObjectAPIGroup, KeyObjectAPIVersion, KeyObjectResource, KeyObjectScope, KeyPreview, KeyObjectName, KeyObjectUID,
 	KeyAffectedUserUID, KeyIncomplete, KeyLeftOutBytes,
 	KeyLegacyOutcome, KeyLegacyEndUserID, KeyLegacyResourceGroup, KeyLegacyResourceVersion, KeyLegacyResourceResource, KeyLegacyResourceName, KeyLegacyObjectUID,

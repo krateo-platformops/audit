@@ -150,6 +150,7 @@ var eventFieldKeys = map[string][]string{
 	"ServerAddress":                    {KeyServerAddress},
 	"RequestURI":                       {KeyRequestURI},
 	"SourceIPs":                        {KeySourceIPs},
+	"ClaimedAddresses":                 {KeyClaimedAddresses},
 	"ClientAddress":                    {KeyClientAddress},
 	"UserAgent":                        {KeyUserAgent},
 	"ReceivedTime":                     {KeyRequestReceivedTime},

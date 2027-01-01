@@ -811,10 +811,13 @@ const (
 	// their own. Not where the condition person_from_request holds (v0.37.0): the
 	// path and query can name a person.
 	KeyRequestURI = "krateo.request.uri"
-	// KeySourceIPs is "krateo.request.source_ips". Kubernetes sourceIPs: forwarded
-	// entries, then the TCP peer. Only the last entry is established by the
-	// writer, and it is the peer the writer saw, which may be a proxy or a load
-	// balancer, not the client. The earlier entries are claims made by whoever
+	// KeySourceIPs is "krateo.request.source_ips". The address of the connection
+	// the request came on: the TCP peer the writer saw, which may be a proxy or a
+	// load balancer, not the client. A writer that fills
+	// krateo.request.claimed_addresses (v0.40.0) writes this one entry only, or
+	// none when it cannot read the address. On any other record forwarded entries
+	// may stand before it, as in Kubernetes sourceIPs: only the last entry is
+	// established by the writer, the earlier entries are claims made by whoever
 	// forwarded the request. For the address of the client, see
 	// krateo.request.client_address. From the collector otel-collector-daemonset
 	// 0.1.59 (v0.27.0) a visitor's address is shortened, except for sign-ins,
@@ -837,6 +840,32 @@ const (
 	// this is the sender". A gateway record with neither the key nor the mark is
 	// still missing the key.
 	KeySourceIPs = "krateo.request.source_ips"
+	// KeyClaimedAddresses is "krateo.request.claimed_addresses". The addresses
+	// that headers of the request claim (v0.40.0): the entries of every
+	// X-Forwarded-For line, in order, then the address of X-Real-Ip, one at most,
+	// when it is not among them. Anybody can write these headers, so nothing here
+	// is established by the writer: it is never the address of the client and
+	// never a policy key. The address of the connection is in
+	// krateo.request.source_ips. Always a list of strings, also for one address.
+	// The writer writes exact IP addresses only, in canonical form, without port
+	// and brackets. An entry of a header that holds no such address (a host name,
+	// an address with a zone) is left out, with no marker, so the list can have
+	// gaps. The writer never writes a network: an entry is one only where the log
+	// collector shortened the address, as in krateo.request.source_ips. An entry
+	// 0.0.0.0/0 or ::/0 names no address: the collector writes it for an address
+	// it cannot shorten with certainty, and one ::/0 for all the entries it leaves
+	// out of a long list, so the number of entries is not the number of addresses.
+	// A list above 32 entries or 2,048 bytes keeps its last entries and is marked
+	// claimed_addresses_cut in krateo.audit.incomplete. A record without the key
+	// says that no header held an address that can be written, or that its writer
+	// does not write the key. Optional. An address can be personal data: handled
+	// as identity data, like krateo.request.source_ips. A writer may send this key
+	// only once the log collector treats it as it treats
+	// krateo.request.source_ips: shortened under the same conditions, and kept out
+	// of everything that is not an audit record. The version meant to do so first
+	// is otel-collector-daemonset 0.1.77; what counts is what the collector in use
+	// does, not its number.
+	KeyClaimedAddresses = "krateo.request.claimed_addresses"
 	// KeyClientAddress is "krateo.request.client_address". The address of the
 	// client that made the request, as established by a trusted edge in front of
 	// the writer. A writer sets it only when that edge vouches for it (for example
@@ -2467,7 +2496,8 @@ const (
 	// are not. It is attached to no writer's key in v0.27.0
 	// (krateo.request.source_ips takes any text from the writers that already had
 	// it, so a record of v0.26.0 keeps its result); a writer or a reader that
-	// wants to check an entry of that key uses ValidFormat with it.
+	// wants to check an entry of that key uses ValidFormat with it. From v0.40.0
+	// krateo.request.claimed_addresses has it.
 	FormatIPAddressOrNetwork = "ip_address_or_network"
 	// FormatUpperToken is the format "upper_token": 1 to 64 of `[A-Z0-9_]`,
 	// starting with a letter: an identity provider's own name for a kind of event
@@ -2741,7 +2771,8 @@ func ValidCanonicalIPAddress(s string) bool { return ValidFormat(FormatCanonical
 // a zone are not. It is attached to no writer's key in v0.27.0
 // (krateo.request.source_ips takes any text from the writers that already had
 // it, so a record of v0.26.0 keeps its result); a writer or a reader that
-// wants to check an entry of that key uses ValidFormat with it.
+// wants to check an entry of that key uses ValidFormat with it. From v0.40.0
+// krateo.request.claimed_addresses has it.
 func ValidIPAddressOrNetwork(s string) bool { return ValidFormat(FormatIPAddressOrNetwork, s) }
 
 // ValidUpperToken reports whether s is of format upper_token, as Check enforces it:
@@ -3085,16 +3116,17 @@ const (
 	// `krateo.audit.impersonated_user.name`,
 	// `krateo.audit.impersonated_user.roles`,
 	// `krateo.audit.impersonated_user.roles_count`, `krateo.request.source_ips`,
-	// `krateo.request.client_address`, `krateo.request.received_time_unix_nano`,
-	// `krateo.audit.no_trace_context`, `server.address`,
-	// `krateo.audit.object_ref.api_group`, `krateo.audit.object_ref.api_version`,
-	// `krateo.audit.object_ref.resource`, `krateo.audit.object_ref.scope`,
-	// `krateo.audit.preview`, `krateo.audit.object_ref.name`,
-	// `krateo.audit.object_ref.uid`, `krateo.audit.affected_user.uid`,
-	// `krateo.audit.incomplete`, `krateo.audit.left_out_bytes`, `outcome`,
-	// `enduser.id`, `k8s.resource.group`, `k8s.resource.version`,
-	// `k8s.resource.resource`, `k8s.resource.name`, `k8s.object.uid`; Check
-	// reports anything else as not-on-early-refusal.
+	// `krateo.request.claimed_addresses`, `krateo.request.client_address`,
+	// `krateo.request.received_time_unix_nano`, `krateo.audit.no_trace_context`,
+	// `server.address`, `krateo.audit.object_ref.api_group`,
+	// `krateo.audit.object_ref.api_version`, `krateo.audit.object_ref.resource`,
+	// `krateo.audit.object_ref.scope`, `krateo.audit.preview`,
+	// `krateo.audit.object_ref.name`, `krateo.audit.object_ref.uid`,
+	// `krateo.audit.affected_user.uid`, `krateo.audit.incomplete`,
+	// `krateo.audit.left_out_bytes`, `outcome`, `enduser.id`,
+	// `k8s.resource.group`, `k8s.resource.version`, `k8s.resource.resource`,
+	// `k8s.resource.name`, `k8s.object.uid`; Check reports anything else as
+	// not-on-early-refusal.
 	CondPersonFromRequest Condition = "person_from_request"
 	// CondAccessRefused: krateo.action is user.deactivate, user.reactivate,
 	// user.deletion_request, user.deletion_withdraw or user.read and
@@ -3306,12 +3338,14 @@ const (
 	// krateo.audit.authentication.step_up, or names one of the markers
 	// access_role, access_recipients, access_recipients_before,
 	// access_rules_added, access_rules_removed, access_list_entry or
-	// authentication_methods in krateo.audit.incomplete. A record that was valid
-	// in an earlier release shows none of them and stays valid under schema 1: the
-	// keys of v0.33.0 are required only of a record that shows the signal. Emit
-	// always writes the key or the marker, so a record of this release always
-	// shows it; audit.CheckStrict, which audittest uses (and Check evaluated for
-	// Emit's own marking) judges every record as if it did.
+	// authentication_methods in krateo.audit.incomplete. From v0.40.0
+	// krateo.request.claimed_addresses and the marker claimed_addresses_cut show
+	// it too: no earlier release writes them. A record that was valid in an
+	// earlier release shows none of them and stays valid under schema 1: the keys
+	// of v0.33.0 are required only of a record that shows the signal. Emit always
+	// writes the key or the marker, so a record of this release always shows it;
+	// audit.CheckStrict, which audittest uses (and Check evaluated for Emit's own
+	// marking) judges every record as if it did.
 	CondV33Signal Condition = "v33_signal"
 	// CondV34Signal: The record shows that its writer knows v0.34.0: it carries
 	// one of the keys krateo.audit.account.groups, groups_count, groups_before,
@@ -4026,7 +4060,7 @@ var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterC
 
 var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondUserAccessPerson, CondUserAccessUIDUnknown, CondUserAccessReasonMismatch, CondPersonFromRequest, CondAccessRefused, CondPhaseAction, CondAffectedUIDAction, CondAffectedUIDExpected, CondCompareAction, CondAuditGap, CondItemsNothingExecuted, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondReviewDecidedByPerson, CondReviewDecidedByNoPerson, CondPersonNamed, CondReviewPersonUnexpected, CondAccessBindingWrite, CondAccessRoleWrite, CondAccessWrite, CondAccessRoleAllowed, CondAccessBasisNeeded, CondAccessBasisContradictsOutcome, CondObjectScopeContradicts, CondAccessCreatedByUpdate, CondAccessBeforeExpected, CondAccessPersonRecipient, CondAccessRecipientsCountMismatch, CondApprovalStepNoneAllowed, CondAffectedUserRequired, CondMembershipOrBaseline, CondAffectedUIDAllowed, CondMembershipOriginReferenced, CondOriginRefNameAllowed, CondBaselineWithGroup, CondBaselineWithoutGroup, CondGroupNamedAllowed, CondGroupCountAllowed, CondAccountGroupWrite, CondInvitationWrite, CondV33Signal, CondV34Signal, CondAccessBindingExpected, CondAccessRoleExpected, CondAccessRulesExpected, CondAccountGroupExpected, CondInvitationExpected, CondMembershipOriginExpected, CondConsentExpected, CondAccessRequestDecision, CondAccessRequestRejected, CondMembershipObjectStep, CondMembershipOriginAllowed, CondMembershipObjectDirect, CondControllerVerbRefused, CondMembershipObjectNamed, CondMembershipObjectUIDExpected, CondMembershipObjectFailed, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPLinkActions, CondIDPSessionLinkActions, CondIDPSessionActions, CondIDPSessionHashNull, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProviderLinkSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondIDPAccountOrAdmin, CondIDPUserCreated, CondIDPGroupsListed, CondIDPGroupsCounted, CondIDPImpersonated, CondIDPImpersonatorActions, CondIDPImpersonatorNamed, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondLookupSucceeded, CondAffectedClaimAllowed, CondSessionAction, CondAssertedCauseAllowed, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionRemovalSucceeded, CondLogoutSucceeded, CondLogoutActorNotHuman, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondUsernameMove, CondUsernameMoveSucceeded, CondDryRunStated, CondAffectedClaimRequired, CondUsernameRetire, CondAccountRealmAction, CondRealmAllowed, CondNoClaimAllowed, CondPersonActorNotHuman, CondSignerTimeoutAllowed, CondPAMTimed, CondPAMAnswered, CondPAMAuthorisedByGrant, CondPAMReplayListing, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondGrantExpire, CondGrantPersonStep, CondActedByExpected, CondActedByNamed, CondActedByProgramAllowed, CondGrantTimesAllowed, CondGrantTimesRequired, CondGrantTimesUnpaired, CondGrantTargetWithoutScope, CondGrantObjectMismatch, CondGrantRequestIDMismatch, CondGrantPhaseMismatch, CondGrantStep, CondPAMReplayAnswered, CondPAMReplayPerson, CondPAMReplayOwnSession, CondPAMCheckContradictsOutcome, CondPAMCheckGiven, CondPAMNullGivenHead, CondPAMStatusExpected, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMCapturePartial, CondPAMCaptureReasoned, CondPAMNotStartedPartial, CondPAMNullHead, CondPAMKeyContradictsPieces, CondPAMInPieces, CondPAMWholeStored, CondPAMObjectStored, CondPAMPiecesAllowed, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
-var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_name", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "dry_run", "authentication_methods", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "access_role", "membership_origin", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", "account_groups", "invitation_groups", "stream_id", "grant_id", "content_object_key", "content_hash", "content_head_hash", "acted_by_name", "grant_scope_name", "resource_path", "groups_at_reading", "impersonator_id", "actor_id", "refused_value", "writer", "value_length", "value_left_out", "roles_cut", "name_cut", "source_ips_cut", "user_agent_cut", "access_list_entry", "target"}
+var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_name", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "dry_run", "authentication_methods", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "access_role", "membership_origin", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", "account_groups", "invitation_groups", "stream_id", "grant_id", "content_object_key", "content_hash", "content_head_hash", "acted_by_name", "grant_scope_name", "resource_path", "groups_at_reading", "impersonator_id", "actor_id", "refused_value", "writer", "value_length", "value_left_out", "roles_cut", "name_cut", "source_ips_cut", "claimed_addresses_cut", "user_agent_cut", "access_list_entry", "target"}
 
 var schemaTarget = TargetRule{
 	Marker: "target",
@@ -6468,13 +6502,42 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "Kubernetes sourceIPs: forwarded entries, then the TCP peer. Only the last entry is established by the writer, and it is the peer the writer saw, which may be a proxy or a load balancer, not the client. The earlier entries are claims made by whoever forwarded the request. For the address of the client, see krateo.request.client_address. From the collector otel-collector-daemonset 0.1.59 (v0.27.0) a visitor's address is shortened, except for sign-ins, refusals and administrators' actions: an entry may then be a NETWORK, such as 203.0.113.0/24 or 2001:db8:1::/48, and not an exact address. A network says that the request came from somewhere in it, never from which address: it is not the client's address and must not be read as one. An entry is an address or a network in canonical form (format ip_address_or_network, no host bits set); the schema attaches no format to the key for the request, gateway and action writers, so any text they already wrote stays valid, and a reader tells an entry that holds a network by the `/`. krateo.request.client_address stays ONE exact address: a network is refused there (canonical_ip_address). The gateway (v0.34.0), when the chain of forwarded addresses was longer than it records and was left out of the record (a cut chain would end in a wrong address), marks source_ips in krateo.audit.incomplete and may write the key with the last hop alone: with the mark that entry is the peer the gateway saw, and the rest of the chain is missing, not empty. Check answers that pair with incomplete, as for the mark without the key. Without the mark a last hop alone reads as \"no chain, this is the sender\". A gateway record with neither the key nor the mark is still missing the key.",
+		Description:    "The address of the connection the request came on: the TCP peer the writer saw, which may be a proxy or a load balancer, not the client. A writer that fills krateo.request.claimed_addresses (v0.40.0) writes this one entry only, or none when it cannot read the address. On any other record forwarded entries may stand before it, as in Kubernetes sourceIPs: only the last entry is established by the writer, the earlier entries are claims made by whoever forwarded the request. For the address of the client, see krateo.request.client_address. From the collector otel-collector-daemonset 0.1.59 (v0.27.0) a visitor's address is shortened, except for sign-ins, refusals and administrators' actions: an entry may then be a NETWORK, such as 203.0.113.0/24 or 2001:db8:1::/48, and not an exact address. A network says that the request came from somewhere in it, never from which address: it is not the client's address and must not be read as one. An entry is an address or a network in canonical form (format ip_address_or_network, no host bits set); the schema attaches no format to the key for the request, gateway and action writers, so any text they already wrote stays valid, and a reader tells an entry that holds a network by the `/`. krateo.request.client_address stays ONE exact address: a network is refused there (canonical_ip_address). The gateway (v0.34.0), when the chain of forwarded addresses was longer than it records and was left out of the record (a cut chain would end in a wrong address), marks source_ips in krateo.audit.incomplete and may write the key with the last hop alone: with the mark that entry is the peer the gateway saw, and the rest of the chain is missing, not empty. Check answers that pair with incomplete, as for the mark without the key. Without the mark a last hop alone reads as \"no chain, this is the sender\". A gateway record with neither the key nor the mark is still missing the key.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelConditional, When: "the record is one attempt, not a summary of repeated attempts", Check: CondIndividual, NotWhen: CondRepeated},
 			WriterGateway:          {Level: LevelRequired, Markable: true, NotWhen: CondAuditGap},
 			WriterAction:           {Level: LevelConditional, When: "the action was a received request"},
 			WriterController:       {Level: LevelNotApplicable},
 			WriterPAM:              {Level: LevelRequired, Markable: true, Format: "ip_address"},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyClaimedAddresses,
+		Type:           TypeStringSlice,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "ip_address_or_network",
+		Marker:         "",
+		Identity:       true,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "The addresses that headers of the request claim (v0.40.0): the entries of every X-Forwarded-For line, in order, then the address of X-Real-Ip, one at most, when it is not among them. Anybody can write these headers, so nothing here is established by the writer: it is never the address of the client and never a policy key. The address of the connection is in krateo.request.source_ips. Always a list of strings, also for one address. The writer writes exact IP addresses only, in canonical form, without port and brackets. An entry of a header that holds no such address (a host name, an address with a zone) is left out, with no marker, so the list can have gaps. The writer never writes a network: an entry is one only where the log collector shortened the address, as in krateo.request.source_ips. An entry 0.0.0.0/0 or ::/0 names no address: the collector writes it for an address it cannot shorten with certainty, and one ::/0 for all the entries it leaves out of a long list, so the number of entries is not the number of addresses. A list above 32 entries or 2,048 bytes keeps its last entries and is marked claimed_addresses_cut in krateo.audit.incomplete. A record without the key says that no header held an address that can be written, or that its writer does not write the key. Optional. An address can be personal data: handled as identity data, like krateo.request.source_ips. A writer may send this key only once the log collector treats it as it treats krateo.request.source_ips: shortened under the same conditions, and kept out of everything that is not an audit record. The version meant to do so first is otel-collector-daemonset 0.1.77; what counts is what the collector in use does, not its number.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelOptional, NotWhen: CondRepeated},
+			WriterGateway:          {Level: LevelOptional},
+			WriterAction:           {Level: LevelOptional},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
 	},

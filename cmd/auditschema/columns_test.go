@@ -219,6 +219,8 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyIdentityProviderImpersonatorRealm:    attribute.StringValue("management"),
 	// the client's address, as a trusted edge established it (v0.24.0).
 	audit.KeyClientAddress: attribute.StringValue("203.0.113.7"),
+	// the addresses named by the request's headers (v0.40.0).
+	audit.KeyClaimedAddresses: attribute.StringSliceValue([]string{"203.0.113.7", "198.51.100.4"}),
 	// v0.19.0: the pam writer's keys. The phase is per action (richRow sets
 	// it and krateo.action, for pam, to a stream's close).
 	audit.KeyRequestID:           attribute.StringValue("example-request"),
@@ -1038,7 +1040,7 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		}
 		noAccess := func(attrs []attribute.KeyValue) []attribute.KeyValue {
 			return dropKeys(attrs, func(k string) bool {
-				return strings.HasPrefix(k, "krateo.audit.access.") || k == audit.KeyApprovalState || k == audit.KeyAuthenticationTime || k == audit.KeyAuthenticationStepUp
+				return strings.HasPrefix(k, "krateo.audit.access.") || k == audit.KeyApprovalState || k == audit.KeyAuthenticationTime || k == audit.KeyAuthenticationStepUp || k == audit.KeyClaimedAddresses
 			})
 		}
 		binding := gate(rich, "rolebindings", "update")

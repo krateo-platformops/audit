@@ -19,7 +19,7 @@ var resourcePathChars = regexp.MustCompile(`^[^\x00-\x1f\x7f-\x9f\x{200b}-\x{200
 // ValidFormat reports whether value is of format, as Check enforces it: one
 // of the formats schema/v1.yaml declares (the Format* constants). It is false
 // for a format the schema does not declare. For a string-list key's format
-// (delegation_link), value is one element.
+// (every entry has it), value is one element.
 //
 // A writer that takes a key's value from an untrusted source (an inbound
 // header, baggage) validates it with this, or with the format's Valid*
@@ -271,7 +271,7 @@ func (e *FormatError) Error() string {
 // the value is of the key's format or the key declares none, a *FormatError
 // when it is not, and an error wrapping ErrUnknownKey for a key the schema
 // does not declare. It checks the format only, not the key's type, enum or
-// emptiness. For a string-list key (krateo.audit.delegation), value is one
+// emptiness. For a string-list key with a format, value is one
 // element.
 func ValidValue(key, value string) error {
 	i, ok := schemaIndex[key]

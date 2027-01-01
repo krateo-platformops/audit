@@ -1357,7 +1357,8 @@ today: a record without the new key is byte for byte what v0.23.0 wrote.
   otherwise. Empty means "not established", which is no gap: nothing is
   marked and `Check` does not report it missing. **Never fill it from a
   header a client can write** (`X-Forwarded-For`, `Forwarded`, a client's own
-  claim): that is what `krateo.request.source_ips` records, as claims. It is
+  claim): that is what `krateo.request.claimed_addresses` records, as claims
+  (before v0.40.0 the earlier entries of `krateo.request.source_ips`). It is
   not identity of an account and never a policy key; do not authorise on it.
 - It is optional for the request, gateway, action and pam writers, and
   refused for the controller writer.
@@ -1583,7 +1584,8 @@ first entry that no longer fits or at its number of entries (50 recipients, 200
 permissions): the record then names `value_left_out`, and the count has the real number. Any other list of strings keeps its first 50 entries and 8,192 bytes; an entry above 512 bytes is left out
 (never cut); the record names `value_left_out`. `krateo.request.source_ips` keeps its last 32
 entries (fewer when 2,048 bytes are reached first); an entry above 512 bytes is cut and keeps its
-place; both are named `source_ips_cut`. A writer that cuts a value itself, for a field of its
+place; both are named `source_ips_cut`. `krateo.request.claimed_addresses` (v0.40.0) has the same
+two limits and names `claimed_addresses_cut`. A writer that cuts a value itself, for a field of its
 own, cuts at the same place by using these constants. Check reports `too-long` for a
 value above the limits on a record that shows v0.33.0 only.
 
@@ -1838,6 +1840,48 @@ Two values more for the pam writer. A record that uses neither is as in v0.35.0,
   the recording is larger than the service is set to open. Only with the outcome `failure`: on a success, and on a
   refusal, it is `unexpected`. `content.given_head_sha256` is not written with it, `content.pieces` may be, as with
   the other failures. It says nothing about whether the recording is intact.
+
+## Adopting v0.40.0
+
+Everything is additive: a record that uses none of it is judged and written as in v0.39.0.
+
+**The addresses named by a request's headers have a field of their own.** A writer that serves requests takes both from
+one function:
+
+```go
+connection, claimed := audit.RequestAddresses(req)
+if connection != "" {
+	ev.SourceIPs = []string{connection} // krateo.request.source_ips: the connection, and nothing else
+}
+ev.ClaimedAddresses = claimed // krateo.request.claimed_addresses: what the headers say
+```
+
+- **Order: a writer may send `krateo.request.claimed_addresses` only once the log collector treats it as it treats
+  `krateo.request.source_ips`**: shortened under the same conditions, and kept out of everything that is not an audit
+  record. An address can be personal data, and the collector goes by the name of the key. The version meant to do so first
+  is `otel-collector-daemonset` 0.1.77; what counts is what the collector in use does, not its number. Readers move first
+  too: an older version of this library reports the key as `not-in-schema`. Without `ClaimedAddresses` a writer on this
+  version writes what it wrote before.
+- **The sizes of the whole record are judged** once it carries the key or its marker: `Check` and `auditschema sql` then report
+  every value above its limit as `too-long`, not only this list (condition `v33_signal`). Emit cuts every value to its limit,
+  so this concerns a writer that makes its records without Emit: it cuts its values itself (see "Every value has a
+  size limit").
+- **The connection** is the TCP peer, without port and zone. It may be a proxy. Call the function with `RemoteAddr` as the
+  server set it: some middleware overwrites it from a header, and a claim would then arrive as the connection. When it
+  cannot be read, leave `SourceIPs` empty: a claimed address never takes its place. `Check` reports such a record of the
+  request writer as `krateo.request.source_ips: missing`, and rightly so; Go's HTTP server always sets an address.
+- **Claimed** are the entries of every `X-Forwarded-For` line, in order, then the address of `X-Real-Ip`, one at most, when
+  it is not among them. Anybody can write these headers: never authorise on them, and never copy one to `ClientAddress`.
+  Only exact addresses are written, in canonical form: of an entry with a port or brackets the address stays, and an entry
+  that holds no such address (a name, an address with a zone) is left out with no mark. So the list can have gaps, and a
+  record without the key says that no header held an address that can be written, or that its writer does not write the key.
+- **An entry that is a network** was shortened by the log collector. The writer never writes one. `0.0.0.0/0` and `::/0` are
+  no networks a request came from: the collector writes them for an address it cannot shorten with certainty, and of a list
+  with more than 8 entries it keeps the first 8 and the last and writes one `::/0` for all the others. So one `::/0` can
+  stand for several addresses, and the number of entries is not the number of addresses.
+- **Always a list of strings**, also for one address. Of a long list the last 32 entries stay, marked `claimed_addresses_cut`.
+- **Reading old and new records.** The last entry of `krateo.request.source_ips` is the connection. Everything before it,
+  and everything in `krateo.request.claimed_addresses`, is claimed.
 
 ## Adopting v0.38.0
 

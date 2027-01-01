@@ -1,6 +1,8 @@
 package main
 
 import (
+	"slices"
+
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/krateo-platformops/audit"
@@ -14,6 +16,13 @@ func v33Rows() [][]attribute.KeyValue {
 	var rows [][]attribute.KeyValue
 	add := func(kv ...attribute.KeyValue) { rows = append(rows, kv) }
 	list := func(k string, v ...string) attribute.KeyValue { return attribute.StringSlice(k, v) }
+
+	// v0.40.0: the addresses named by a request's headers, or their mark, are a sign of a newer writer by themselves.
+	for _, r := range []string{"rolebindings", "roles"} {
+		old := []attribute.KeyValue{s(audit.KeyAction, "call"), s(audit.KeyObjectAPIGroup, "rbac.authorization.k8s.io"), s(audit.KeyObjectResource, r), s(audit.KeyVerb, "update")}
+		rows = append(rows, old, append(slices.Clone(old), list(audit.KeyClaimedAddresses, "203.0.113.7")),
+			append(slices.Clone(old), s(audit.KeyIncomplete, audit.MarkerClaimedAddressesCut)))
+	}
 
 	for _, g := range []string{"", "rbac.authorization.k8s.io", "apps"} {
 		for _, r := range []string{"", "rolebindings", "clusterrolebindings", "roles", "clusterroles", "pods"} {

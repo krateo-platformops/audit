@@ -408,9 +408,7 @@ func TestFormats_CheckAndTheExportsAgree(t *testing.T) {
 				}
 			}
 		}
-		// ip_address_or_network (v0.27.0) is attached to no writer on purpose: it is
-		// exported for a reader that checks an entry of krateo.request.source_ips.
-		if len(keysOf[f]) == 0 && len(writerFormat[f]) == 0 && f != FormatIPAddressOrNetwork {
+		if len(keysOf[f]) == 0 && len(writerFormat[f]) == 0 {
 			t.Errorf("format %s: no key declares it, so Check never applies it", f)
 		}
 	}
