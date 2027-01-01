@@ -10,9 +10,10 @@ timestamp: 2027-01-01T00:00:00Z
 # Log
 
 - **2027-01-01**: v0.39.0. Additive: a record that uses none of it is judged and written as in v0.38.0, with the two
-  exceptions named below (the path of a resource, the label of a counter) and one in Check: on `idp.admin.*` a
-  `krateo.audit.membership.group` of a writer that may not carry it is reported once, as `not-for-writer`, and no longer
-  as `unexpected` too.
+  exceptions named below (the path of a resource, the label of a counter) and two in Check, both about
+  `krateo.audit.membership.group`: on `idp.admin.*` the key of a writer that may not carry it is reported once, as
+  `not-for-writer`, and no longer as `unexpected` too; on another action of the identity_provider writer it is
+  `unexpected` now, where it was `not-for-writer`.
   Update the readers of records first, then the writers: a reader with v0.38.0 reports the new keys, markers and the new
   action of the identity_provider writer as violations.
   - **What an administrator's action was about.** On `idp.admin.*` the identity_provider writer may name the person,
