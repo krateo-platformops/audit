@@ -9,8 +9,7 @@ timestamp: 2027-01-01T00:00:00Z
 
 # Log
 
-- **2027-01-01**: v0.40.0. Additive: a record that uses none of it is judged and written as in v0.39.0, except the record
-  of a write to a local account: see the groups before a change, below.
+- **2027-01-01**: v0.40.0. Additive: a record that uses none of it is judged and written as in v0.39.0.
   - **The addresses named by a request's headers have a field of their own.** `krateo.request.claimed_addresses`
     (`Event.ClaimedAddresses`), optional for the request, gateway and action writers, identity: the entries of every
     `X-Forwarded-For` line, in order, then the address of `X-Real-Ip`, one at most, when it is not among them. Always a
@@ -33,14 +32,6 @@ timestamp: 2027-01-01T00:00:00Z
   - A refusal made before the person was looked up may carry the key (`audit.EarlyRefusalKeys()`).
   - A record with the key or its marker shows that its writer is newer than v0.33.0 (condition `v33_signal`): `Check` and
     `auditschema sql` report a value above its limit in it (`too-long`), also a list of claimed addresses.
-  - **The groups an account had before a change are there, or marked.** The new marker `account_groups_before` in
-    `krateo.audit.incomplete` says that the groups the account had before the write are not known. Emit sets it
-    by itself when `Event.AccountGroupsBefore` is nil: on an update or a patch of a local account that the API server
-    accepted, not answered with 201, not to a subresource, unless `krateo.audit.access.basis` is `requested`. A record
-    without a basis, as when the writer knows no groups at all, is marked too. With the code 201 there was no before, so Emit
-    no longer writes a list that is handed over. Both change the records of a writer that changes nothing. `Check` asks for
-    the list or the marker only on a record that shows v0.40.0 (the new condition `account_before_expected`), so a record
-    written before stays valid. Readers move first: an older version of this library reports the marker as `bad-format`.
 - **2027-01-01**: v0.39.0. Additive: a record that uses none of it is judged and written as in v0.38.0, with the two
   exceptions named below (the path of a resource, the label of a counter) and two in Check, both about
   `krateo.audit.membership.group`: on `idp.admin.*` the key of a writer that may not carry it is reported once, as

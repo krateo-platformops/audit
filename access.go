@@ -122,21 +122,14 @@ var v33SignalKeys = []string{
 }
 var v33SignalMarkers = []string{"access_role", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", MarkerAccessListEntry, "authentication_methods", MarkerValueLength, MarkerSourceIPsCut, MarkerNameCut, MarkerValueLeftOut, MarkerRolesCut, MarkerClaimedAddressesCut}
 
-// v34SignalKeys and v34SignalMarkers are what a record carries that only v0.34.0 and later write (condition v34_signal). The
+// v34SignalKeys and v34SignalMarkers are what a record carries that only v0.34.0 writes (condition v34_signal). The
 // scope of the object (krateo.audit.object_ref.scope) is in neither list: a v0.34.0 writer writes it on any record.
 var v34SignalKeys = []string{
 	KeyAccountGroups, KeyAccountGroupsCount, KeyAccountGroupsBefore, KeyAccountGroupsBeforeCount, KeyInvitationGroups, KeyInvitationGroupsCount,
 	KeyMembershipOrigin, KeyMembershipOriginRefAPIGroup, KeyMembershipOriginRefResource, KeyMembershipOriginRefUID, KeyMembershipOriginRefNamespace,
 	KeyMembershipOriginRefName, KeyBaselineGroups, KeyHelmHook,
 }
-var v34SignalMarkers = []string{"account_groups", "account_groups_before", "invitation_groups", "membership_origin", "acted_by_name", MarkerUserAgentCut}
-
-// v40SignalKeys and v40SignalMarkers are what a record carries that only v0.40.0 and later write (condition
-// account_before_expected).
-var (
-	v40SignalKeys    = []string{KeyClaimedAddresses}
-	v40SignalMarkers = []string{MarkerClaimedAddressesCut, "account_groups_before"}
-)
+var v34SignalMarkers = []string{"account_groups", "invitation_groups", "membership_origin", "acted_by_name", MarkerUserAgentCut}
 
 // signalOf reports whether the record carries one of the keys or markers (or Check is strict).
 func signalOf(p *record.Record, keys, markers []string) bool {
@@ -173,16 +166,6 @@ func accessBeforeExpected(p *record.Record) bool {
 	return accessBindingWriteRec(p) && slices.Contains([]string{"update", "patch"}, strOf(p, KeyVerb)) &&
 		strOf(p, KeyOutcome) == OutcomeSuccess && slices.Contains([]string{"result", "cached"}, strOf(p, KeyAccessBasis)) &&
 		!accessCreatedByUpdate(p)
-}
-
-// accountBeforeExpected is the condition account_before_expected: an accepted update or patch of a local
-// account, on a record that shows v0.40.0 (or Check is strict). A record without a basis counts: a writer
-// that knows no groups at all has none.
-func accountBeforeExpected(p *record.Record) bool {
-	code, ok := intOf(p, KeyHTTPStatusCode)
-	return accountWriteRec(p) && slices.Contains([]string{"update", "patch"}, strOf(p, KeyVerb)) && strOf(p, KeyObjectSubresource) == "" &&
-		strOf(p, KeyOutcome) == OutcomeSuccess && strOf(p, KeyAccessBasis) != "requested" &&
-		!(ok && code == 201) && signalOf(p, v40SignalKeys, v40SignalMarkers)
 }
 
 // accessBasisNeeded is the condition access_basis_needed.
@@ -420,7 +403,7 @@ func accessAttributes(ev Event) (attrs []attribute.KeyValue, entryLeftOut, listC
 			attrs = append(attrs, attribute.Bool(KeyAccessRuleNamesChanged, true))
 		}
 	}
-	if account && (ev.AccountGroups != nil || accountGroupsBeforeOf(ev) != nil || ev.InvitationGroups != nil) {
+	if account && (ev.AccountGroups != nil || ev.AccountGroupsBefore != nil || ev.InvitationGroups != nil) {
 		anyAccess = true
 	}
 	if anyAccess && slices.Contains(accessBasisValues, ev.AccessBasis) {
@@ -525,15 +508,6 @@ func invitationWriteRec(p *record.Record) bool {
 	return invitationWriteOf(strOf(p, KeyObjectAPIGroup), strOf(p, KeyObjectResource), strOf(p, KeyVerb))
 }
 
-// accountGroupsBeforeOf are the groups the account had before the write, as the Event has them; nil when the write
-// created the account (the code 201): there was no before.
-func accountGroupsBeforeOf(ev Event) []string {
-	if ev.StatusCode == 201 {
-		return nil
-	}
-	return ev.AccountGroupsBefore
-}
-
 // groupListAttributes are the lists of local accounts and invitations (v0.34.0), made like the lists of the
 // right: repeats removed, counted, entries that do not fit left out (and reported), sorted, cut.
 func groupListAttributes(ev Event) (attrs []attribute.KeyValue, entryLeftOut, listCut bool) {
@@ -548,7 +522,7 @@ func groupListAttributes(ev Event) (attrs []attribute.KeyValue, entryLeftOut, li
 	}
 	if accountWriteOf(ev.Group, ev.Resource, ev.Verb) && ev.Verb != "deletecollection" {
 		list(KeyAccountGroups, KeyAccountGroupsCount, ev.AccountGroups, ValidPrintableText)
-		list(KeyAccountGroupsBefore, KeyAccountGroupsBeforeCount, accountGroupsBeforeOf(ev), ValidPrintableText)
+		list(KeyAccountGroupsBefore, KeyAccountGroupsBeforeCount, ev.AccountGroupsBefore, ValidPrintableText)
 	}
 	if invitationWriteOf(ev.Group, ev.Resource, ev.Verb) {
 		list(KeyInvitationGroups, KeyInvitationGroupsCount, ev.InvitationGroups, ValidGroupPath)

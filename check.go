@@ -900,8 +900,6 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return accessCreatedByUpdate(present), true
 	case CondAccessBeforeExpected:
 		return accessBeforeExpected(present), true
-	case CondAccountBeforeExpected:
-		return accountBeforeExpected(present), true
 	case CondAccessPersonRecipient:
 		return accessPersonRecipient(present), true
 	case CondAccessRecipientsCountMismatch:

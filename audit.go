@@ -330,10 +330,8 @@ type Event struct {
 	// AccountGroups, AccountGroupsBefore and InvitationGroups (v0.34.0, the request writer's) are
 	// the groups of a local account after and before a write to it, and the groups an invitation
 	// asks for. Like the lists of the right (see AccessRecipients): nil is not known (left out and
-	// marked account_groups or invitation_groups, and account_groups_before (v0.40.0) on an accepted
-	// update or patch of an account unless the basis is "requested"), empty is none, and Emit removes
-	// repeats, sorts, cuts at 50 and counts. A request, not a membership. With StatusCode 201 there was no
-	// before: Emit writes neither AccountGroupsBefore nor its marker (v0.40.0).
+	// marked account_groups or invitation_groups; the "before" list is never marked), empty is
+	// none, and Emit removes repeats, sorts, cuts at 50 and counts. A request, not a membership.
 	AccountGroups, AccountGroupsBefore, InvitationGroups []string
 	// CRMProvider is the CRM system the action talked to, as a lowercase
 	// provider token chosen by the writer (krateo.audit.crm.provider,

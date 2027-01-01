@@ -140,8 +140,8 @@ func TestV33RC2_AccountAndInvitationGroups(t *testing.T) {
 		t.Errorf("count = %d, want 3", n)
 	}
 	b := emitAccess(t, WriterRequest, accountWrite(func(e *Event) { e.AccountGroups = []string{"a"} }))
-	if !slices.Contains(incompleteMarkers(b), "account_groups_before") || slices.Contains(incompleteMarkers(a), "account_groups_before") {
-		t.Errorf("the list before is marked when it is not known, and only then: %v, %v", incompleteMarkers(b), incompleteMarkers(a))
+	if slices.Contains(incompleteMarkers(b), "account_groups_before") {
+		t.Errorf("the list before is never marked")
 	}
 	c := emitAccess(t, WriterRequest, accountWrite(func(e *Event) {}))
 	if !slices.Contains(incompleteMarkers(c), "account_groups") {
