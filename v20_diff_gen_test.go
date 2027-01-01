@@ -107,6 +107,10 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	"krateo.audit.consent.kind", "krateo.audit.consent.text_version", "krateo.audit.consent.given_at",
 	// v0.35.0: the program itself ended the grant.
 	"krateo.audit.acted_by.program",
+	// v0.38.0: a username moved to the same person's new account.
+	"krateo.audit.moved_to.claim", "krateo.audit.move.reason", "krateo.audit.asserted.reference",
+	// v0.38.0: no account is known for a username that is retired.
+	"krateo.audit.affected_user.no_claim",
 	// v0.33.0-rc.2: how many groups a person has, written only where the list was cut.
 	"krateo.audit.user.roles_count", "krateo.audit.impersonated_user.roles_count", "krateo.audit.left_out_bytes",
 	// v0.32.0: a recording kept in pieces, the replay's check, the source of a step's time and the steps of a grant.
@@ -121,7 +125,9 @@ func diffUsesNewAction(action string) bool {
 	return action == "grant.exchange" || action == "token.exchange" ||
 		action == "idp.account.provider_linked" || action == "idp.account.provider_unlinked" || action == "idp.account.created" || action == "authn.logout" || action == "authn.username.lookup" || // v0.31.0: new actions, written out so the file compiles against older tags
 		action == "pam.replay.list" || action == "grant.request" || action == "grant.approve" || action == "grant.deny" || action == "grant.revoke" || action == "grant.expire" || // v0.32.0
-		action == "membership.baseline" || action == "crm.newsletter_subscribe" || action == "accessrequest.expire" || action == "user.delete" || action == "membership.request" || action == "membership.withdraw" || action == "consent.record" || action == "consent.withdraw" // v0.34.0, v0.35.0
+		action == "membership.baseline" || action == "crm.newsletter_subscribe" || action == "accessrequest.expire" || action == "user.delete" || action == "membership.request" || action == "membership.withdraw" || action == "consent.record" || action == "consent.withdraw" || // v0.34.0, v0.35.0
+		action == "authn.username.move" || action == "authn.username.retire" || // v0.38.0
+		action == "user.deletion_request" || action == "user.deletion_withdraw" || action == "accountinvitation.retention_delete" || action == "userlifecycle.retention_delete" // v0.38.0
 }
 
 // diffNonCanonicalPath reports whether a path has an empty segment, a `.` or

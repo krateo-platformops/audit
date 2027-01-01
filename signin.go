@@ -93,7 +93,7 @@ var signInReasons = append(slices.Clone(callerUnknownReasons), DenialReasonAccou
 // a writer may name one. They are NOT in callerUnknownReasons: there a present
 // name would be unexpected.
 var callerOptionalReasons = []string{DenialReasonSubjectTokenInvalid, DenialReasonSubjectTokenExpired}
-var callerOptionalActions = []string{ActionTokenExchange, ActionGrantExchange}
+var callerOptionalActions = []string{ActionTokenExchange, ActionGrantExchange, ActionAuthnUsernameMove}
 
 // signInActions are the krateo.action values that may carry a sign-in reason.
 var signInActions = []string{ActionAuthnLoginBasic, ActionAuthnLoginLDAP, ActionAuthnLoginOIDC, ActionAuthnLoginOAuth,
@@ -103,6 +103,16 @@ var signInActions = []string{ActionAuthnLoginBasic, ActionAuthnLoginLDAP, Action
 // krateo.audit.authentication.methods: authn's logins and OIDC step-up.
 var methodsActions = []string{ActionAuthnLoginBasic, ActionAuthnLoginLDAP, ActionAuthnLoginOIDC, ActionAuthnLoginOAuth,
 	ActionAuthnLoginServiceAccount, ActionAuthnStepupOIDC}
+
+// methodsCallActions are the calls of a signed-in person that may carry it too:
+// snowplow's (v0.33.0) and the move of a username (v0.38.0).
+var methodsCallActions = []string{"call", "call.dryRun", "restaction", "restaction.dryRun", ActionAuthnUsernameMove}
+
+// MethodsCallActions returns the krateo.action values, beside MethodsActions,
+// that may carry krateo.audit.authentication.methods, .time and .step_up: call,
+// call.dryRun, restaction and restaction.dryRun (v0.33.0) and
+// authn.username.move (v0.38.0).
+func MethodsCallActions() []string { return slices.Clone(methodsCallActions) }
 
 // MethodsActions returns the krateo.action values that may carry
 // krateo.audit.authentication.methods (v0.26.0, authn#255): the five logins and
@@ -119,8 +129,9 @@ func MethodsActions() []string { return slices.Clone(methodsActions) }
 func CallerOptionalReasons() []string { return slices.Clone(callerOptionalReasons) }
 
 // CallerOptionalActions returns the krateo.action values on which
-// CallerOptionalReasons leave the caller optional: token.exchange and
-// grant.exchange. On any other action (authn.delegate, for one) a missing
+// CallerOptionalReasons leave the caller optional: token.exchange,
+// grant.exchange and, from v0.38.0, authn.username.move, whose record then says
+// nothing of whom or what was asked for either. On any other action (authn.delegate, for one) a missing
 // user.name is a gap and needs the marker.
 func CallerOptionalActions() []string { return slices.Clone(callerOptionalActions) }
 
@@ -133,17 +144,25 @@ func CallerOptionalActions() []string { return slices.Clone(callerOptionalAction
 // and authn.delegate.credential (and, from v0.31.0, authn.logout and snowplow's call, call.dryRun, export, debug.shadowParity and restaction, and from v0.33.0 restaction.dryRun); account_blocked on the logins, the OIDC step-up
 // (MethodsActions) and authn.delegate and authn.delegate.credential. From v0.32.0
 // username_lookup_not_allowed on authn.username.lookup only; username_check_not_allowed,
-// bound to no action, is refused on authn.username.lookup (Check reports it unexpected).
+// bound to no action, is refused on authn.username.lookup (Check reports it unexpected). From v0.38.0
+// those of UsernameMoveReasons on authn.username.move only, those of
+// UsernameRetireReasons on authn.username.retire only, and session_ended and
+// account_blocked on the move too (of the caller); dry_run_not_executed, bound to
+// no action, is refused on the move.
 func ReasonActions(reason string) []string {
 	switch {
 	case reason == DenialReasonSessionEndNotAllowed:
 		return slices.Clone(sessionActions)
 	case reason == DenialReasonSessionEnded:
-		return append(slices.Clone(signInActions), ActionAuthnDelegate, ActionAuthnDelegateCredential, ActionAuthnLogout, "call", "call.dryRun", "export", "debug.shadowParity", "restaction", "restaction.dryRun")
+		return append(slices.Clone(signInActions), ActionAuthnDelegate, ActionAuthnDelegateCredential, ActionAuthnLogout, "call", "call.dryRun", "export", "debug.shadowParity", "restaction", "restaction.dryRun", ActionAuthnUsernameMove)
 	case reason == DenialReasonAccountBlocked:
-		return append(slices.Clone(methodsActions), ActionAuthnDelegate, ActionAuthnDelegateCredential)
+		return append(slices.Clone(methodsActions), ActionAuthnDelegate, ActionAuthnDelegateCredential, ActionAuthnUsernameMove)
 	case reason == DenialReasonUsernameLookupNotAllowed:
 		return []string{ActionAuthnUsernameLookup}
+	case slices.Contains(usernameMoveReasons, reason):
+		return []string{ActionAuthnUsernameMove}
+	case slices.Contains(usernameRetireReasons, reason):
+		return []string{ActionAuthnUsernameRetire}
 	case !slices.Contains(signInReasons, reason):
 		return nil
 	case reason == DenialReasonPolicyRefused:

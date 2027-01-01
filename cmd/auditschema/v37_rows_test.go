@@ -29,7 +29,7 @@ func v37Rows() [][]attribute.KeyValue {
 			}
 		}
 	}
-	for _, a := range []string{audit.ActionUserRead, audit.ActionUserDeactivate} {
+	for _, a := range []string{audit.ActionUserRead, audit.ActionUserDeactivate, audit.ActionUserDeletionRequest} {
 		for _, uid := range v37UIDs {
 			rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, a), s(audit.KeyAffectedUserUID, uid)})
 			for _, r := range []string{audit.DenialReasonNotAdministrator, audit.DenialReasonSubjectNotAPerson, audit.DenialReasonOwnAccess} {
@@ -74,6 +74,7 @@ func v37FixtureRows(rich []attribute.KeyValue) []fixtureRow {
 		recs["an outcome that is no word of the list"] = setKey(base, s(audit.KeyOutcome, "Denied"))
 		recs["a result without an outcome"] = drop(base, audit.KeyOutcome)
 		recs["an intent"] = setKey(drop(base, audit.KeyOutcome), s(audit.KeyRecordPhase, audit.RecordPhaseIntent))
+		recs["an intent marked refused_value"] = setKey(recs["an intent"], s(audit.KeyIncomplete, audit.MarkerRefusedValue))
 		recs["a failure with a reason that is not theirs"] = setKey(base, s(audit.KeyOutcome, audit.OutcomeFailure), s(audit.KeyDenialReason, audit.DenialReasonGroupInUse))
 		for name, rec := range recs {
 			rows = append(rows, fixtureRow{a + " " + name, rec},

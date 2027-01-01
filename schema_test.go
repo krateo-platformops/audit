@@ -212,6 +212,7 @@ func TestSchema_IdentityAndAssertion(t *testing.T) {
 		"krateo.request.client_address",
 		"krateo.audit.affected_user.uid",                                                                      // v0.24.0: an address can be personal data
 		"krateo.audit.reserved_for.claim",                                                                     // v0.27.0: the account a name is reserved for
+		"krateo.audit.moved_to.claim",                                                                         // v0.38.0: the account a username is moved to
 		"krateo.audit.affected_user.claim",                                                                    // v0.29.0: the identity whose sign-in was ended
 		"krateo.audit.review.subject_name",                                                                    // v0.30.0: the name of a decision's subject, a person's for a User
 		"krateo.audit.access.recipients",                                                                      // v0.33.0: who got a right, by name

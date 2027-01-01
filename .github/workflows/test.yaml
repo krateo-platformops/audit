@@ -62,8 +62,9 @@ jobs:
         if: always() && steps.generated.outcome == 'failure'
         run: exit 1
 
-  # The module requires the lowest otel/log it supports. Consumers raise it through
-  # MVS, so the package must keep building and passing on the versions they run.
+  # The module requires the otel/log its OTLP exporter needs: v1.48.0 for otlploghttp
+  # v0.24.0. The rows below that lower it, and the exporter with it; a higher one raises
+  # it, as a consumer does through MVS. The package must build and pass on each of them.
   # The Logs API changed its value types in v0.21.0; that broke v0.1.0 for every
   # consumer on v0.21 or later.
   otel-log-compat:
@@ -71,13 +72,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        otel-log: [v0.21.0, v0.22.0, v1.47.0]
+        otel-log: [v0.21.0, v0.22.0, v1.47.0, v1.48.0]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - name: Raise otel/log and sdk/log to ${{ matrix.otel-log }}
+      - name: Set otel/log and sdk/log to ${{ matrix.otel-log }}
         env:
           # otel/log v1.47 requires go >= 1.26. A consumer on it already builds with
           # that toolchain; `auto` selects it here the same way. Step-level, because

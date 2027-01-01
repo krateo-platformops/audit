@@ -298,8 +298,8 @@ func TestV27A_RefusedKeys(t *testing.T) {
 		for _, k := range []string{KeySourceEventID, KeySourceEventType, KeyIdentityProviderRealm, KeyIdentityProviderActorRealm, KeyIdentityProviderClientID,
 			KeyIdentityProviderBroker, KeyIdentityProviderErrorCode, KeyIdentityProviderResourceType, KeyIdentityProviderResourcePath,
 			KeyUserID, KeyCredentialType, KeyChangedFields, KeyRequiredActions} {
-			if k == KeyIdentityProviderRealm && w == WriterAction {
-				continue // v0.30.0: the action writer names the realm on audit.compare (TestV30_CompareRecord)
+			if k == KeyIdentityProviderRealm && (w == WriterAction || w == WriterController) {
+				continue // v0.30.0: the action writer names the realm on audit.compare (TestV30_CompareRecord); v0.38.0: both on AccountRealmActions
 			}
 			if k == KeyIdentityProviderClientID && w == WriterRequest {
 				continue // v0.32.0: authn names the client on the sign-in actions that stand beside the provider's record

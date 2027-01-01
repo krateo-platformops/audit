@@ -14,9 +14,10 @@ func userDeleteEvent(action, uid string) Event {
 		Cause: CauseRef{Version: "v1", Resource: "users", Name: "example-user-cr", UID: "00000000-0000-4000-8000-000000000009", Group: "example.krateo.io", Generation: 1}}
 }
 
-// The controller writer may write the key on exactly six actions, of every action the library knows.
+// The controller writer may write the key on exactly these actions, of every action the library knows.
 func TestAffectedUID_TheActionsThatMayHaveIt(t *testing.T) {
-	allowed := []string{ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline, ActionMembershipRequest, ActionMembershipWithdraw, ActionUserDelete}
+	allowed := []string{ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline, ActionMembershipRequest, ActionMembershipWithdraw, ActionUserDelete,
+		"deactivate.user", "reactivate.user", "session.logout", "revoke.client_grant", ActionAccountInvitationRetentionDelete, ActionUserLifecycleRetentionDelete} // v0.38.0
 	uid := attribute.String(KeyAffectedUserUID, exampleUID)
 	for _, a := range slices.Concat(notAllowedActions, notAllowedConstants, []string{"user.create", "user.delete.example"}) {
 		rec := with(baseRecord(WriterController), attribute.String(KeyAction, a), uid)

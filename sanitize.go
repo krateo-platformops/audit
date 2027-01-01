@@ -18,11 +18,13 @@ const utf8Replacement = "�"
 //
 // WHY. Many values on a record come from what a client or an upstream sent: a
 // User-Agent, a request URI, a name decoded from a query (name=cm-%FF decodes
-// to the byte 0xFF), an upstream's failure message. otlploghttp marshals a
-// batch with protobuf, which refuses a string field that is not valid UTF-8
-// ("string field contains invalid UTF-8"), and the batch processor then drops
-// the WHOLE batch: every other record in it never reaches the trail, with
-// nothing in the trail to show the gap (snowplow#1261). The apiserver's audit,
+// to the byte 0xFF), an upstream's failure message. otlploghttp up to v0.21.0
+// marshals a batch with protobuf, which refuses a string field that is not
+// valid UTF-8 ("string field contains invalid UTF-8"), and the batch processor
+// then drops the WHOLE batch: every other record in it never reaches the trail,
+// with nothing in the trail to show the gap (snowplow#1261). otlploghttp v0.24.0
+// sends the batch, and writes such a value as bytes instead of a string: a
+// reader that asks for the text finds none. The apiserver's audit,
 // whose semantics these records follow, is JSON-encoded and gets the same
 // replacement from its encoder.
 func Sanitize(kv attribute.KeyValue) attribute.KeyValue {

@@ -22,7 +22,7 @@ func TestSignIn_CallerOptional(t *testing.T) {
 	if got, want := CallerOptionalReasons(), []string{"subject_token_invalid", "subject_token_expired"}; !slices.Equal(got, want) {
 		t.Errorf("CallerOptionalReasons() = %v", got)
 	}
-	if got, want := CallerOptionalActions(), []string{"token.exchange", "grant.exchange"}; !slices.Equal(got, want) {
+	if got, want := CallerOptionalActions(), []string{"token.exchange", "grant.exchange", "authn.username.move"}; !slices.Equal(got, want) {
 		t.Errorf("CallerOptionalActions() = %v", got)
 	}
 	CallerOptionalReasons()[0] = "x"

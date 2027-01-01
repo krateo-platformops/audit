@@ -46,7 +46,8 @@ var notAllowedActions = []string{
 	"helm.install", "helm.upgrade", "helm.reconcile", "helm.rollback", "helm.uninstall",
 	"campaign.decide", "access.mark.set", "access.mark.remove",
 	"rbac.apply", "rbac.delete", "secret.apply", "authn.mapping.apply", "composition.mirror", "composition.hub.delete", "composition.migrate",
-	"authn.username.check", "authn.username.lookup", "authn.logout", "audit.compare", "audit.gap",
+	"authn.username.check", "authn.username.lookup", "authn.logout", "authn.username.move", "authn.username.retire", "audit.compare", "audit.gap", "audit.test",
+	"deactivate.user", "reactivate.user", "session.logout", "revoke.client_grant",
 }
 
 // notAllowedConstants are the Action constants of the package.
@@ -57,6 +58,10 @@ var notAllowedConstants = []string{
 	ActionUserDelete,
 	ActionUserDeactivate,
 	ActionUserReactivate,
+	ActionUserDeletionRequest,
+	ActionUserDeletionWithdraw,
+	ActionAccountInvitationRetentionDelete,
+	ActionUserLifecycleRetentionDelete,
 	ActionUserRead,
 	ActionMembershipRequest,
 	ActionMembershipWithdraw,

@@ -155,6 +155,11 @@ var formatCases = map[string][]struct {
 		{"", false}, {strings.Repeat("a", 65), false}, {"a/" + strings.Repeat("b", 32), false}, {"a/b/c", false}, {"a/", false}, {"/b", false}, {".a", false}, {"a/b.c", false}, {"a/b_c", false},
 		{"a b", false}, {"p\u00e9", false}, {"a\n", false}, {"a/b\n", false}, {"a\x00", false},
 	},
+	// v0.38.0: the number of a ticket, never a sentence.
+	FormatReferenceNumber: {
+		{"INC-1234", true}, {"a", true}, {"#42", true}, {"CHG/2026/12_7.1", true}, {strings.Repeat("a", 64), true},
+		{"", false}, {strings.Repeat("a", 65), false}, {"INC 1234", false}, {"a@example.com", false}, {"p\u00e9", false}, {"a\n", false}, {"a\x00", false}, {"a:b", false},
+	},
 	// v0.35.0: an RFC 3339 time in UTC, written with Z.
 	FormatRFC3339UTC: {
 		{"2026-12-25T10:00:00Z", true}, {"2026-12-25T10:00:00.123456789Z", true}, {"1970-01-01T00:00:00Z", true},

@@ -18,9 +18,9 @@ const table = "default.krateo_audit"
 
 const window = "Timestamp >= {start:DateTime64(9)} AND Timestamp < {end:DateTime64(9)}"
 
-// userAccessActionSQL is a row of user.deactivate or user.reactivate, userReadSQL a row of user.read,
+// userAccessActionSQL is a row of one of audit.UserAccessActions, userReadSQL a row of user.read,
 // personFromRequestSQL the condition person_from_request, userAccessPersonSQL the condition user_access_person, and ownAccessRefusedSQL the one record on
-// which the affected user may be the actor for these two actions, on the action writer only (v0.37.0).
+// which the affected user may be the actor for these actions, on the action writer only (v0.37.0).
 var (
 	userAccessActionSQL  = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + ")"
 	userReadSQL          = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionUserRead) + ")"
@@ -28,8 +28,28 @@ var (
 	personFromRequestSQL = "(" + userReadSQL + " OR (" + userAccessActionSQL + " AND NOT " + lookedUpSQL + "))"
 	lookedUpSQL          = "((" + attr(audit.KeyOutcome) + " IN " + inList([]string{audit.OutcomeSuccess, audit.OutcomeFailure, audit.OutcomeUnknown}) + " AND " + attr(audit.KeyDenialReason) + " IN " + inList(append([]string{""}, audit.UserAccessReasons()...)) + ") OR (" +
 		attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyDenialReason) + " IN " + inList(audit.UserAccessReasons()) + ") OR (" +
-		attr(audit.KeyOutcome) + " = '' AND " + attr(audit.KeyDenialReason) + " = '' AND " + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseIntent) + "))"
-	ownAccessRefusedSQL = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonOwnAccess) + ")"
+		attr(audit.KeyOutcome) + " = '' AND " + attr(audit.KeyDenialReason) + " = '' AND " + attr(audit.KeyRecordPhase) + " = " + lit(audit.RecordPhaseIntent) + " AND NOT " + marked(audit.MarkerRefusedValue) + "))"
+	// moveSucceededSQL is the condition username_move_succeeded; ownMoveRefusedSQL the one record of a move
+	// on which the affected user may be the actor, on the request writer only (v0.38.0).
+	usernameMoveSQL   = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnUsernameMove) + " AND NOT " + callerOptionalSQL + ")"
+	notMoveDryRunSQL  = "NOT (" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnUsernameMove) + " AND " + attr(audit.KeyDryRun) + " = 'true')"
+	moveSucceededSQL  = "(" + usernameMoveSQL + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")"
+	ownMoveRefusedSQL = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnUsernameMove) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonMoveOwnAccount) + ")"
+	// retireSucceededSQL is a username that is retired, now or already; retiredNowSQL the retirement that changed
+	// something; retireClaimAllowedSQL the records of one on which authn has read whose the username is (v0.38.0).
+	usernameRetireSQL     = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnUsernameRetire) + ")"
+	retireSucceededSQL    = "(" + usernameRetireSQL + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")"
+	retiredNowSQL         = "(" + retireSucceededSQL + " AND " + attr(audit.KeyNoChange) + " = '')"
+	retireClaimAllowedSQL = "(" + retiredNowSQL + " OR (" + usernameRetireSQL + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + ") OR (" +
+		usernameRetireSQL + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyDenialReason) + " IN " +
+		inList([]string{audit.DenialReasonRetireNotBlocked, audit.DenialReasonRetireNotEnded, audit.DenialReasonRetireClaimantMismatch}) + "))"
+	// retireClaimRequiredSQL asks for the account unless the record says that none is known; noClaimAllowedSQL is the
+	// condition no_claim_allowed (v0.38.0).
+	retireClaimRequiredSQL = "(" + retiredNowSQL + " AND " + attr(audit.KeyAffectedUserNoClaim) + " = '')"
+	noClaimAllowedSQL      = "(" + retiredNowSQL + " AND " + attr(audit.KeyAffectedUserClaim) + " = '' AND NOT match(" + attr(audit.KeySessionCredentialsRemoved) + ", '^[1-9][0-9]*$') AND NOT " + marked(audit.MarkerAffectedUserClaim) + ")"
+	// sessionClaimRequiredSQL is the condition session_claim_required.
+	sessionClaimRequiredSQL = "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND match(" + attr(audit.KeySessionCredentialsRemoved) + ", '^[1-9][0-9]*$'))"
+	ownAccessRefusedSQL     = "(" + attr(audit.KeyAction) + " IN " + inList(audit.UserAccessActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonOwnAccess) + ")"
 )
 
 // conditionSQL is each checker condition as a ClickHouse predicate on one
@@ -58,7 +78,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondRepeated:                    repeatedSQL,
 	audit.CondAccountNamed:                "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonBadCredentials) + ")",
 	audit.CondPolicyRefused:               "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonPolicyRefused) + ")",
-	audit.CondMethodsAllowed:              "(" + attr(audit.KeyAction) + " IN " + inList(slices.Concat(audit.MethodsActions(), []string{"call", "call.dryRun", "restaction", "restaction.dryRun"})) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.CallerUnknownReasons()) + " AND NOT " + repeatedSQL + ")",
+	audit.CondMethodsAllowed:              "(" + attr(audit.KeyAction) + " IN " + inList(slices.Concat(audit.MethodsActions(), audit.MethodsCallActions())) + " AND " + attr(audit.KeyDenialReason) + " NOT IN " + inList(audit.CallerUnknownReasons()) + " AND NOT " + repeatedSQL + ")",
 	audit.CondSignInReasonOffAction:       "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.SignInReasons()) + " AND " + attr(audit.KeyAction) + " NOT IN " + inList(audit.SignInActions()) + " AND NOT (" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonPolicyRefused) + " AND " + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnDelegateCredential) + "))",
 	audit.CondPAMTimed:                    "(" + attr(audit.KeyRecordPhase) + " IN " + inList([]string{audit.RecordPhaseRequest, audit.RecordPhaseClose}) + " AND " + pamNotRefusedBeforeStreamSQL + ")",
 	audit.CondPAMRefusedBeforeStream:      "(" + attr(audit.KeyDenialReason) + " IN " + inList(audit.RefusalsBeforeAStream()) + ")",
@@ -166,30 +186,42 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondUsernameReservation:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.UsernameReservationActions()) + ")",
 	audit.CondReservedForRequired: "(" + attr(audit.KeyAction) + " IN " + inList(audit.UsernameReservationActions()) + " AND (" + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) +
 		" OR " + attr(audit.KeyDenialReason) + " IN " + inList(nameReasons()) + "))",
-	audit.CondNoChangeAllowed:         "(" + attr(audit.KeyAction) + " IN " + inList(audit.NoChangeActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondNoChangeAllowed:         "(" + attr(audit.KeyAction) + " IN " + inList(audit.NoChangeActions()) + " AND " + notMoveDryRunSQL + " AND NOT (" + usernameRetireSQL + " AND match(" + attr(audit.KeySessionCredentialsRemoved) + ", '^[1-9][0-9]*$')) AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondSessionAction:           "(" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + ")",
+	audit.CondAssertedCauseAllowed:    "(" + attr(audit.KeyAction) + " IN " + inList(append(audit.SessionActions(), audit.ActionAuthnUsernameRetire)) + ")",
 	audit.CondSessionSucceeded:        "(" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondSessionEnd:              "(" + attr(audit.KeyAction) + " IN " + inList(removalActionsSQL) + ")",
 	audit.CondSessionEndSucceeded:     "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
-	audit.CondSessionEndCounted:       "(" + attr(audit.KeyAction) + " IN " + inList(removalActionsSQL) + " AND " + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeSuccess) + ", " + lit(audit.OutcomeFailure) + "))",
-	audit.CondSessionEndFailed:        "(" + attr(audit.KeyAction) + " IN " + inList(removalActionsSQL) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + ")",
-	audit.CondSessionRemovalSucceeded: "(" + attr(audit.KeyAction) + " IN " + inList(removalActionsSQL) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
+	audit.CondSessionEndCounted:       "(" + attr(audit.KeyAction) + " IN " + inList(countedActionsSQL) + " AND " + notMoveDryRunSQL + " AND " + attr(audit.KeyOutcome) + " IN (" + lit(audit.OutcomeSuccess) + ", " + lit(audit.OutcomeFailure) + "))",
+	audit.CondSessionEndFailed:        "(" + attr(audit.KeyAction) + " IN " + inList(countedActionsSQL) + " AND " + notMoveDryRunSQL + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + ")",
+	audit.CondSessionRemovalSucceeded: "(" + attr(audit.KeyAction) + " IN " + inList(countedActionsSQL) + " AND " + notMoveDryRunSQL + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondLookupSucceeded:         "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnUsernameLookup) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
-	audit.CondAffectedClaimAllowed:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnUsernameLookup) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND match(" + attr(audit.KeyLookupNamesFound) + ", '^[1-9][0-9]*$')))",
+	audit.CondAffectedClaimAllowed:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " OR " + usernameMoveSQL + " OR " + retireClaimAllowedSQL + " OR (" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnUsernameLookup) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND match(" + attr(audit.KeyLookupNamesFound) + ", '^[1-9][0-9]*$')))",
 	audit.CondLogoutSucceeded:         "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnLogout) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ")",
 	audit.CondLogoutActorNotHuman:     "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnLogout) + " AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyActorClass) + " != '' AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassHuman)) + ")",
+	audit.CondPersonActorNotHuman:     "(" + attr(audit.KeyAction) + " IN " + inList([]string{audit.ActionAuthnLogout, audit.ActionAuthnUsernameMove}) + " AND " + attr(audit.KeyOutcome) + " != " + lit(audit.OutcomeDenied) + " AND " + attr(audit.KeyActorClass) + " != '' AND " + attr(audit.KeyActorClass) + " != " + lit(string(audit.ClassHuman)) + ")",
+	audit.CondUsernameMove:            usernameMoveSQL,
+	audit.CondDryRunStated:            "(" + attr(audit.KeyVerb) + " IN " + inList(audit.WriteVerbs()) + " OR " + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnUsernameMove) + ")",
+	audit.CondUsernameMoveSucceeded:   moveSucceededSQL,
+	audit.CondSignerTimeoutAllowed:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.SignerTimeoutActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeFailure) + ")",
 	// credentials_removed at least 1: a whole number written without a leading zero, 1 or more (ints are stored as text).
-	audit.CondSessionClaimRequired: "(" + attr(audit.KeyAction) + " = " + lit(audit.ActionAuthnSessionEnd) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND match(" + attr(audit.KeySessionCredentialsRemoved) + ", '^[1-9][0-9]*$'))",
-	audit.CondAffectedUserNamed:    "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonBadCredentials) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " OR " + accessBindingWriteSQL + ")",
-	audit.CondBoundReasonOffAction: boundReasonOffActionSQL(),
+	audit.CondSessionClaimRequired:  sessionClaimRequiredSQL,
+	audit.CondAffectedClaimRequired: "(" + sessionClaimRequiredSQL + " OR " + moveSucceededSQL + " OR " + retireClaimRequiredSQL + ")",
+	audit.CondUsernameRetire:        usernameRetireSQL,
+	audit.CondAccountRealmAction:    "(" + attr(audit.KeyAction) + " IN " + inList(audit.AccountRealmActions()) + ")",
+	audit.CondRealmAllowed:          "(" + attr(audit.KeyAction) + " IN " + inList(append(audit.AccountRealmActions(), audit.ActionAuditCompare)) + ")",
+	audit.CondNoClaimAllowed:        noClaimAllowedSQL,
+	audit.CondAffectedUserNamed:     "(" + attr(audit.KeyDenialReason) + " = " + lit(audit.DenialReasonBadCredentials) + " OR " + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " OR " + usernameMoveSQL + " OR " + usernameRetireSQL + " OR " + accessBindingWriteSQL + ")",
+	audit.CondBoundReasonOffAction:  boundReasonOffActionSQL(),
 	// v0.33.0: the right a write to a role binding or a role gave.
-	audit.CondAccessBindingWrite:            accessBindingWriteSQL,
-	audit.CondAccessRoleWrite:               accessRoleWriteSQL,
-	audit.CondAccessWrite:                   "(" + accessBindingWriteSQL + " OR " + accessRoleWriteSQL + " OR " + accountWriteSQL + " OR " + invitationWriteSQL + ")",
-	audit.CondAccountGroupWrite:             accountWriteSQL,
-	audit.CondInvitationWrite:               invitationWriteSQL,
-	audit.CondMembershipOrBaseline:          "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.baseline', 'membership.request', 'membership.withdraw'))",
-	audit.CondAffectedUIDAllowed:            "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.baseline', 'membership.request', 'membership.withdraw', 'user.delete'))",
+	audit.CondAccessBindingWrite:   accessBindingWriteSQL,
+	audit.CondAccessRoleWrite:      accessRoleWriteSQL,
+	audit.CondAccessWrite:          "(" + accessBindingWriteSQL + " OR " + accessRoleWriteSQL + " OR " + accountWriteSQL + " OR " + invitationWriteSQL + ")",
+	audit.CondAccountGroupWrite:    accountWriteSQL,
+	audit.CondInvitationWrite:      invitationWriteSQL,
+	audit.CondMembershipOrBaseline: "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.baseline', 'membership.request', 'membership.withdraw'))",
+	audit.CondAffectedUIDAllowed: "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.baseline', 'membership.request', 'membership.withdraw', 'user.delete') OR (" +
+		attr(audit.KeyAction) + " IN " + inList(audit.PersonIDActions()) + " AND match(" + attr(audit.KeyAffectedUserUID) + ", " + reLit("^"+audit.UUIDPattern+"$") + ")))",
 	audit.CondMembershipOriginReferenced:    "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.request', 'membership.withdraw') AND " + attr(audit.KeyMembershipOrigin) + " IN ('invitation', 'access_request'))",
 	audit.CondOriginRefNameAllowed:          "(" + attr(audit.KeyAction) + " IN ('membership.join', 'membership.leave', 'membership.request', 'membership.withdraw') AND " + attr(audit.KeyMembershipOrigin) + " = 'invitation')",
 	audit.CondBaselineWithGroup:             "(" + attr(audit.KeyAction) + " = 'membership.baseline' AND " + attr(audit.KeyMembershipGroup) + " != '')",
@@ -221,7 +253,7 @@ var conditionSQL = map[audit.Condition]string{
 	audit.CondAccessBeforeExpected:          "(" + accessBindingWriteSQL + " AND " + attr(audit.KeyVerb) + " IN ('update', 'patch') AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + " AND " + attr(audit.KeyAccessBasis) + " IN ('result', 'cached') AND NOT " + accessCreatedByUpdateSQL + ")",
 	audit.CondAccessPersonRecipient:         accessPersonRecipientSQL,
 	audit.CondAccessRecipientsCountMismatch: "((" + attr(audit.KeyAccessRecipients) + " = '[]' AND match(" + attr(audit.KeyAccessRecipientsCount) + ", '^[1-9][0-9]*$') AND NOT " + marked("access_list_entry") + ") OR (" + attr(audit.KeyAccessRecipientsCount) + " = '0' AND " + attr(audit.KeyAccessRecipients) + " != '' AND " + attr(audit.KeyAccessRecipients) + " != '[]'))",
-	audit.CondAffectedUserRequired:          "((" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ") OR " + accessPersonRecipientSQL + ")",
+	audit.CondAffectedUserRequired:          "((" + attr(audit.KeyAction) + " IN " + inList(audit.SessionActions()) + " AND " + attr(audit.KeyOutcome) + " = " + lit(audit.OutcomeSuccess) + ") OR " + moveSucceededSQL + " OR " + retireSucceededSQL + " OR " + accessPersonRecipientSQL + ")",
 	audit.CondNoChange:                      "(" + attr(audit.KeyNoChange) + " != '')",
 	// The identity_provider writer (v0.27.0).
 	audit.CondIDPLinkActions:           "(" + attr(audit.KeyAction) + " IN " + inList(audit.SignInLinkActions()) + ")",
@@ -300,6 +332,8 @@ func boundReasonOffActionSQL() string {
 	}
 	// v0.32.0: the check's reason is refused on the lookup
 	ors = append(ors, "("+attr(audit.KeyDenialReason)+" = "+lit(audit.DenialReasonUsernameCheckNotAllowed)+" AND "+attr(audit.KeyAction)+" = "+lit(audit.ActionAuthnUsernameLookup)+")")
+	// v0.38.0: a move says that it was a dry run with krateo.audit.dry_run
+	ors = append(ors, "("+attr(audit.KeyDenialReason)+" = "+lit(audit.DenialReasonDryRunNotExecuted)+" AND "+attr(audit.KeyAction)+" = "+lit(audit.ActionAuthnUsernameMove)+")")
 	return "(" + strings.Join(ors, " OR ") + ")"
 }
 
@@ -323,6 +357,9 @@ func nameReasons() []string {
 
 // removalActionsSQL are the actions that remove the credentials of a sign-in and count them.
 var removalActionsSQL = []string{audit.ActionAuthnSessionEnd, audit.ActionAuthnLogout}
+
+// countedActionsSQL are the actions that say how many credentials they removed: those, and the move and the retirement of a username (v0.38.0).
+var countedActionsSQL = append(slices.Clone(removalActionsSQL), audit.ActionAuthnUsernameMove, audit.ActionAuthnUsernameRetire)
 
 func attr(k string) string { return "LogAttributes[" + lit(k) + "]" }
 
@@ -550,6 +587,9 @@ func rulesSQL(w audit.Writer) string {
 	isActor := attr(audit.KeyAffectedUser) + " != '' AND " + attr(audit.KeyAffectedUser) + " = " + attr(audit.KeyUserName) + " AND " + attr(audit.KeyAction) + " NOT IN " + inList([]string{audit.ActionMembershipJoin, audit.ActionMembershipLeave})
 	if w == audit.WriterAction {
 		isActor += " AND NOT " + ownAccessRefusedSQL
+	}
+	if w == audit.WriterRequest {
+		isActor += " AND NOT " + ownMoveRefusedSQL
 	}
 	add("affected_user_is_actor", isActor)
 

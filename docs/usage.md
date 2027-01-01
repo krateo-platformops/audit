@@ -32,7 +32,7 @@ with OTLP logs switched off needs no guard at each call site.
 
 **Build it with `audit.WithWriter`.** An Emitter built without it still writes
 most keys, but four things differ, and none of them fails: it leaves out
-`error.type` (only the controller, action and pam writers have a list of values);
+`error.type` (every writer has its own list of values, or none);
 it writes no `dry_run=false` and mints no request id for a record with a phase;
 it marks a gap only when every writer class that can write the key would have to,
 so a record can look complete when it is not. An Emitter that names another
@@ -1633,10 +1633,11 @@ What the queue does with the answer of the receiver follows the OTLP specificati
   that one record cannot block the queue.
 
 The exporter repeats a request by itself before it gives the queue an error (`otlploghttp` by default,
-with a first pause of 5 s, inside the 30 s of one try). Switch that off, so that the queue is the one
-that repeats: `otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false})`, and the same for
-`otlploggrpc` (`otlploggrpc.WithRetry(otlploggrpc.RetryConfig{Enabled: false})`). The queue classifies
-the errors with the exporter's own repeats on and off.
+with a first pause of 5 s, inside the exporter's own timeout, 10 s unless `WithTimeout` or
+OTEL_EXPORTER_OTLP_TIMEOUT sets another). Switch that off, so that the queue is the one that repeats:
+`otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false})`, and the same for `otlploggrpc`
+(`otlploggrpc.WithRetry(otlploggrpc.RetryConfig{Enabled: false})`). The queue classifies the errors with the
+exporter's own repeats on and off.
 
 The queue says when the receiver cannot be reached and when it can again, and how many records wait
 (v0.35.0). When sending changes from working to failing, because the receiver did not answer (a refused
@@ -1766,6 +1767,21 @@ without them is valid, as it was in v0.34.0. Making them required would come onl
 `krateo.audit.affected_user.uid` (`Event.AffectedUserUID`) is optional on `user.delete`, for the controller writer.
 No marker names a missing one, and `Check` reports neither its presence nor its absence.
 
+From v0.38.0 it is also optional for the controller writer on `deactivate.user`, `reactivate.user`, `session.logout` and
+`revoke.client_grant`, and on the two actions of a deletion after a period, below (`audit.PersonIDActions()` has all six).
+Set only the id the writer noted from its own lookup of the person, and leave it empty while none is noted, so on a refusal
+made before the lookup too. It is always a UUID (`audit.ValidUUID`): `Emit`
+leaves any other text out, a name or a mail address included, with no mark, and `Check` reports it as `unexpected`. Whose
+id a UUID is `Emit` cannot tell.
+
+From v0.38.0 `krateo.audit.identity_provider.realm` (`Event.IdentityProvider.Realm`) is optional for the controller writer
+and the action writer on `deactivate.user`, `reactivate.user`, `session.logout`, `revoke.client_grant`, `user.delete`,
+`user.deactivate`, `user.reactivate`, `user.deletion_request` and `user.deletion_withdraw` (`audit.AccountRealmActions()`):
+the realm the account id belongs to, as configured, never a value of a request. `Check` does not demand it, and nothing
+marks its absence. `Emit` leaves a value out that is not of the format `realm_name` (`audit.ValidRealmName`), with no mark,
+and `Check` reports one as `bad-format`. Leave it empty on a refusal made before the person was looked up: `Emit` leaves a
+realm out there and marks the record `refused_value`, as it does with any text.
+
 Example: `Event{Action: "revoke.binding", AccessRoleKind: "ClusterRole", AccessRoleName: "example-role"}`.
 Example: `Event{Action: audit.ActionMembershipJoin, Outcome: audit.OutcomeFailure, ErrorType: "vendor_refused"}`.
 Example: `Event{Action: audit.ActionUserDelete, AffectedUser: "example-user", AffectedUserUID: "00000000-0000-4000-8000-000000000001"}`.
@@ -1822,6 +1838,112 @@ Two values more for the pam writer. A record that uses neither is as in v0.35.0,
   refusal, it is `unexpected`. `content.given_head_sha256` is not written with it, `content.pieces` may be, as with
   the other failures. It says nothing about whether the recording is intact.
 
+## Adopting v0.38.0
+
+Everything is additive: a record that uses none of it is judged and written as in v0.37.0.
+
+**A username is moved to the same person's new account** (`audit.ActionAuthnUsernameMove`, the request writer's). An
+administrator moves a username to the same person's new account; authn writes one record at the end of the call:
+
+```go
+ev := audit.Event{
+	Action: audit.ActionAuthnUsernameMove, Verb: "post", HTTPMethod: "POST", Outcome: audit.OutcomeSuccess, StatusCode: 200,
+	DryRun:                    false,       // on every record
+	AffectedUser:              username,    // the username that is moved
+	AffectedUserClaim:         oldClaim,    // the account it belonged to, as the credential held it; "" is marked
+	MovedToClaim:              newClaim,    // the account the administrator asked for
+	MoveReason:                audit.MoveReasonAccountRecreated,
+	AssertedReference:         "INC-1234",  // optional, the administrator's own ticket
+	SessionCredentialsRemoved: &removed,    // not on a dry run
+}
+```
+
+- **A success** needs all of them but the ticket. When the username already belonged to that account set `NoChange` and
+  a count of 0, and leave `StatusCode` out.
+- **A dry run** (`DryRun` true) that passed every check is a `success`, without `SessionCredentialsRemoved`,
+  `SessionCredentialsRemaining` and `NoChange`: nothing was written. One that was refused has the refusal's own
+  reason. `dry_run_not_executed` is not used here.
+- **A refusal or a failure** carries what is known. `AffectedUserClaim` is only what authn holds, never what the caller
+  typed; `MovedToClaim` only when its issuer is configured: leave it empty with `move_to_not_configured`. It is what the caller
+  asked for, and with `move_not_allowed` the caller is no administrator. A failure may set the two counts.
+- **Reasons**: the nine of `audit.UsernameMoveReasons()`, on this action only:
+
+| reason | meaning |
+|---|---|
+| `move_not_allowed` | the caller may not move usernames |
+| `move_own_account` | the administrator asked for their own username; the only record on which the affected user may be the actor |
+| `move_user_blocked` | the person to be moved is blocked on this installation (`account_blocked`: the caller is) |
+| `move_from_mismatch` | the username does not belong to the account named as the old one, or its credential records none |
+| `move_to_has_name` | the new account has a username already |
+| `move_to_not_configured` | the new account's provider is not configured on this installation |
+| `move_lookup_incomplete` | which usernames exist could not be read completely, so nothing was changed |
+| `move_not_a_person` | the username is a service's, a reserved one or a system one |
+| `move_not_held` | nobody holds the username, or it is only reserved |
+
+- **The caller's token was not accepted** (`subject_token_expired`, `subject_token_invalid`): the record needs no caller, and
+  says nothing of what was asked for: `Emit` leaves out the username, both accounts, the reason and the ticket, with no
+  mark. Set no `ObjectName`, `Message`, `URLPath` or `RequestURI` that repeats what was asked for: `Emit` can't tell.
+- Never write either account on a log line or in `Message`.
+
+**authn can retire a username: only the name is kept, and nobody gets it** (`audit.ActionAuthnUsernameRetire`, the request
+writer's). A service calls authn, and authn writes one record at the end of the call:
+
+```go
+ev := audit.Event{
+	Action: audit.ActionAuthnUsernameRetire, Verb: "update", HTTPMethod: "POST", Outcome: audit.OutcomeSuccess, StatusCode: 200,
+	Group: "person.authn.krateo.io", Version: version, Resource: "people", ObjectName: username, ObjectUID: uid,
+	Preview:                   audit.PreviewFalse,
+	AffectedUser:              username,
+	AffectedUserClaim:         heldClaim, // the account authn read as the username's; "" is marked
+	SessionCredentialsRemoved: &removed,  // how many credential Secrets were removed, 0 included
+	AssertedCause:             cause,     // what the caller said caused the call
+}
+```
+
+- **The target is the Person.** Leave `URLPath` empty: a record of the request writer has exactly one target, and `Check`
+  reports two as `two-targets`. `RequestURI` and `SourceIPs` are set as on any other call.
+- **No account is known for the username** (authn holds none for it): a success with `AffectedUserNoClaim` true, a count
+  of 0 and `AffectedUserClaim` empty. Set it only when authn looked and found none: without it an empty `AffectedUserClaim`
+  is a gap, marked `affected_user_claim`, and `Check` answers `incomplete`. The two together, the key beside the marker, or
+  the key with a credential removed are `unexpected`; `Emit` ignores the field there.
+- **Already retired, and nothing left to remove**: a success with `NoChange` and a count of 0. `Emit` leaves the status
+  code, the object's uid and the account out. A repeat that still removes a Secret is a success without `NoChange`; its
+  account is the one that Secret held, or is marked: beside a count of 1 or more `Emit` ignores `NoChange`, and `Check`
+  reports it as `unexpected`.
+- **A failure** that changed nothing states neither count. One that was done in part (the Person is written, a Secret is
+  still there) sets `SessionCredentialsRemoved`, 0 included, and `SessionCredentialsRemaining` when it is known.
+  Any status code may stand there, a 409 for a setting that is missing too; a failure has no denial reason.
+- **The account** is never the one the caller named, on no record: set `AffectedUserClaim` only from what authn has read.
+  `Emit` writes it on a success without `NoChange`, on a failure, and with the three reasons below that say so; anywhere else it
+  leaves it out, with no mark, and `Check` reports it as `unexpected`. `IdentityClaim` is never written here. Do not repeat
+  the one the caller named in `Message`, `URLPath`, `RequestURI`, `ObjectName` or on a log line: `Emit` can't tell.
+- **The caller's own text.** `AssertedCause` is written as the caller stated it, on a refusal too: it is free text and can
+  hold a name or an account. Readers treat it as unverified.
+- **The caller's own name.** When the call is refused because the name to retire is the caller's own, leave `AffectedUser`
+  empty: the affected user is never the actor, and `Check` answers `affected-user-is-actor`.
+- **Reasons**: the six of `audit.UsernameRetireReasons()`, on this action only:
+
+| reason | meaning | account |
+|---|---|---|
+| `retire_not_allowed` | the caller may not retire usernames | never |
+| `retire_not_a_person` | the name is not a person's | never |
+| `retire_not_blocked` | the person is not blocked on this installation | when known |
+| `retire_not_ended` | the person's sign-in has been ended, and something issued to the person before may still be valid | when known |
+| `retire_claimant_mismatch` | the username belongs to another account than the one the caller named | the one it belongs to, when known |
+| `retire_identity_unknown` | a stored sign-in of the username does not say whose it is, so the account the caller named cannot be checked | never |
+
+**`signer_timeout`** (`audit.ErrorTypeSignerTimeout`): the certificate request was accepted, and the cluster's signer
+issued no certificate in time. The request writer may set it as `Event.ErrorType` with the outcome `failure` on the
+actions of `audit.SignerTimeoutActions()`: the five logins, `authn.stepup.oidc`, `authn.delegate.credential` and
+`grant.exchange`. It is optional, and the only value that writer has.
+
+**A test record**: a program that checks the ways to the audit table sends `audit.AuditTestEvent(path)` at a fixed
+interval, on an Emitter that declares `audit.WriterAction` and a logger of the scope `audit.ScopeAuditTest`.
+Every record of this scope is a test record, and nothing else may use the scope.
+
+**The permissions of a role** have a second limit beside the first: 100,000 object names on either side, a name counted
+once for each permission limited to it. Above either, leave the lists out and mark them.
+
 ## Ending and restoring a person's access (v0.37.0)
 
 Two actions of the action writer, `user.deactivate` and `user.reactivate`, and `user.read` for a refused read.
@@ -1834,7 +1956,9 @@ A record that uses none of them is as in v0.36.0, byte for byte.
   is required. `Event.AffectedUser` is the platform name. Leave it empty when no platform name exists yet or it could
   not be found out: `Emit` then marks the record `affected_user_name`, and `Check` answers `incomplete` for the key.
   Once the person was looked up, the writer passes on the provider's id as it is, and an id that holds a name (some
-  directories make such ids) must not be written: the writer has to see to that.
+  directories make such ids) must not be written: the writer has to see to that. `Emit` cannot tell: it writes any
+  printable id there, with no mark. An id the writer leaves out is `missing` in `Check`, except with `state_conflict` or
+  `protection_unknown`: with such a directory these records are never complete.
 - **Refused before the person was looked up** (`not_administrator`, `human_required`, `group_names_not_full`,
   `step_up_required`, `origin_not_allowed`, `subject_not_a_person`: `audit.ReasonsBeforePersonLookup()`): the id is
   optional and always a UUID (`audit.ValidUUID`), the name is never written, and nothing marks their absence.
@@ -1852,7 +1976,8 @@ A record that uses none of them is as in v0.36.0, byte for byte.
   are written in full in three cases only: the outcome is `success`, `failure` or `unknown`, with no reason or one of
   `audit.UserAccessReasons()`; the outcome is `denied`, with one of them; or the record is an intent, with no outcome and
   no reason. Everything else is written in the short form: an outcome in another spelling, none, or another reason. Use the
-  library's constants for the outcome. A refusal written as `failure` with no reason cannot be told from a change that was
+  library's constants for the outcome. An intent with such an outcome or reason is written in the short form and marked, and
+  from v0.38.0 `Check` accepts it: the mark tells it from a plain intent. A refusal written as `failure` with no reason cannot be told from a change that was
   tried: write `audit.OutcomeDenied` and the reason.
 - **The reasons of these two actions** (`audit.UserAccessReasons()`), `unexpected` on any other action:
 
@@ -1881,6 +2006,21 @@ A record that uses none of them is as in v0.36.0, byte for byte.
   `group.read` and the same log line after it: no key of the record says how many were left out.
 
 Example: `Event{Action: audit.ActionUserDeactivate, RecordPhase: audit.RecordPhaseResult, Outcome: audit.OutcomeDenied, DenialReason: audit.DenialReasonStateConflict, AffectedUser: "example-user"}`.
+
+### Records for deletion after a period (v0.38.0)
+
+- **`user.deletion_request` and `user.deletion_withdraw`**, the action writer's. With the first an administrator puts the
+  records of a person down for deletion after a period. It also ends the person's access; no separate `user.deactivate` is
+  written. The second takes the request back. Taking it back restores no access: that is `user.reactivate`. Both are among
+  `audit.UserAccessActions()`, and everything said above of `user.deactivate` holds: the two records, the person's id and
+  name, the reasons, the short form of a refusal made before the lookup.
+- **`accountinvitation.retention_delete` and `userlifecycle.retention_delete`**, the controller writer's: the object was
+  deleted after its period. Write an `intent` before and a `result` after, with one `RequestID`. `Check` does not demand
+  the phases of a controller. `AffectedUserUID` is optional and only a UUID: on `userlifecycle.retention_delete` set it
+  always when the object holds one. Nothing marks a missing one.
+- On all four the object is the Kubernetes object, with its uid in `ObjectUID`. `ObjectName` is written as given: leave it
+  empty when it holds a name or a mail address.
+- The verb is that of the write, such as `create` with `POST` or `patch` with `PATCH`: no verb is bound to these actions.
 
 ## Adopting v0.32.0: the link between a sign-in's two records
 

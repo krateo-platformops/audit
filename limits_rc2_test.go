@@ -316,6 +316,10 @@ func TestRC2_ProtectedValuesAreBelowTheirSum(t *testing.T) {
 	if total := sum + other + MaxValueBytes + 64 + recordReserve; total > MaxRecordBytes {
 		t.Errorf("protected %d + other %d + body %d + reserve %d = %d, above MaxRecordBytes %d", sum, other, MaxValueBytes, recordReserve, total, MaxRecordBytes)
 	}
+	// the constant itself leaves room for the rest, not only the sum of today
+	if total := MaxProtectedBytes + other + MaxValueBytes + 64 + recordReserve; total > MaxRecordBytes {
+		t.Errorf("MaxProtectedBytes %d + other %d + body %d + reserve %d = %d, above MaxRecordBytes %d", MaxProtectedBytes, other, MaxValueBytes, recordReserve, total, MaxRecordBytes)
+	}
 }
 
 // Every text the caller can set at its longest (three-byte characters, then bytes that are no UTF-8), the

@@ -127,8 +127,8 @@ func RecordKey(requestID, phase, action, affectedUserUID string) string {
 // with the id Emit will use: set RequestID (NewRequestID) before asking.
 func (ev Event) RecordKey() string {
 	uid := ev.AffectedUserUID
-	if fromRequest(ev.Action, ev.RecordPhase, ev.Outcome, ev.DenialReason) && !ValidUUID(uid) {
-		uid = "" // Emit leaves it out (v0.37.0)
+	if personIDLeftOut(ev) || fromRequest(ev.Action, ev.RecordPhase, ev.Outcome, ev.DenialReason) && !ValidUUID(uid) {
+		uid = "" // Emit leaves it out (v0.37.0, v0.38.0)
 	}
 	return RecordKey(ev.RequestID, ev.RecordPhase, ev.Action, uid)
 }

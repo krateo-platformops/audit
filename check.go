@@ -39,7 +39,8 @@ const (
 	// omitted, never written empty.
 	ReasonEmpty Reason = "empty"
 	// ReasonInvalidUTF8: a string is not valid UTF-8; the OTLP exporter drops
-	// the whole batch it is in.
+	// the whole batch it is in (up to v0.21.0) or sends it as bytes, no longer
+	// as a text (v0.24.0).
 	ReasonInvalidUTF8 Reason = "invalid-utf8"
 	// ReasonDuplicate: the key appears more than once.
 	ReasonDuplicate Reason = "duplicate"
@@ -86,7 +87,8 @@ const (
 	// user.name. The affected user is someone the actor acted on; when the
 	// actor acted on themselves, user.name already says so. A refused change of
 	// the actor's own access (own_access, v0.37.0) is no such violation on the
-	// action writer.
+	// action writer, nor is a refused move of the actor's own username
+	// (move_own_account, v0.38.0) on the request writer.
 	ReasonAffectedUserIsActor Reason = "affected-user-is-actor"
 	// ReasonUnknownWriter: the writer class is not in the schema.
 	ReasonUnknownWriter Reason = "unknown-writer"
@@ -322,6 +324,9 @@ func checkWith(w Writer, attrs []attribute.KeyValue, strict bool) []Violation {
 		// exactly that (v0.37.0): with any other outcome or reason, and on any
 		// writer but the action writer, the rule holds.
 		selfChange = selfChange || w == WriterAction && ownAccessRefused(view)
+		// An administrator who asked to move their own username was refused for
+		// exactly that (v0.38.0), on the request writer.
+		selfChange = selfChange || w == WriterRequest && ownMoveRefused(view)
 		if u, ok := present[KeyUserName]; ok && !selfChange && a.Type() == attribute.STRING && a.AsString() == u.AsString() {
 			out = append(out, Violation{Key: KeyAffectedUser, Reason: ReasonAffectedUserIsActor})
 		}
@@ -627,7 +632,7 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondSignInReasonOffAction:
 		return signInOffAction(present), true
 	case CondMethodsAllowed:
-		return (actionIs(present, methodsActions...) || actionIs(present, "call", "call.dryRun", "restaction", "restaction.dryRun")) && !callerUnknown(present) && !present.HasPrefix(repeatedPrefix), true
+		return (actionIs(present, methodsActions...) || actionIs(present, methodsCallActions...)) && !callerUnknown(present) && !present.HasPrefix(repeatedPrefix), true
 	case CondPublicActor:
 		c, ok := present.Get(KeyActorClass)
 		return ok && c.Type() == attribute.STRING && c.AsString() == string(ClassPublic), true
@@ -758,9 +763,11 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return actionIs(present, usernameReservationActions...) &&
 			(strOf(present, KeyOutcome) == OutcomeSuccess || strings.HasPrefix(strOf(present, KeyDenialReason), "name_")), true
 	case CondNoChangeAllowed:
-		return actionIs(present, noChangeActions...) && strOf(present, KeyOutcome) == OutcomeSuccess, true
+		return actionIs(present, noChangeActions...) && !moveDryRun(present) && retireNothingRemoved(present) && strOf(present, KeyOutcome) == OutcomeSuccess, true
 	case CondSessionAction:
 		return actionIs(present, sessionActions...), true
+	case CondAssertedCauseAllowed:
+		return actionIs(present, assertedCauseActions...), true
 	case CondSessionSucceeded:
 		return actionIs(present, sessionActions...) && strOf(present, KeyOutcome) == OutcomeSuccess, true
 	case CondSessionEnd:
@@ -769,27 +776,46 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 		return actionIs(present, ActionAuthnSessionEnd) && strOf(present, KeyOutcome) == OutcomeSuccess, true
 	case CondSessionEndCounted:
 		o := strOf(present, KeyOutcome)
-		return actionIs(present, removalActions...) && (o == OutcomeSuccess || o == OutcomeFailure), true
+		return actionIs(present, countedActions...) && !moveDryRun(present) && (o == OutcomeSuccess || o == OutcomeFailure), true
 	case CondSessionEndFailed:
-		return actionIs(present, removalActions...) && strOf(present, KeyOutcome) == OutcomeFailure, true
+		return actionIs(present, countedActions...) && !moveDryRun(present) && strOf(present, KeyOutcome) == OutcomeFailure, true
 	case CondLookupSucceeded:
 		return actionIs(present, ActionAuthnUsernameLookup) && strOf(present, KeyOutcome) == OutcomeSuccess, true
 	case CondAffectedClaimAllowed:
 		n, ok := intOf(present, KeyLookupNamesFound)
-		return actionIs(present, sessionActions...) ||
+		return actionIs(present, sessionActions...) || usernameMove(present) || retireClaimAllowed(present) ||
 			(actionIs(present, ActionAuthnUsernameLookup) && strOf(present, KeyOutcome) == OutcomeSuccess && ok && n >= 1), true
 	case CondSessionRemovalSucceeded:
-		return actionIs(present, removalActions...) && strOf(present, KeyOutcome) == OutcomeSuccess, true
+		return actionIs(present, countedActions...) && !moveDryRun(present) && strOf(present, KeyOutcome) == OutcomeSuccess, true
 	case CondLogoutSucceeded:
 		return actionIs(present, ActionAuthnLogout) && strOf(present, KeyOutcome) == OutcomeSuccess, true
 	case CondLogoutActorNotHuman:
-		c, ok := present.Get(KeyActorClass)
-		return actionIs(present, ActionAuthnLogout) && strOf(present, KeyOutcome) != OutcomeDenied && ok && c.Type() == attribute.STRING && c.AsString() != string(ClassHuman), true
+		return actorNotHuman(present, ActionAuthnLogout), true
+	case CondPersonActorNotHuman:
+		return actorNotHuman(present, ActionAuthnLogout, ActionAuthnUsernameMove), true
+	case CondUsernameMove:
+		return usernameMove(present), true
+	case CondDryRunStated:
+		w, _ := evalCondition(CondWrite, present)
+		return w || actionIs(present, ActionAuthnUsernameMove), true
+	case CondUsernameMoveSucceeded:
+		return moveSucceeded(present), true
+	case CondSignerTimeoutAllowed:
+		return actionIs(present, signerTimeoutActions...) && strOf(present, KeyOutcome) == OutcomeFailure, true
 	case CondSessionClaimRequired:
-		n, ok := intOf(present, KeySessionCredentialsRemoved)
-		return actionIs(present, ActionAuthnSessionEnd) && strOf(present, KeyOutcome) == OutcomeSuccess && ok && n >= 1, true
+		return sessionClaimRequired(present), true
+	case CondAffectedClaimRequired:
+		return sessionClaimRequired(present) || moveSucceeded(present) || retireClaimRequired(present), true
+	case CondAccountRealmAction:
+		return accountRealmAction(present), true
+	case CondRealmAllowed:
+		return accountRealmAction(present) || actionIs(present, ActionAuditCompare), true
+	case CondUsernameRetire:
+		return actionIs(present, ActionAuthnUsernameRetire), true
+	case CondNoClaimAllowed:
+		return noClaimAllowed(present), true
 	case CondAffectedUserNamed:
-		return strOf(present, KeyDenialReason) == DenialReasonBadCredentials || actionIs(present, sessionActions...) || accessBindingWriteRec(present), true
+		return strOf(present, KeyDenialReason) == DenialReasonBadCredentials || actionIs(present, sessionActions...) || usernameMove(present) || actionIs(present, ActionAuthnUsernameRetire) || accessBindingWriteRec(present), true
 	case CondBoundReasonOffAction:
 		return boundReasonOffAction(present), true
 	case CondV33Signal:
@@ -838,7 +864,7 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondMembershipOrBaseline:
 		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline) || membershipObjectStep(present), true
 	case CondAffectedUIDAllowed:
-		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline, ActionUserDelete) || membershipObjectStep(present), true
+		return actionIs(present, ActionMembershipJoin, ActionMembershipLeave, ActionMembershipBaseline, ActionUserDelete) || membershipObjectStep(present) || personIDAllowed(present), true
 	case CondMembershipOriginReferenced:
 		return (actionIs(present, ActionMembershipJoin, ActionMembershipLeave) || membershipObjectStep(present)) && slices.Contains([]string{"invitation", "access_request"}, strOf(present, KeyMembershipOrigin)), true
 	case CondOriginRefNameAllowed:
@@ -870,7 +896,7 @@ func evalCondition(c Condition, present *record.Record) (holds, known bool) {
 	case CondApprovalStepNoneAllowed:
 		return accessBindingWriteRec(present), true
 	case CondAffectedUserRequired:
-		return (actionIs(present, sessionActions...) && strOf(present, KeyOutcome) == OutcomeSuccess) || accessPersonRecipient(present), true
+		return (actionIs(present, sessionActions...) && strOf(present, KeyOutcome) == OutcomeSuccess) || moveSucceeded(present) || retireSucceeded(present) || accessPersonRecipient(present), true
 	case CondNoChange:
 		return has(KeyNoChange), true
 	case CondGrantExchangeApproved:
