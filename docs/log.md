@@ -24,11 +24,11 @@ timestamp: 2027-01-01T00:00:00Z
     `otel-collector-daemonset` 0.1.77; what counts is what the collector in use does, not its number. Readers and the
     collector move first: an older version of this library reports the key as `not-in-schema`, and a record with the new
     marker as `bad-format`.
-  - **`audit.RequestAddresses(req)`** returns the address of the connection, for `Event.SourceIPs`, and the claimed addresses,
-    for `Event.ClaimedAddresses`. One function for every writer that serves requests.
+  - **`audit.RequestAddresses(req)`** returns the address of the connection, for `Event.SourceIPs`, and the addresses named by the
+    headers, for `Event.ClaimedAddresses`. One function for every writer that serves requests.
   - **`krateo.request.source_ips`: text only, its rules are unchanged.** Beside the new key it holds the address of the
     connection and nothing else. A record with forwarded entries in it stays valid. One rule reads both: the last entry is
-    the connection; everything before it, and everything in the new key, is claimed.
+    the connection; everything before it, and everything in the new key, is what the headers say.
   - A refusal made before the person was looked up may carry the key (`audit.EarlyRefusalKeys()`).
   - A record with the key or its marker shows that its writer is newer than v0.33.0 (condition `v33_signal`): `Check` and
     `auditschema sql` report a value above its limit in it (`too-long`), also a list of claimed addresses.

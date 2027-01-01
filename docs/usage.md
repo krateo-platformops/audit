@@ -1357,8 +1357,7 @@ today: a record without the new key is byte for byte what v0.23.0 wrote.
   otherwise. Empty means "not established", which is no gap: nothing is
   marked and `Check` does not report it missing. **Never fill it from a
   header a client can write** (`X-Forwarded-For`, `Forwarded`, a client's own
-  claim): that is what `krateo.request.claimed_addresses` records, as claims
-  (before v0.40.0 the earlier entries of `krateo.request.source_ips`). It is
+  claim): that is what `krateo.request.source_ips` records, as claims. It is
   not identity of an account and never a policy key; do not authorise on it.
 - It is optional for the request, gateway, action and pam writers, and
   refused for the controller writer.
@@ -1867,11 +1866,11 @@ ev.ClaimedAddresses = claimed // krateo.request.claimed_addresses: what the head
   so this concerns a writer that makes its records without Emit: it cuts its values itself (see "Every value has a
   size limit").
 - **The connection** is the TCP peer, without port and zone. It may be a proxy. Call the function with `RemoteAddr` as the
-  server set it: some middleware overwrites it from a header, and a claim would then arrive as the connection. When it
-  cannot be read, leave `SourceIPs` empty: a claimed address never takes its place. `Check` reports such a record of the
-  request writer as `krateo.request.source_ips: missing`, and rightly so; Go's HTTP server always sets an address.
-- **Claimed** are the entries of every `X-Forwarded-For` line, in order, then the address of `X-Real-Ip`, one at most, when
-  it is not among them. Anybody can write these headers: never authorise on them, and never copy one to `ClientAddress`.
+  server set it. When it cannot be read, leave `SourceIPs` empty. `Check` reports such a record of the request writer as
+  `krateo.request.source_ips: missing`, and rightly so; Go's HTTP server always sets an address.
+- **The addresses named by the headers** are the entries of every `X-Forwarded-For` line, in order, then the
+  address of `X-Real-Ip`, one at most, when it is not among them. The writer records what the headers say and does not
+  establish it: it is not the address of the client and not a policy key.
   Only exact addresses are written, in canonical form: of an entry with a port or brackets the address stays, and an entry
   that holds no such address (a name, an address with a zone) is left out with no mark. So the list can have gaps, and a
   record without the key says that no header held an address that can be written, or that its writer does not write the key.
@@ -1881,7 +1880,7 @@ ev.ClaimedAddresses = claimed // krateo.request.claimed_addresses: what the head
   stand for several addresses, and the number of entries is not the number of addresses.
 - **Always a list of strings**, also for one address. Of a long list the last 32 entries stay, marked `claimed_addresses_cut`.
 - **Reading old and new records.** The last entry of `krateo.request.source_ips` is the connection. Everything before it,
-  and everything in `krateo.request.claimed_addresses`, is claimed.
+  and everything in `krateo.request.claimed_addresses`, is what the headers say.
 
 ## Adopting v0.38.0
 

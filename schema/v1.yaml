@@ -4471,8 +4471,8 @@ keys:
       one entry only, or none when it cannot read the address. On any other
       record forwarded entries may stand before it, as in Kubernetes
       sourceIPs: only the last entry is established by the writer, the earlier
-      entries are claims made by whoever forwarded the request. For the
-      address of the client, see krateo.request.client_address.
+      entries are those of the request's headers. For the address of the
+      client, see krateo.request.client_address.
       From the collector otel-collector-daemonset 0.1.59 (v0.27.0) a
       visitor's address is shortened, except for sign-ins, refusals and
       administrators' actions: an entry may then be a NETWORK, such as
@@ -4510,11 +4510,11 @@ keys:
     identity: true
     format: ip_address_or_network
     description: >-
-      The addresses that headers of the request claim (v0.40.0): the entries of
+      The addresses named by the request's headers (v0.40.0): the entries of
       every X-Forwarded-For line, in order, then the address of X-Real-Ip, one
-      at most, when it is not among them. Anybody can write these headers, so
-      nothing here is established by the writer: it is never the address of the
-      client and never a policy key. The address of the connection is in
+      at most, when it is not among them. The writer records what the headers
+      say and does not establish it: it is not the address of the client and
+      not a policy key. The address of the connection is in
       krateo.request.source_ips. Always a list of strings, also for one
       address. The writer writes exact IP addresses only, in canonical form,
       without port and brackets. An entry of a header that holds no such

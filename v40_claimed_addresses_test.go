@@ -38,9 +38,9 @@ func TestRequestAddresses(t *testing.T) {
 		{"no header", "192.0.2.10:4711", nil, "192.0.2.10", nil},
 		{"empty header", "192.0.2.10:4711", http.Header{ff: {""}, rip: {""}}, "192.0.2.10", nil},
 		{"only separators", "192.0.2.10:4711", http.Header{ff: {" , ,,"}}, "192.0.2.10", nil},
-		{"one claim", "192.0.2.10:4711", http.Header{ff: {"203.0.113.7"}}, "192.0.2.10", []string{"203.0.113.7"}},
+		{"one address", "192.0.2.10:4711", http.Header{ff: {"203.0.113.7"}}, "192.0.2.10", []string{"203.0.113.7"}},
 		{"a chain keeps its order", "192.0.2.10:4711", http.Header{ff: {"203.0.113.7, 198.51.100.4,10.0.0.1"}}, "192.0.2.10", []string{"203.0.113.7", "198.51.100.4", "10.0.0.1"}},
-		{"a repeated claim is kept", "192.0.2.10:4711", http.Header{ff: {"203.0.113.7, 203.0.113.7"}}, "192.0.2.10", []string{"203.0.113.7", "203.0.113.7"}},
+		{"a repeated address is kept", "192.0.2.10:4711", http.Header{ff: {"203.0.113.7, 203.0.113.7"}}, "192.0.2.10", []string{"203.0.113.7", "203.0.113.7"}},
 		{"every line is read", "192.0.2.10:4711", http.Header{ff: {"203.0.113.7, 198.51.100.4", "10.0.0.1", "", "10.0.0.2"}}, "192.0.2.10", []string{"203.0.113.7", "198.51.100.4", "10.0.0.1", "10.0.0.2"}},
 		{"X-Real-Ip alone", "192.0.2.10:4711", http.Header{rip: {"203.0.113.7"}}, "192.0.2.10", []string{"203.0.113.7"}},
 		{"X-Real-Ip comes last", "192.0.2.10:4711", http.Header{ff: {"203.0.113.7"}, rip: {"198.51.100.4"}}, "192.0.2.10", []string{"203.0.113.7", "198.51.100.4"}},
@@ -49,16 +49,16 @@ func TestRequestAddresses(t *testing.T) {
 		{"two lines of X-Real-Ip: the first", "192.0.2.10:4711", http.Header{rip: {"203.0.113.7", "198.51.100.4"}}, "192.0.2.10", []string{"203.0.113.7"}},
 		{"two addresses in X-Real-Ip: none", "192.0.2.10:4711", http.Header{ff: {"10.0.0.1"}, rip: {"203.0.113.7, 198.51.100.4"}}, "192.0.2.10", []string{"10.0.0.1"}},
 		{"X-Real-Ip with a port, already there", "192.0.2.10:4711", http.Header{ff: {"203.0.113.7"}, rip: {" 203.0.113.7:443 "}}, "192.0.2.10", []string{"203.0.113.7"}},
-		{"a claim equal to the connection stays a claim", "192.0.2.10:4711", http.Header{ff: {"192.0.2.10"}}, "192.0.2.10", []string{"192.0.2.10"}},
+		{"an entry equal to the connection stays", "192.0.2.10:4711", http.Header{ff: {"192.0.2.10"}}, "192.0.2.10", []string{"192.0.2.10"}},
 		{"IPv6", "[2001:db8::10]:4711", http.Header{ff: {"2001:DB8:0:0::7, ::ffff:203.0.113.7"}}, "2001:db8::10", []string{"2001:db8::7", "203.0.113.7"}},
 		{"the connection is an IPv4-mapped address", "[::ffff:192.0.2.10]:4711", nil, "192.0.2.10", nil},
 		{"the connection has a zone", "[fe80::1%eth0]:4711", nil, "fe80::1", nil},
 		{"the connection has no port", "192.0.2.10", nil, "192.0.2.10", nil},
 		{"the connection has a zone and no port", "fe80::1%eth0", nil, "fe80::1", nil},
 		{"no address in an entry", "192.0.2.10:4711", http.Header{ff: {"unknown, _hidden, client.example, client.example:443, fe80::1%eth0, [fe80::1%eth0], [fe80::1%eth0]:443, 010.0.0.1, 1.2.3, 203.0.113.0/24, 1.2.3.4 5.6.7.8, 203.0.113.7:x, 203.0.113.7:70000, [203.0.113.7], [2001:db8::7, [], 198.51.100.4"}}, "192.0.2.10", []string{"198.51.100.4"}},
-		{"made-up text only", "192.0.2.10:4711", http.Header{ff: {"<script>\x00\xff"}, rip: {"'; --"}}, "192.0.2.10", nil},
-		{"another header claims nothing", "192.0.2.10:4711", http.Header{"Forwarded": {"for=203.0.113.7"}, "X-Client-Ip": {"203.0.113.7"}}, "192.0.2.10", nil},
-		{"no connection address: no claim takes its place", "", http.Header{ff: {"203.0.113.7"}, rip: {"198.51.100.4"}}, "", []string{"203.0.113.7", "198.51.100.4"}},
+		{"text without an address", "192.0.2.10:4711", http.Header{ff: {"unknown\x00\xff"}, rip: {"none; -"}}, "192.0.2.10", nil},
+		{"another header is not read", "192.0.2.10:4711", http.Header{"Forwarded": {"for=203.0.113.7"}, "X-Client-Ip": {"203.0.113.7"}}, "192.0.2.10", nil},
+		{"no address of the connection", "", http.Header{ff: {"203.0.113.7"}, rip: {"198.51.100.4"}}, "", []string{"203.0.113.7", "198.51.100.4"}},
 		{"a connection that is no address", "@", http.Header{ff: {"203.0.113.7"}}, "", []string{"203.0.113.7"}},
 		{"a connection that is a name", "client.example:443", http.Header{ff: {"203.0.113.7"}}, "", []string{"203.0.113.7"}},
 	} {
@@ -286,7 +286,7 @@ func TestCheck_ClaimedAddresses(t *testing.T) {
 	if got := Check(WriterRequest, with(summaryRec("authn.login.basic", DenialReasonBadCredentials), list("203.0.113.7"))); !has(got, vio(KeyClaimedAddresses, ReasonUnexpected)) {
 		t.Errorf("a summary of repeated attempts: %v", got)
 	}
-	// The connection could not be read: the claim does not stand for it.
+	// The connection could not be read: source_ips is missing.
 	if got := Check(WriterRequest, with(without(baseRecord(WriterRequest), KeySourceIPs), list("203.0.113.7"))); !slicesEqualViolations(got, []Violation{vio(KeySourceIPs, ReasonMissing)}) {
 		t.Errorf("no address of the connection: %v", got)
 	}

@@ -612,11 +612,11 @@ type Event struct {
 	RequestURI string // krateo.request.uri: path and query only
 	// SourceIPs is the address of the connection, one entry (krateo.request.source_ips), when the
 	// writer fills ClaimedAddresses: RequestAddresses gives both. A writer that does not may still
-	// put forwarded entries before it: readers take only the last entry as established.
+	// put forwarded entries before it: the last entry is the connection.
 	SourceIPs []string
-	// ClaimedAddresses are the addresses that headers of the request claim
-	// (krateo.request.claimed_addresses, v0.40.0), as RequestAddresses returns them: never
-	// established, never a policy key. Emit writes each in its canonical form
+	// ClaimedAddresses are the addresses named by the request's headers
+	// (krateo.request.claimed_addresses, v0.40.0), as RequestAddresses returns them: not the address
+	// of the client and not a policy key. Emit writes each in its canonical form
 	// (NormalizeClientAddress) without port and brackets, leaves out what holds no address, with no
 	// marker, and keeps the last MaxClaimedAddresses (marker claimed_addresses_cut). Always a list,
 	// also for one address. Fill it only once the log collector treats the key as it treats

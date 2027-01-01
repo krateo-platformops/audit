@@ -20,16 +20,15 @@ import (
 //
 // connection is the TCP peer, from http.Request.RemoteAddr, without its port and its zone. It is the
 // only address the writer itself knows, and it may be a proxy. It is empty when RemoteAddr holds no
-// address: a claimed one never takes its place. Call it with RemoteAddr as the server set it: some
-// middleware overwrites RemoteAddr from a header, and a claim would then arrive as the connection.
+// address. Call it with RemoteAddr as the server set it.
 //
 // claimed holds the entries of every X-Forwarded-For line, in order, then the address of X-Real-Ip
 // when it is not among them. X-Real-Ip names one address: its first line counts, when that is one
-// address and nothing else. Anybody can write these headers. Of an entry with a port or brackets the
-// address stays; an entry without an address that can be written (a name, an address with a zone) is
-// left out. An entry equal to connection stays: it is a claim too. Of a long list only the end is
-// read, one entry more than MaxClaimedAddresses, so that Emit sees that there were more, and marks
-// the record.
+// address and nothing else. The writer records what the headers say and does not establish it: it is
+// not the address of the client and not a policy key. Of an entry with a port or brackets the address
+// stays; an entry without an address that can be written (a name, an address with a zone) is left
+// out. An entry equal to connection stays. Of a long list only the end is read, one address more than
+// MaxClaimedAddresses, so that Emit sees that there were more, and marks the record.
 //
 // It reads Header and RemoteAddr only, so a writer that keeps these two can call it later with a
 // http.Request made of them. Both results are in canonical form (NormalizeClientAddress).
@@ -65,7 +64,7 @@ func connectionAddress(remote string) string {
 
 // claimedAddress is the address in an entry of a header, in canonical form: a bare one, one with a
 // port (203.0.113.7:443, [2001:db8::7]:443) or an IPv6 one in brackets. Anything else has none, also
-// an address with a zone, which can be any text.
+// an address with a zone.
 func claimedAddress(entry string) (string, bool) {
 	entry = strings.TrimSpace(entry)
 	if p, err := netip.ParseAddrPort(entry); err == nil {
@@ -80,7 +79,7 @@ func claimedAddress(entry string) (string, bool) {
 }
 
 // lastAddresses are the addresses at the end of the lines of a header, in their order: at most one
-// more than MaxClaimedAddresses. It reads from the end and stops there: a header can hold 100,000.
+// more than MaxClaimedAddresses. It reads from the end and stops there.
 func lastAddresses(lines []string) []string {
 	var last []string
 	for i := len(lines) - 1; i >= 0; i-- {
