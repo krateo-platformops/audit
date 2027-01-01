@@ -154,6 +154,12 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeySessionCredentialsRemoved:   attribute.Int64Value(2),
 	audit.KeySessionCredentialsRemaining: attribute.Int64Value(1),
 	audit.KeySessionIssuedBefore:         attribute.Int64Value(1700000000000000000),
+	// a username moved to the same person's new account (v0.38.0)
+	audit.KeyMovedToClaim:      attribute.StringValue(`["oidc","https://idp.example.com/realms/krateo","00000000-0000-4000-8000-000000000002"]`),
+	audit.KeyMoveReason:        attribute.StringValue("account_recreated"),
+	audit.KeyAssertedReference: attribute.StringValue("INC-1234"),
+	// no account is known for a username that is retired (v0.38.0)
+	audit.KeyAffectedUserNoClaim: attribute.BoolValue(true),
 	// which platform names belong to an identity (v0.31.0)
 	audit.KeyLookupIdentityClaim: attribute.StringValue(`["oidc","https://idp.example.com/realms/krateo","00000000-0000-4000-8000-000000000001"]`),
 	audit.KeyLookupNamesFound:    attribute.Int64Value(2),
@@ -960,6 +966,9 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		rows = append(rows, v37FixtureRows(rich)...)
 	}
 	if w == audit.WriterRequest {
+		rows = append(rows, v38FixtureRows(rich)...)
+	}
+	if w == audit.WriterRequest {
 		// The two exchanges: the audience and the approver are required on a success.
 		ok := setKey(rich, s(audit.KeyAction, audit.ActionGrantExchange), s(audit.KeyOutcome, audit.OutcomeSuccess))
 		tok := setKey(rich, s(audit.KeyAction, audit.ActionTokenExchange), s(audit.KeyOutcome, audit.OutcomeSuccess))
@@ -1051,6 +1060,7 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 		rows = append(rows,
 			fixtureRow{"a user.delete with the person's id", userDelete},
 			fixtureRow{"a user.delete without the person's id", dropKeys(userDelete, func(k string) bool { return k == audit.KeyAffectedUserUID })},
+			fixtureRow{"a user.delete without the account's realm", dropKeys(userDelete, func(k string) bool { return k == audit.KeyIdentityProviderRealm })},
 			fixtureRow{"an accessrequest.expire with the person's id", setKey(userDelete, attribute.String(audit.KeyAction, audit.ActionAccessRequestExpire))})
 		join := setKey(rich, attribute.String(audit.KeyAction, audit.ActionMembershipJoin), attribute.String(audit.KeyOutcome, audit.OutcomeSuccess))
 		rows = append(rows,

@@ -79,14 +79,17 @@ func v35ActedByRows() [][]attribute.KeyValue {
 }
 
 // v35AffectedUIDRows are the rows the condition affected_uid_allowed decides
-// on: the six actions it holds for and others, with and without the key.
+// on: the actions it holds for and others, with and without the key, and the key
+// with what is no UUID.
 func v35AffectedUIDRows() [][]attribute.KeyValue {
 	s := attribute.String
 	var rows [][]attribute.KeyValue
-	for _, act := range []string{audit.ActionMembershipJoin, audit.ActionMembershipLeave, audit.ActionMembershipBaseline, audit.ActionMembershipRequest, audit.ActionMembershipWithdraw,
-		audit.ActionUserDelete, audit.ActionAccessRequestExpire, audit.ActionGroupDelete, audit.ActionGrantExpire, "user.create", "call"} {
+	for _, act := range append(audit.PersonIDActions(), audit.ActionMembershipJoin, audit.ActionMembershipLeave, audit.ActionMembershipBaseline, audit.ActionMembershipRequest, audit.ActionMembershipWithdraw,
+		audit.ActionUserDelete, audit.ActionAccessRequestExpire, audit.ActionGroupDelete, audit.ActionGrantExpire, audit.ActionAuditCompare, "user.create", "call") {
 		rows = append(rows, []attribute.KeyValue{s(audit.KeyAction, act)},
-			[]attribute.KeyValue{s(audit.KeyAction, act), s(audit.KeyAffectedUserUID, "00000000-0000-4000-8000-0000000000cc")})
+			[]attribute.KeyValue{s(audit.KeyAction, act), s(audit.KeyAffectedUserUID, "00000000-0000-4000-8000-0000000000cc")},
+			[]attribute.KeyValue{s(audit.KeyAction, act), s(audit.KeyAffectedUserUID, "person@example.org")},
+			[]attribute.KeyValue{s(audit.KeyAction, act), s(audit.KeyAffectedUserUID, "x00000000-0000-4000-8000-0000000000cc")})
 	}
 	return append(rows, []attribute.KeyValue{s(audit.KeyAffectedUserUID, "00000000-0000-4000-8000-0000000000cc")})
 }

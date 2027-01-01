@@ -1,6 +1,7 @@
 package audit
 
-// v0.37.0: ending and restoring a person's access (user.deactivate, user.reactivate), and a refused read of a
+// v0.37.0: ending and restoring a person's access (user.deactivate, user.reactivate; v0.38.0: user.deletion_request,
+// user.deletion_withdraw), and a refused read of a
 // person or of the list of people (user.read), the action writer's.
 
 import (
@@ -37,7 +38,7 @@ func early(k string) Violation { return vio(k, ReasonNotOnEarlyRefusal) }
 func accessMarks(m string) attribute.KeyValue { return attribute.String(KeyIncomplete, m) }
 
 func TestUserAccess_TheTwoActionsConform(t *testing.T) {
-	if got := UserAccessActions(); !slices.Equal(got, []string{"user.deactivate", "user.reactivate"}) {
+	if got := UserAccessActions(); !slices.Equal(got, []string{"user.deactivate", "user.reactivate", "user.deletion_request", "user.deletion_withdraw"}) { // the last two: v0.38.0
 		t.Fatalf("UserAccessActions() = %v", got)
 	}
 	if got := UserAccessReasons(); !slices.Equal(got, []string{"own_access", "last_administrator", "account_protected", "protection_unknown", "state_conflict"}) {
@@ -94,8 +95,8 @@ func TestUserAccess_ThePhaseAndTheRequestID(t *testing.T) {
 			}
 		}
 	}
-	if slices.Contains(GroupActions(), ActionUserDeactivate) || slices.Contains(GroupActions(), ActionUserReactivate) {
-		t.Error("the two actions are not group actions: a group would be required on them")
+	if slices.ContainsFunc(UserAccessActions(), func(a string) bool { return slices.Contains(GroupActions(), a) }) {
+		t.Error("these actions are not group actions: a group would be required on them")
 	}
 }
 
@@ -520,7 +521,7 @@ var (
 		"ContentSHA256", "Client", "Cause", "RequestURI", "UserAgent", "RESTActionNamespace", "RESTActionName", "RESTActionStage", "EndpointRefNamespace",
 		"EndpointRefName", "URLPath", "Duration", "Container", "PAM", "Content", "TimeSource", "GrantScopeName", "ActedByName", "ActedBySource",
 		"ActedByProgram", "GrantScope", "GrantTargetNamespace", "GrantNotBefore", "GrantExpiresAt", "GrantJustificationGiven", "UserID", "SourceEvent",
-		"IdentityProvider", "CredentialType", "ChangedFields", "RequiredActions",
+		"IdentityProvider", "CredentialType", "ChangedFields", "RequiredActions", "AffectedUserNoClaim", "MovedToClaim", "MoveReason", "AssertedReference",
 	}
 )
 
@@ -528,7 +529,7 @@ var (
 // what is set on every record, and what cannot name a person. No mark.
 var fieldsSilent = []string{
 	"Message", "GroupMemberCount", "AuthenticationMethodsUnreadable", "AuthenticationTime", "AuthenticationStepUp", "AccessRuleNamesChanged",
-	"HTTPMethod", "StatusCode", "BaselineGroups", "HelmHook", "NoChange", "SessionSigninBlocked", "SessionCredentialsRemoved",
+	"HTTPMethod", "StatusCode", "BaselineGroups", "HelmHook", "NoChange", "AffectedUserNoClaim", "SessionSigninBlocked", "SessionCredentialsRemoved",
 	"SessionCredentialsRemaining", "SessionIssuedBefore", "CompareFinal", "CompareAtSource", "CompareInTrail", "CompareFetchedAgain",
 	"CompareStillMissing", "CompareOnlyInTrail", "CompareRefused", "CompareUnknownType", "GapCount", "GapFirst", "GapLast", "Items", "ConsentGivenAt",
 	"LookupNamesFound", "ReviewDecidedAt", "ObjectGeneration", "UserAgent", "Duration", "ActedByProgram", "GrantNotBefore", "GrantExpiresAt",

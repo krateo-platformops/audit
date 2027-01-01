@@ -25,6 +25,9 @@ func TestDifferential_V0250(t *testing.T) { differentialAgainst(t, "v0.25.0") }
 // (v20_diff_gen_test.go), by the run of the candidate, and committed as testdata/v0.33.0/differential.txt.
 func TestDifferential_V0330(t *testing.T) { differentialAgainst(t, "v0.33.0") }
 
+// A record that uses nothing of v0.38.0 is judged and written as v0.37.0 did.
+func TestDifferential_V0370(t *testing.T) { differentialAgainst(t, "v0.37.0") }
+
 // ---------------------------------------------------------------------------
 // v0.25.0: group management for the action writer, and the two phases of a
 // change (intent, result) for the action and controller writers.

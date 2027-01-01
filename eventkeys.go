@@ -44,6 +44,10 @@ var eventFieldKeys = map[string][]string{
 	"CRMProvider":                      {KeyCRMProvider},
 	"IdentityClaim":                    {KeyIdentityClaim},
 	"ReservedForClaim":                 {KeyReservedForClaim},
+	"AffectedUserNoClaim":              {KeyAffectedUserNoClaim},
+	"MovedToClaim":                     {KeyMovedToClaim},
+	"MoveReason":                       {KeyMoveReason},
+	"AssertedReference":                {KeyAssertedReference},
 	"NoChange":                         {KeyNoChange},
 	"SessionSigninBlocked":             {KeySessionSigninBlocked},
 	"SessionCredentialsRemoved":        {KeySessionCredentialsRemoved},
@@ -213,7 +217,7 @@ func KeysAskedFor(ev Event) []string {
 			out = append(out, eventFieldKeys[path]...)
 		}
 	})
-	if ev.NoChange && ev.Outcome == OutcomeSuccess && slices.Contains(noChangeActions, ev.Action) {
+	if noChangeOf(ev) {
 		// documented: beside no_change Emit leaves out the status code and the object uid
 		out = slices.DeleteFunc(out, func(k string) bool { return k == KeyHTTPStatusCode || k == KeyObjectUID })
 	}

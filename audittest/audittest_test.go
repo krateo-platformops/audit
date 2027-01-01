@@ -535,7 +535,18 @@ func TestSessionEndRecordsConformAndEveryRequiredKeyIsDetected(t *testing.T) {
 	refused.DenialReason = audit.DenialReasonSessionEndNotAllowed
 	nothing := base(audit.ActionAuthnSessionUnblock, audit.OutcomeSuccess)
 	nothing.NoChange = true
+	// v0.38.0: a username that is retired, and the same call once more.
+	retired := base(audit.ActionAuthnUsernameRetire, audit.OutcomeSuccess)
+	retired.SessionCredentialsRemoved, retired.AffectedUserClaim, retired.AssertedCause = &n, claim, audit.CauseRef{Resource: "examples", Name: "example-request"}
+	zero := int64(0)
+	again := base(audit.ActionAuthnUsernameRetire, audit.OutcomeSuccess)
+	again.SessionCredentialsRemoved, again.NoChange = &zero, true
+	nobody := base(audit.ActionAuthnUsernameRetire, audit.OutcomeSuccess) // no account is known for the username
+	nobody.SessionCredentialsRemoved, nobody.AffectedUserNoClaim = &zero, true
+	retireRefused := base(audit.ActionAuthnUsernameRetire, audit.OutcomeDenied)
+	retireRefused.DenialReason, retireRefused.AffectedUserClaim = audit.DenialReasonRetireClaimantMismatch, claim
 	for name, ev := range map[string]audit.Event{
+		"retired": retired, "already retired": again, "retired, no account known": nobody, "retirement refused": retireRefused,
 		"ended": endOK, "partial removal": partial, "unblock refused": refused, "unblock with nothing blocked": nothing,
 		"unblocked": base(audit.ActionAuthnSessionUnblock, audit.OutcomeSuccess),
 	} {

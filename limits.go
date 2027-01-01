@@ -56,8 +56,11 @@ const (
 	MaxProtectedValueBytes = 256
 	// MaxClaimBytes is the limit of a key of format identity_claim: the value is kept whole or not
 	// written at all (value_left_out).
-	MaxClaimBytes     = 8192
-	MaxProtectedBytes = 100000
+	MaxClaimBytes = 8192
+	// MaxProtectedBytes is above the sum of every protected value and every claim at its own limit
+	// (100,000 up to v0.37.0; v0.38.0 added a claim, krateo.audit.moved_to.claim). With everything a
+	// record holds beside them it stays below MaxRecordBytes, proved by the same test.
+	MaxProtectedBytes = 106000
 	// MaxRecordBytes is the most a record holds (as protobuf, with its body). Emit checks it at the
 	// end, for every combination of values; see fitRecord for what is cut first.
 	MaxRecordBytes = 120000
@@ -314,7 +317,7 @@ var formatMayBeCut = map[string]bool{
 	FormatMarkerList: false, FormatSHA256Hex: false, FormatContentHash: false, FormatUUID: false, FormatOpaqueID: false, FormatSessionID: false,
 	FormatUUIDRFC4122: false, FormatPAMObjectKey: false, FormatProviderToken: false, FormatISODay: false, FormatPolicyCode: false,
 	FormatAuthenticationMethod: false, FormatIPAddress: false, FormatCanonicalIPAddress: false, FormatIPAddressOrNetwork: false,
-	FormatUpperToken: false, FormatErrorCode: false, FormatRequiredAction: false, FormatRFC3339: false, FormatRFC3339UTC: false, FormatConsentTextVersion: false, FormatAccessRecipient: false,
+	FormatUpperToken: false, FormatErrorCode: false, FormatRequiredAction: false, FormatRFC3339: false, FormatRFC3339UTC: false, FormatConsentTextVersion: false, FormatReferenceNumber: false, FormatAccessRecipient: false,
 	FormatAccessPermission: false, FormatIdentityClaim: false, FormatTokenAudience: false,
 }
 

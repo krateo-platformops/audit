@@ -180,7 +180,9 @@ func TestV28_CheckErrorType(t *testing.T) {
 		{"success", WriterController, base(OutcomeSuccess, ErrorTypeTransport), []Reason{ReasonUnexpected}},
 		{"denied", WriterController, base(OutcomeDenied, ErrorTypeTransport), []Reason{ReasonUnexpected}},
 		{"off the list", WriterController, base(OutcomeFailure, "timeout"), []Reason{ReasonBadEnum}},
-		{"another writer", WriterRequest, base(OutcomeFailure, ErrorTypeTransport), []Reason{ReasonNotForWriter}},
+		{"another writer", WriterGateway, base(OutcomeFailure, ErrorTypeTransport), []Reason{ReasonNotForWriter}},
+		// the request writer has a value of its own from v0.38.0, see v38_username_move_test.go
+		{"the request writer, a value only the others have", WriterRequest, append(base(OutcomeFailure, ErrorTypeTransport), attribute.String(KeyAction, ActionAuthnLoginBasic)), []Reason{ReasonBadEnum}},
 		{"the action writer", WriterAction, base(OutcomeFailure, ErrorTypeRateLimited), nil},
 		{"the action writer, off the list", WriterAction, base(OutcomeFailure, "rate"), []Reason{ReasonBadEnum}},
 		{"pam, a request failure", WriterPAM, append(base(OutcomeFailure, ErrorTypeTransport), attribute.String(KeyRecordPhase, RecordPhaseRequest)), nil},

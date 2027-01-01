@@ -15,7 +15,8 @@ const (
 	ActionAuthnSessionEnd     = "authn.session.end"
 	ActionAuthnSessionUnblock = "authn.session.unblock"
 	// MarkerAffectedUserClaim is the marker of an authn.session.end success
-	// that removed credentials and whose record lacks
+	// that removed credentials, of an authn.username.move success or of an
+	// authn.username.retire success that changed something (both v0.38.0), and whose record lacks
 	// krateo.audit.affected_user.claim: the credentials held none, or one that
 	// is not of its format.
 	MarkerAffectedUserClaim = "affected_user_claim"
@@ -62,12 +63,14 @@ var removalActions = []string{ActionAuthnSessionEnd, ActionAuthnLogout}
 func SessionActions() []string { return slices.Clone(sessionActions) }
 
 // noChangeActions are the actions krateo.audit.no_change may be written on.
-var noChangeActions = append(slices.Clone(usernameReservationActions), ActionAuthnSessionUnblock, ActionAuthnLogout)
+var noChangeActions = append(slices.Clone(usernameReservationActions), ActionAuthnSessionUnblock, ActionAuthnLogout, ActionAuthnUsernameMove, ActionAuthnUsernameRetire)
 
 // NoChangeActions returns the krateo.action values krateo.audit.no_change may be
 // written on, with the outcome success: authn.username.reserve and
 // authn.username.release (v0.27.0), authn.session.unblock (v0.29.0, nothing
-// was blocked) and authn.logout (v0.31.0, nothing of the sign-in was left).
+// was blocked), authn.logout (v0.31.0, nothing of the sign-in was left),
+// authn.username.move (v0.38.0, the username already belonged to that account)
+// and authn.username.retire (v0.38.0, the username was already retired).
 func NoChangeActions() []string { return slices.Clone(noChangeActions) }
 
 // sessionReasons are the denial reasons v0.29.0 adds for the request writer's
@@ -75,8 +78,9 @@ func NoChangeActions() []string { return slices.Clone(noChangeActions) }
 var sessionReasons = []string{DenialReasonSessionEndNotAllowed, DenialReasonSessionEnded, DenialReasonAccountBlocked}
 
 // boundReasons are the denial reasons that may be written on certain actions
-// only: the eight sign-in reasons and the three of v0.29.0.
-var boundReasons = append(append(slices.Clone(signInReasons), sessionReasons...), DenialReasonUsernameLookupNotAllowed)
+// only: the eight sign-in reasons, the three of v0.29.0, the lookup's own,
+// the nine of a move of a username and the six of its retirement (v0.38.0).
+var boundReasons = slices.Concat(signInReasons, sessionReasons, []string{DenialReasonUsernameLookupNotAllowed}, usernameMoveReasons, usernameRetireReasons)
 
 // SessionReasons returns the three denial reasons v0.29.0 adds for the request
 // writer about ending a sign-in: session_end_not_allowed (on SessionActions),
@@ -87,7 +91,8 @@ var boundReasons = append(append(slices.Clone(signInReasons), sessionReasons...)
 func SessionReasons() []string { return slices.Clone(sessionReasons) }
 
 // BoundReasons returns the denial reasons that may be written on certain actions
-// only (ReasonActions): SignInReasons and SessionReasons. On any other action
+// only (ReasonActions): SignInReasons, SessionReasons, username_lookup_not_allowed,
+// UsernameMoveReasons and UsernameRetireReasons. On any other action
 // Check reports them unexpected (the condition bound_reason_off_action).
 func BoundReasons() []string { return slices.Clone(boundReasons) }
 
@@ -99,6 +104,10 @@ func boundReasonOffAction(rec *record.Record) bool {
 		// the check's reason; the lookup has its own (v0.32.0)
 		return actionIs(rec, ActionAuthnUsernameLookup)
 	}
+	if r == DenialReasonDryRunNotExecuted {
+		// a move says it with krateo.audit.dry_run (v0.38.0)
+		return actionIs(rec, ActionAuthnUsernameMove)
+	}
 	if !slices.Contains(boundReasons, r) {
 		return false
 	}
@@ -106,11 +115,19 @@ func boundReasonOffAction(rec *record.Record) bool {
 }
 
 // sessionKeys are the keys of v0.29.0 that only the request writer has, on the
-// actions of SessionActions: Emit drops them for any other declared writer.
+// actions of SessionActions, and those of a move and a retirement of a username (v0.38.0): Emit drops them for any other declared writer.
 var sessionKeys = map[string]bool{
 	KeyLookupIdentityClaim: true, KeyLookupNamesFound: true,
 	KeyAffectedUserClaim: true, KeySessionSigninBlocked: true, KeySessionCredentialsRemoved: true,
 	KeySessionCredentialsRemaining: true, KeySessionIssuedBefore: true,
 	KeyAssertedCauseAPIGroup: true, KeyAssertedCauseAPIVersion: true, KeyAssertedCauseResource: true,
+	KeyAffectedUserNoClaim: true,
+	KeyMovedToClaim:        true, KeyMoveReason: true, KeyAssertedReference: true,
 	KeyAssertedCauseNamespace: true, KeyAssertedCauseName: true, KeyAssertedCauseUID: true, KeyAssertedCauseGeneration: true,
+}
+
+// sessionClaimRequired is the condition session_claim_required.
+func sessionClaimRequired(present *record.Record) bool {
+	n, ok := intOf(present, KeySessionCredentialsRemoved)
+	return actionIs(present, ActionAuthnSessionEnd) && strOf(present, KeyOutcome) == OutcomeSuccess && ok && n >= 1
 }

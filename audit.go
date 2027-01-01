@@ -150,18 +150,23 @@ type Event struct {
 
 	// AffectedUser is the user the action was done TO, when that is not the
 	// actor (a revoked grant's subject, a deactivated account) ->
-	// krateo.audit.affected_user.name. On an action writer's user.deactivate
-	// and user.reactivate (v0.37.0) it is the person's platform name; empty
+	// krateo.audit.affected_user.name. On an action writer's actions of
+	// UserAccessActions (v0.37.0) it is the person's platform name; empty
 	// marks the record affected_user_name, unless the refusal came before the
-	// person was looked up.
+	// person was looked up. On authn.username.move and authn.username.retire
+	// (v0.38.0) a name that is no printable text is left out with no mark; on a
+	// success Check then reports it missing. On a retirement refused because the
+	// name is the caller's own leave it empty: there the affected user is never the actor.
 	AffectedUser string
 	// AffectedUserUID is the identity provider's unchanging id of the person
 	// a membership action was done to -> krateo.audit.affected_user.uid
 	// (v0.25.0). Identity data. Omitted when empty; a controller's
 	// membership.leave without it is marked affected_user_uid (a
 	// membership.join is not: the person is looked up later). Optional on a
-	// controller's user.delete (v0.35.0), where nothing marks its absence.
-	// Required on an action writer's user.deactivate and user.reactivate
+	// controller's user.delete (v0.35.0), where nothing marks its absence, and on
+	// its actions of PersonIDActions (v0.38.0): there only a UUID is written, any
+	// other text is left out with no mark.
+	// Required on an action writer's actions of UserAccessActions
 	// (v0.37.0), except on a refusal before the person was looked up; empty with
 	// the denial reason state_conflict or protection_unknown (the account is
 	// gone, or could not be read) marks the record affected_user_uid. On such an
@@ -183,7 +188,9 @@ type Event struct {
 	// controller and the action writer (one of ErrorTypes(), on an Event whose
 	// Outcome is OutcomeFailure or OutcomeUnknown) and of the pam writer
 	// (ErrorTypeTransport or ErrorTypeNoAnswer, with OutcomeFailure, on the
-	// record of a request: RecordPhase request). Optional. Emit leaves out a
+	// record of a request: RecordPhase request), and of the request writer
+	// (v0.38.0: ErrorTypeSignerTimeout, with OutcomeFailure, on an action of
+	// SignerTimeoutActions). Optional. Emit leaves out a
 	// value that is not on the writer's list, any value on an Event with another
 	// outcome, and any value on another writer; the record then conforms without it.
 	ErrorType string
@@ -353,8 +360,8 @@ type Event struct {
 	// NoChange states that the action succeeded and nothing was written
 	// (krateo.audit.no_change, v0.27.0): the same account reserves a name it
 	// already holds, or there was nothing to release. true writes the key, false
-	// writes nothing. Only with Outcome success on ActionAuthnUsernameReserve or
-	// ActionAuthnUsernameRelease, otherwise it is ignored. With it Emit leaves
+	// writes nothing. Only with Outcome success on an action of NoChangeActions
+	// (never on a dry run of ActionAuthnUsernameMove), otherwise it is ignored. With it Emit leaves
 	// StatusCode and ObjectUID out even if they are set (Check refuses them
 	// beside it), and neither is a gap.
 	NoChange bool
@@ -367,7 +374,41 @@ type Event struct {
 	// Emit leaves it out. Required on an ActionAuthnSessionEnd with Outcome
 	// success when SessionCredentialsRemoved is at least 1; Check then reports it
 	// missing. The person's name is AffectedUser, required on both actions with Outcome success and otherwise written when known, never a placeholder.
+	// Also on ActionAuthnUsernameMove (v0.38.0): the account the username belonged
+	// to before, as authn held it on the credential, never what the caller typed;
+	// with Outcome success required, or left out and marked when the credential
+	// held none. Also on ActionAuthnUsernameRetire (v0.38.0): the account authn
+	// read as the username's, never the one the caller named; see there for the
+	// records it is written on, and AffectedUserNoClaim for a username of which no
+	// account is known.
 	AffectedUserClaim string
+	// AffectedUserNoClaim says that authn looked, and that no account is known for
+	// the username (krateo.audit.affected_user.no_claim, v0.38.0): true writes the
+	// key, and AffectedUserClaim is then no gap; false writes nothing, and a missing
+	// AffectedUserClaim is marked. Only on ActionAuthnUsernameRetire with Outcome
+	// success and no NoChange, with AffectedUserClaim empty and no credential
+	// removed; otherwise it is ignored.
+	AffectedUserNoClaim bool
+	// MovedToClaim is the account a username is moved to
+	// (krateo.audit.moved_to.claim, v0.38.0), in the form of IdentityClaim: what
+	// the caller asked for, the administrator, not verified to be the same person.
+	// With DenialReasonMoveNotAllowed the caller is no administrator. Only on
+	// ActionAuthnUsernameMove, required there with Outcome success; on a denied
+	// or failed record set it only when its issuer is configured, so leave it empty
+	// with DenialReasonMoveToNotConfigured: Emit can't tell. Emit leaves it
+	// out anywhere else and when it is not of format identity_claim. Never write
+	// it, or AffectedUserClaim, on a log line.
+	MovedToClaim string
+	// MoveReason is why a username is moved (krateo.audit.move.reason, v0.38.0):
+	// one of MoveReasons. Only on ActionAuthnUsernameMove, required there with
+	// Outcome success; Emit leaves out any other value.
+	MoveReason string
+	// AssertedReference is the number of the administrator's own ticket for a
+	// move (krateo.audit.asserted.reference, v0.38.0): 1 to 64 of
+	// [A-Za-z0-9._/#-] (ValidReferenceNumber). The caller's statement, not
+	// verified. Optional, only on ActionAuthnUsernameMove; Emit leaves out a value
+	// that does not fit, with no mark.
+	AssertedReference string
 	// SessionSigninBlocked says whether ending the sign-in also blocked the
 	// person from signing in again (krateo.audit.session.signin_blocked,
 	// v0.29.0): nil omits it, true and false are both written. Only on
@@ -377,13 +418,13 @@ type Event struct {
 	// SessionCredentialsRemoved is how many credentials the ending removed
 	// (krateo.audit.session.credentials_removed, v0.29.0): nil omits it, 0 is
 	// written (a repeat, the sign-in was already ended). Only on
-	// ActionAuthnSessionEnd with Outcome success, where it is required, or
+	// ActionAuthnSessionEnd, ActionAuthnLogout, ActionAuthnUsernameMove and ActionAuthnUsernameRetire (both v0.38.0) with Outcome success, where it is required, or
 	// failure, where it counts a partial removal; Emit leaves it out anywhere
-	// else and when it is negative.
+	// else, on a dry run of a move and when it is negative.
 	SessionCredentialsRemoved *int64
 	// SessionCredentialsRemaining is how many credentials the ending could not
 	// remove (krateo.audit.session.credentials_remaining, v0.29.0): 1 or more.
-	// Only on ActionAuthnSessionEnd with Outcome failure; Emit leaves it out
+	// Only on the same actions with Outcome failure; Emit leaves it out
 	// anywhere else and when it is below 1. Optional.
 	SessionCredentialsRemaining *int64
 	// SessionIssuedBefore is the time before which every token of the person is
@@ -474,12 +515,12 @@ type Event struct {
 	// format is left out, so Check reports it missing.
 	AccessRoleKind, AccessRoleName, ReviewCampaign string
 	ReviewDecidedAt                                time.Time
-	// AssertedCause is what the caller of ActionAuthnSessionEnd or
-	// ActionAuthnSessionUnblock said caused the call
+	// AssertedCause is what the caller of ActionAuthnSessionEnd,
+	// ActionAuthnSessionUnblock or ActionAuthnUsernameRetire (v0.38.0) said caused the call
 	// (krateo.audit.asserted.cause_ref.*, v0.29.0), exactly as the caller
 	// stated it. It is NOT verified, and it is never read as Cause
 	// (krateo.audit.cause_ref.*, which a controller establishes itself and which
-	// sets the retention class of a record). Only on SessionActions; Emit leaves
+	// sets the retention class of a record). Only on those three; Emit leaves
 	// it out anywhere else. Optional.
 	AssertedCause CauseRef
 	// TokenAudience is the audience of the token a /delegate exchange issued,
@@ -496,7 +537,8 @@ type Event struct {
 	// persist (Kubernetes dryRun=All) -> krateo.audit.dry_run=true. A request
 	// or action writer (WithWriter) gets dry_run=false on every other write
 	// record; a read never carries the key. The action literal is the
-	// caller's either way (snowplow writes call.dryRun).
+	// caller's either way (snowplow writes call.dryRun). Every record of
+	// ActionAuthnUsernameMove carries the key (v0.38.0).
 	DryRun bool
 	// DryRunUnknown says that the request writer does not know whether the write was a dry run
 	// (v0.34.0): the key krateo.audit.dry_run is left out and the record names the marker dry_run.
@@ -712,7 +754,9 @@ type SourceEvent struct {
 // was about (v0.27.0).
 type IdentityProvider struct {
 	// Realm is the realm or directory the event belongs to ->
-	// krateo.audit.identity_provider.realm.
+	// krateo.audit.identity_provider.realm. On the actions of
+	// AccountRealmActions (v0.38.0) the realm the account id belongs to, as
+	// configured: optional, and left out with no mark when it is no realm_name.
 	Realm string
 	// ActorRealm is the actor's realm when it is not the event's ->
 	// krateo.audit.identity_provider.actor_realm.
@@ -1083,7 +1127,7 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return kv.Key == KeyObjectScope })
 	}
 	if !errorTypeAllowed(e.writer, ev) {
-		// error.type (v0.28.0): the controller's, the action's and pam's, each with its own list and outcome.
+		// error.type (v0.28.0): the controller's, the action's, pam's and (v0.38.0) the request writer's, each with its own list and outcome.
 		attrs = slices.DeleteFunc(attrs, func(kv attribute.KeyValue) bool { return kv.Key == KeyErrorType })
 	}
 	if e.writer != WriterRequest && e.writer != "" {
@@ -1190,7 +1234,13 @@ func (e *Emitter) emit(ctx context.Context, ev Event) error {
 	if ev.DryRunUnknown {
 		explicit = append(explicit, "dry_run")
 	}
-	markers := missingMarkers(e.markingWriters(attrs), attrs, explicit...)
+	judged := attrs
+	if requestTextLeftOut {
+		// The mark is part of what says that nobody was looked up (v0.38.0): the
+		// gaps are those of the record as it is written.
+		judged = append(slices.Clone(attrs), attribute.String(KeyIncomplete, MarkerRefusedValue))
+	}
+	markers := missingMarkers(e.markingWriters(attrs), judged, explicit...)
 	if ev.SourceIPsOmitted && e.writer == WriterGateway {
 		// the key may be there, with what the gateway kept: the mark says that the rest of the chain is not
 		markers = insertMarker(markers, "source_ips")
@@ -1429,11 +1479,15 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	strs(KeyDelegation, delegation(ev.Delegation))
 	add(KeyImpersonatedUser, ev.ImpersonatedUser)
 	strs(KeyImpersonatedRoles, ev.ImpersonatedRoles)
-	add(KeyAffectedUser, ev.AffectedUser)
+	if affectedUserWritten(ev) {
+		add(KeyAffectedUser, ev.AffectedUser)
+	}
 	add(KeyUserID, ev.UserID)
 	add(KeySourceEventID, ev.SourceEvent.ID)
 	add(KeySourceEventType, ev.SourceEvent.Type)
-	add(KeyIdentityProviderRealm, ev.IdentityProvider.Realm)
+	if !accountRealmLeftOut(ev) {
+		add(KeyIdentityProviderRealm, ev.IdentityProvider.Realm)
+	}
 	add(KeyIdentityProviderActorRealm, ev.IdentityProvider.ActorRealm)
 	add(KeyIdentityProviderClientID, ev.IdentityProvider.ClientID)
 	add(KeyIdentityProviderBroker, ev.IdentityProvider.Broker)
@@ -1464,7 +1518,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 			attrs = append(attrs, attribute.Int64(KeyRepeatedLastTime, r.Last.UnixNano()))
 		}
 	}
-	if ValidPrintableText(ev.AffectedUserUID) {
+	if ValidPrintableText(ev.AffectedUserUID) && !personIDLeftOut(ev) {
 		add(KeyAffectedUserUID, ev.AffectedUserUID)
 	}
 	if ev.GroupMemberCount != nil && *ev.GroupMemberCount >= 0 {
@@ -1485,7 +1539,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	add(KeyHTTPMethodOriginal, original)
 	// A reservation that wrote nothing states so, and then has no status code and no
 	// object uid: Emit never writes what Check refuses beside krateo.audit.no_change.
-	noChange := ev.NoChange && ev.Outcome == OutcomeSuccess && slices.Contains(noChangeActions, ev.Action)
+	noChange := noChangeOf(ev)
 	if !noChange {
 		num(KeyHTTPStatusCode, int64(ev.StatusCode))
 	}
@@ -1504,7 +1558,7 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	// The claim and the audience only when they are of their formats: Emit
 	// never writes a value its own Check refuses, and a malformed requested
 	// audience is recorded without the value.
-	if ValidIdentityClaim(ev.IdentityClaim) {
+	if ev.Action != ActionAuthnUsernameRetire && ValidIdentityClaim(ev.IdentityClaim) {
 		add(KeyIdentityClaim, ev.IdentityClaim)
 	}
 	if ValidTokenAudience(ev.TokenAudience) {
@@ -1530,10 +1584,14 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 			add(KeyAffectedUserClaim, ev.AffectedUserClaim)
 		}
 	}
-	if slices.Contains(sessionActions, ev.Action) {
-		if ValidIdentityClaim(ev.AffectedUserClaim) {
-			add(KeyAffectedUserClaim, ev.AffectedUserClaim)
-		}
+	attrs = append(attrs, moveAttributes(ev)...)
+	if (slices.Contains(sessionActions, ev.Action) || retireClaimOf(ev)) && ValidIdentityClaim(ev.AffectedUserClaim) {
+		add(KeyAffectedUserClaim, ev.AffectedUserClaim)
+	}
+	if noClaimOf(ev) {
+		attrs = append(attrs, attribute.Bool(KeyAffectedUserNoClaim, true))
+	}
+	if slices.Contains(assertedCauseActions, ev.Action) {
 		add(KeyAssertedCauseAPIGroup, ev.AssertedCause.Group)
 		add(KeyAssertedCauseAPIVersion, ev.AssertedCause.Version)
 		add(KeyAssertedCauseResource, ev.AssertedCause.Resource)
@@ -1545,14 +1603,14 @@ func attributes(ctx context.Context, ev Event, actor principal) []attribute.KeyV
 	if ev.Action == ActionAuthnSessionEnd && ev.Outcome == OutcomeSuccess && ev.SessionSigninBlocked != nil {
 		attrs = append(attrs, attribute.Bool(KeySessionSigninBlocked, *ev.SessionSigninBlocked))
 	}
-	if slices.Contains(removalActions, ev.Action) {
+	if slices.Contains(countedActions, ev.Action) && !(ev.Action == ActionAuthnUsernameMove && ev.DryRun) {
 		if (ev.Outcome == OutcomeSuccess || ev.Outcome == OutcomeFailure) && ev.SessionCredentialsRemoved != nil && *ev.SessionCredentialsRemoved >= 0 {
 			attrs = append(attrs, attribute.Int64(KeySessionCredentialsRemoved, *ev.SessionCredentialsRemoved))
 		}
 		if ev.Outcome == OutcomeFailure && ev.SessionCredentialsRemaining != nil && *ev.SessionCredentialsRemaining >= 1 {
 			attrs = append(attrs, attribute.Int64(KeySessionCredentialsRemaining, *ev.SessionCredentialsRemaining))
 		}
-		if !ev.SessionIssuedBefore.IsZero() {
+		if !ev.SessionIssuedBefore.IsZero() && slices.Contains(removalActions, ev.Action) {
 			attrs = append(attrs, attribute.Int64(KeySessionIssuedBefore, ev.SessionIssuedBefore.UnixNano()))
 		}
 	}
@@ -2283,21 +2341,24 @@ func insertMarker(markers []string, m string) []string {
 // ErrorTypes is the closed list of error.type (v0.28.0) of the controller and
 // the action writer, in the schema's order; the constants ErrorTypeTransport and
 // the like are generated from it. The pam writer has ErrorTypeTransport and
-// ErrorTypeNoAnswer only (ErrorTypesFor).
+// ErrorTypeNoAnswer only, the request writer ErrorTypeSignerTimeout only
+// (ErrorTypesFor).
 func ErrorTypes() []string {
 	return []string{ErrorTypeDelegatedRefused, ErrorTypeDelegatedFailed, ErrorTypeVendorRefused, ErrorTypeVendorFailed,
 		ErrorTypeRateLimited, ErrorTypeTransport, ErrorTypeNoAnswer, ErrorTypeValidation, ErrorTypeOther}
 }
 
 // ErrorTypesFor is the list of error.type writer w may write: ErrorTypes for the
-// controller and the action writer, transport and no_answer for pam, none for
-// any other.
+// controller and the action writer, transport and no_answer for pam,
+// signer_timeout for the request writer (v0.38.0), none for any other.
 func ErrorTypesFor(w Writer) []string {
 	switch w {
 	case WriterController, WriterAction:
 		return ErrorTypes()
 	case WriterPAM:
 		return []string{ErrorTypeTransport, ErrorTypeNoAnswer}
+	case WriterRequest:
+		return []string{ErrorTypeSignerTimeout}
 	}
 	return nil
 }
@@ -2307,14 +2368,18 @@ func ErrorTypesFor(w Writer) []string {
 func ValidErrorType(s string) bool { return slices.Contains(ErrorTypes(), s) }
 
 // errorTypeAllowed reports whether Emit writes error.type for ev on writer w:
-// the value is on the writer's list, the outcome is failure or unknown, and for
-// pam the outcome is failure on the record of a request.
+// the value is on the writer's list, the outcome is failure or unknown, for
+// pam the outcome is failure on the record of a request, and for the request
+// writer it is failure on an action of SignerTimeoutActions.
 func errorTypeAllowed(w Writer, ev Event) bool {
 	if !slices.Contains(ErrorTypesFor(w), ev.ErrorType) {
 		return false
 	}
 	if w == WriterPAM {
 		return ev.Outcome == OutcomeFailure && ev.RecordPhase == RecordPhaseRequest
+	}
+	if w == WriterRequest {
+		return ev.Outcome == OutcomeFailure && slices.Contains(signerTimeoutActions, ev.Action)
 	}
 	return ev.Outcome == OutcomeFailure || ev.Outcome == OutcomeUnknown
 }

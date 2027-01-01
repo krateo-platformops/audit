@@ -161,7 +161,11 @@ func TestSchema_CauseRefAndDenialReason(t *testing.T) {
 			"reserved_group",                              // v0.26.0 (authn#258): a sibling of system_group and platform_group, not a sign-in reason
 			"username_reserve_not_allowed", "name_in_use", // v0.27.0: authn's reserved names
 			"session_end_not_allowed", "session_ended", "account_blocked", // v0.29.0: ending a sign-in (authn#260)
-			"username_lookup_not_allowed"}, // v0.32.0: authn.username.lookup
+			"username_lookup_not_allowed", // v0.32.0: authn.username.lookup
+			// v0.38.0: authn.username.move and authn.username.retire.
+			"move_not_allowed", "move_own_account", "move_user_blocked", "move_from_mismatch", "move_to_has_name", "move_to_not_configured",
+			"move_lookup_incomplete", "move_not_a_person", "move_not_held",
+			"retire_not_allowed", "retire_not_a_person", "retire_not_blocked", "retire_not_ended", "retire_claimant_mismatch", "retire_identity_unknown"},
 		WriterController: {"kept_resource_policy", "kept_existing_value", "endpoint_not_allowed"}, // v0.29.0: endpoint_not_allowed
 		// v0.25.0: the group service's refusals.
 		WriterAction: {"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed", "own_access", "last_administrator", "account_protected", "protection_unknown", "state_conflict", "subject_not_a_person"},                         // v0.14.0: kept_existing_value

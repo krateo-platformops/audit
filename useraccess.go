@@ -21,6 +21,12 @@ const (
 	ActionUserDeactivate = "user.deactivate"
 	// ActionUserReactivate: a person's access was restored.
 	ActionUserReactivate = "user.reactivate"
+	// ActionUserDeletionRequest: the records of a person were put down for
+	// deletion after a period (v0.38.0). Written as user.deactivate is.
+	ActionUserDeletionRequest = "user.deletion_request"
+	// ActionUserDeletionWithdraw: that request was taken back (v0.38.0); it
+	// restores no access, user.reactivate does. Written as user.deactivate is.
+	ActionUserDeletionWithdraw = "user.deletion_withdraw"
 	// ActionUserRead: a read of a person, or of the list of people, was refused.
 	// Only a refusal is recorded: a successful read is not, on purpose, so the
 	// record is outcome denied and phase result. For one person it carries
@@ -47,19 +53,21 @@ const MarkerAffectedUserName = "affected_user_name"
 // protection_unknown: the account is gone, or could not be read.
 const MarkerAffectedUserUID = "affected_user_uid"
 
-var userAccessActions = []string{ActionUserDeactivate, ActionUserReactivate}
+var userAccessActions = []string{ActionUserDeactivate, ActionUserReactivate, ActionUserDeletionRequest, ActionUserDeletionWithdraw}
 
 // UserAccessActions returns the actions of ending and restoring a person's
-// access, user.deactivate and user.reactivate (v0.37.0).
+// access, user.deactivate and user.reactivate (v0.37.0), and, under the same
+// rules, user.deletion_request and user.deletion_withdraw (v0.38.0): what this
+// package says of user.deactivate holds for all four.
 func UserAccessActions() []string { return append([]string(nil), userAccessActions...) }
 
-// userAccessReasons are the denial reasons of the two actions alone.
+// userAccessReasons are the denial reasons of these actions alone.
 var userAccessReasons = []string{DenialReasonOwnAccess, DenialReasonLastAdministrator, DenialReasonAccountProtected,
 	DenialReasonProtectionUnknown, DenialReasonStateConflict}
 
-// UserAccessReasons returns the five denial reasons that belong to
-// user.deactivate and user.reactivate alone (v0.37.0): Check reports them as
-// unexpected on any other action. The two actions also take the six reasons
+// UserAccessReasons returns the five denial reasons that belong to the actions
+// of UserAccessActions alone (v0.37.0): Check reports them as
+// unexpected on any other action. These actions also take the six reasons
 // of ReasonsBeforePersonLookup.
 func UserAccessReasons() []string { return append([]string(nil), userAccessReasons...) }
 
@@ -95,7 +103,7 @@ func GroupOnlyReasons() []string { return append([]string(nil), groupOnlyReasons
 func userAccessAction(present *record.Record) bool { return actionIs(present, userAccessActions...) }
 
 // userAccessPerson is the condition user_access_person: the record is of one of
-// the two actions, and not of a refusal made before the person was looked up
+// these actions, and not of a refusal made before the person was looked up
 // (person_from_request).
 func userAccessPerson(present *record.Record) bool {
 	return userAccessAction(present) && !personFromRequest(present)
@@ -146,7 +154,19 @@ func lookedUp(phase, outcome, reason string) bool {
 
 // personFromRequest is the condition person_from_request.
 func personFromRequest(present *record.Record) bool {
-	return fromRequest(strOf(present, KeyAction), strOf(present, KeyRecordPhase), strOf(present, KeyOutcome), strOf(present, KeyDenialReason))
+	action, phase, outcome, reason := strOf(present, KeyAction), strOf(present, KeyRecordPhase), strOf(present, KeyOutcome), strOf(present, KeyDenialReason)
+	if fromRequest(action, phase, outcome, reason) {
+		return true
+	}
+	// A record that reads as a plain intent and is marked refused_value (v0.38.0):
+	// Emit left an outcome or a reason out of it that is no word of its list, so it
+	// was no plain intent.
+	return containsStr(userAccessActions, action) && outcome == "" && refusedValueMarked(present)
+}
+
+// refusedValueMarked reports whether krateo.audit.incomplete lists refused_value.
+func refusedValueMarked(present *record.Record) bool {
+	return containsStr(strings.Split(strOf(present, KeyIncomplete), ","), MarkerRefusedValue)
 }
 
 // earlyRefusalKeys are the only keys of a record on which person_from_request
@@ -298,7 +318,7 @@ func accessRefusal(present *record.Record) bool {
 }
 
 // ownAccessRefused reports whether the record is of a change of the actor's own
-// access that was refused for that reason: the one record of the two actions on
+// access that was refused for that reason: the one record of these actions on
 // which the affected user may be the actor. The exception is the action writer's
 // alone: the caller asks for the writer.
 func ownAccessRefused(present *record.Record) bool {

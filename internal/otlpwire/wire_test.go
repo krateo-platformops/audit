@@ -1,17 +1,19 @@
 package otlpwire
 
 // Gap c (installer#716, snowplow#1261): a record holding a string that is not
-// valid UTF-8 makes the OTLP log exporter refuse the WHOLE batch it is in, so
-// one request could lose other people's records.
+// valid UTF-8. The OTLP log exporter up to v0.21.0 refused the WHOLE batch it
+// was in; from v0.24.0 it sends the batch and writes such a value as bytes in
+// place of a string (a key gets U+FFFD), so the record arrives and a reader that
+// asks for the text finds none.
 //
 //   X  through the real otlploghttp exporter and a BatchProcessor, one bad
 //      record from Emit among good ones: every record arrives, the bad one's
 //      values carrying U+FFFD.
 //   W  one record per attribute kind, each holding invalid UTF-8 wherever the
 //      kind can hold a string, sanitised and sent in ONE batch: every record
-//      arrives.
-//   N  the control: the same kinds NOT sanitised lose the batch, so X and W
-//      would fail if the sanitiser did nothing.
+//      arrives, every text is still a string, with U+FFFD.
+//   N  the control: the same kinds NOT sanitised arrive with bytes where W has a
+//      string, so W would fail if the sanitiser did nothing.
 
 import (
 	"compress/gzip"
@@ -19,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,6 +33,8 @@ import (
 	otellog "go.opentelemetry.io/otel/log"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	collogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -38,6 +43,7 @@ type collector struct {
 	mu      sync.Mutex
 	records []map[string]string // attribute key -> string value
 	bodies  []string
+	raw     []*logspb.LogRecord
 }
 
 func (c *collector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -65,6 +71,7 @@ func (c *collector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				for _, kv := range lr.GetAttributes() {
 					m[kv.GetKey()] = kv.GetValue().GetStringValue()
 				}
+				c.raw = append(c.raw, lr)
 				c.records = append(c.records, m)
 				c.bodies = append(c.bodies, lr.GetBody().GetStringValue())
 			}
@@ -135,7 +142,34 @@ func kinds() map[string]attribute.Value {
 	}
 }
 
-func emitKinds(t *testing.T, sanitize bool) int {
+// textKinds are the kinds that hold a string.
+var textKinds = []string{"string", "stringslice", "slice", "map"}
+
+// count returns how many bytes values and how many strings with U+FFFD v holds,
+// at any depth, the keys of a map included.
+func count(v *commonpb.AnyValue) (asBytes, replaced int) {
+	add := func(b, r int) { asBytes, replaced = asBytes+b, replaced+r }
+	switch x := v.GetValue().(type) {
+	case *commonpb.AnyValue_BytesValue:
+		asBytes++
+	case *commonpb.AnyValue_StringValue:
+		replaced += strings.Count(x.StringValue, "\ufffd")
+	case *commonpb.AnyValue_ArrayValue:
+		for _, e := range x.ArrayValue.GetValues() {
+			add(count(e))
+		}
+	case *commonpb.AnyValue_KvlistValue:
+		for _, kv := range x.KvlistValue.GetValues() {
+			replaced += strings.Count(kv.GetKey(), "\ufffd")
+			add(count(kv.GetValue()))
+		}
+	}
+	return asBytes, replaced
+}
+
+// emitKinds sends one record per kind in one batch and returns what arrived, by
+// kind: each kind once, or the test fails.
+func emitKinds(t *testing.T, sanitize bool) map[string]*logspb.LogRecord {
 	t.Helper()
 	col, lp := pipeline(t)
 	logger := lp.Logger("test-716-kinds")
@@ -151,19 +185,65 @@ func emitKinds(t *testing.T, sanitize bool) int {
 		rec.AddAttributes(attribute.String("kind", name), kv)
 		logger.Emit(context.Background(), rec)
 	}
-	_ = lp.Shutdown(context.Background()) // the unsanitised control's export fails by design
+	if err := lp.Shutdown(context.Background()); err != nil {
+		t.Errorf("shutdown (flush): %v", err)
+	}
 	col.mu.Lock()
 	defer col.mu.Unlock()
-	if sanitize && len(col.records) != len(ks) {
-		t.Fatalf("the collector received %d of %d records (one per kind)", len(col.records), len(ks))
+	out := map[string]*logspb.LogRecord{}
+	for _, lr := range col.raw {
+		for _, kv := range lr.GetAttributes() {
+			if kv.GetKey() == "kind" {
+				out[kv.GetValue().GetStringValue()] = lr
+			}
+		}
 	}
-	return len(col.records)
+	if len(col.raw) != len(ks) || len(out) != len(ks) {
+		t.Fatalf("the collector received %d records of %d kinds, want one for each of %d", len(col.raw), len(out), len(ks))
+	}
+	return out
 }
 
-func TestW_EveryKindSurvivesTheRealExporterInOneBatch(t *testing.T) { emitKinds(t, true) }
+// value is the attribute under test of a record, whatever became of its key.
+func value(t *testing.T, lr *logspb.LogRecord) *commonpb.AnyValue {
+	t.Helper()
+	for _, kv := range lr.GetAttributes() {
+		if kv.GetKey() == "value-\ufffd" {
+			return kv.GetValue()
+		}
+	}
+	t.Fatalf("no attribute value-U+FFFD on %v", lr.GetAttributes())
+	return nil
+}
 
-func TestN_UnsanitisedKindsLoseTheBatch(t *testing.T) {
-	if got := emitKinds(t, false); got != 0 {
-		t.Fatalf("without the sanitiser the collector still received %d records: this arm cannot tell the sanitiser works", got)
+func TestW_EveryKindSurvivesTheRealExporterInOneBatch(t *testing.T) {
+	for kind, lr := range emitKinds(t, true) {
+		for where, v := range map[string]*commonpb.AnyValue{"attribute": value(t, lr), "body": lr.GetBody()} {
+			asBytes, replaced := count(v)
+			wantBytes := 0
+			if kind == "byteslice" { // bytes from the start
+				wantBytes = 1
+			}
+			if asBytes != wantBytes {
+				t.Errorf("%s, %s: %d bytes values, want %d: a text is no string any more", kind, where, asBytes, wantBytes)
+			}
+			if text := slices.Contains(textKinds, kind); text != (replaced > 0) {
+				t.Errorf("%s, %s: %d times U+FFFD in its strings, holds a text: %v", kind, where, replaced, text)
+			}
+		}
+	}
+}
+
+// Without the sanitiser every record arrives too, and its texts do not: they are
+// bytes. W asserts there are none, so W fails when the sanitiser does nothing.
+func TestN_UnsanitisedTextsArriveAsBytes(t *testing.T) {
+	got := emitKinds(t, false)
+	for _, kind := range textKinds {
+		lr := got[kind]
+		for where, v := range map[string]*commonpb.AnyValue{"attribute": value(t, lr), "body": lr.GetBody()} {
+			if asBytes, _ := count(v); asBytes == 0 {
+				t.Errorf("%s, %s: without the sanitiser no value became bytes: this arm cannot tell the sanitiser works", kind, where)
+			}
+		}
 	}
 }

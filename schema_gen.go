@@ -144,27 +144,35 @@ const (
 	// caller is not mapped or not allowed, the body cannot be read, or it has no
 	// username): the name of the person whose sign-in was ended or unblocked, as
 	// stored. The actor of those records is the service that called authn. The
-	// controller writer (v0.34.0) writes it, required, on accessrequest.expire
-	// (the person the request was for), user.delete (the person deleted), and
-	// membership.request and membership.withdraw (the person the GroupMembership
-	// object is for). The controller writer (v0.30.0) writes it, required, on
-	// access.mark.set, access.mark.remove and on campaign.decide for a subject of
-	// kind User (the same value as krateo.audit.review.subject_name); on a
-	// decision about a Group or a ServiceAccount, or with a name that differs from
-	// the subject's, it is unexpected. The pam writer (v0.32.0) writes it on
-	// pam.replay only: the person who was recorded, as the recorder stored it with
-	// the recording and never from the caller. Required on a success, written when
-	// known on a failure, and never on a refusal (replay_own_session and
-	// replay_not_allowed included). It is never equal to user.name: a viewer who
-	// is the person recorded is refused as replay_own_session. The action writer
-	// (v0.37.0) writes it on user.deactivate and user.reactivate: the platform
-	// name of the person whose access is ended or restored. Required there, or
-	// marked affected_user_name when no platform name exists yet or it could not
-	// be found out; on a refusal made before the person was looked up it is never
-	// written (person_from_request). It may equal user.name on these two actions
-	// only when the outcome is denied and the reason is own_access. It is never
-	// written on user.read. The request writer and the controller writer (v0.33.0)
-	// write it on the writes of role bindings and cluster role bindings
+	// request writer (v0.38.0) writes it on authn.username.move too: the username
+	// that is moved, required with the outcome success and written when it is well
+	// formed on a denied or failed record. It may equal user.name there only when
+	// the outcome is denied and the reason is move_own_account. On
+	// authn.username.retire (v0.38.0) it is the username that is retired, required
+	// with the outcome success and written when it is known on a denied or failed
+	// record. The controller writer (v0.34.0) writes it, required, on
+	// accessrequest.expire (the person the request was for), user.delete (the
+	// person deleted), and membership.request and membership.withdraw (the person
+	// the GroupMembership object is for). The controller writer (v0.30.0) writes
+	// it, required, on access.mark.set, access.mark.remove and on campaign.decide
+	// for a subject of kind User (the same value as
+	// krateo.audit.review.subject_name); on a decision about a Group or a
+	// ServiceAccount, or with a name that differs from the subject's, it is
+	// unexpected. The pam writer (v0.32.0) writes it on pam.replay only: the
+	// person who was recorded, as the recorder stored it with the recording and
+	// never from the caller. Required on a success, written when known on a
+	// failure, and never on a refusal (replay_own_session and replay_not_allowed
+	// included). It is never equal to user.name: a viewer who is the person
+	// recorded is refused as replay_own_session. The action writer (v0.37.0)
+	// writes it on user.deactivate and user.reactivate: the platform name of the
+	// person whose access is ended or restored, and in the same way (v0.38.0) on
+	// user.deletion_request and user.deletion_withdraw. Required there, or marked
+	// affected_user_name when no platform name exists yet or it could not be found
+	// out; on a refusal made before the person was looked up it is never written
+	// (person_from_request). It may equal user.name on these actions only when the
+	// outcome is denied and the reason is own_access. It is never written on
+	// user.read. The request writer and the controller writer (v0.33.0) write it
+	// on the writes of role bindings and cluster role bindings
 	// (access_binding_write) when the binding has exactly one recipient and it is
 	// a person (kind User, a name that does not start with system:): the recipient
 	// as bound, AFTER the change, required then; whoever searches for a person
@@ -185,18 +193,24 @@ const (
 	// membership.join it does not (the controller records the creation of the
 	// object, and the person is looked up later), so the id stays optional and
 	// unmarked there. krateo.audit.affected_user.uid is optional on user.delete
-	// (v0.35.0). krateo.audit.affected_user.name stays optional beside it. On
-	// user.deactivate and user.reactivate (v0.37.0) it is required of the action
-	// writer in the same way, except on a refusal made before the person was
-	// looked up, where it is optional and always a UUID; with
-	// krateo.audit.denial_reason state_conflict or protection_unknown it may be
-	// absent when the account is gone or could not be read, and the record is then
-	// marked affected_user_uid. On user.read (v0.37.0) it is optional, never
-	// marked, and always a UUID; a refused read of the list of people has none.
-	// Only on membership.join, membership.leave, user.deactivate, user.reactivate
-	// and user.read for the action writer, and only where the condition
-	// affected_uid_allowed holds for the controller writer. The request writer
-	// (v0.26.0) may write it only on a refused sign-in with
+	// (v0.35.0), and on deactivate.user, reactivate.user, session.logout,
+	// revoke.client_grant, accountinvitation.retention_delete and
+	// userlifecycle.retention_delete (v0.38.0): there it is the id the writer
+	// noted from its own lookup, always a UUID, and absent while none is noted, so
+	// on a refusal made before the lookup too. Nothing marks that.
+	// krateo.audit.affected_user.name stays optional beside it. On user.deactivate
+	// and user.reactivate (v0.37.0), and on user.deletion_request and
+	// user.deletion_withdraw (v0.38.0), it is required of the action writer in the
+	// same way, except on a refusal made before the person was looked up, where it
+	// is optional and always a UUID; with krateo.audit.denial_reason
+	// state_conflict or protection_unknown it may be absent when the account is
+	// gone or could not be read, and the record is then marked affected_user_uid.
+	// On user.read (v0.37.0) it is optional, never marked, and always a UUID; a
+	// refused read of the list of people has none. Only on membership.join,
+	// membership.leave, user.deactivate, user.reactivate, user.deletion_request,
+	// user.deletion_withdraw and user.read for the action writer, and only where
+	// the condition affected_uid_allowed holds for the controller writer. The
+	// request writer (v0.26.0) may write it only on a refused sign-in with
 	// krateo.audit.denial_reason bad_credentials, the id of the account that
 	// exists, optional because an account may have none; never derived from what
 	// was typed; forbidden with any other reason. Identity data: kept out of spans
@@ -224,7 +238,8 @@ const (
 	// apiserver verified the identity, never from request input. It is byte for
 	// byte the value an administrator writes to the authn.krateo.io/claim
 	// annotation to give that identity its name, so the record and the annotation
-	// are one string. Never on a public actor's record.
+	// are one string. Never on a public actor's record, and never on
+	// authn.username.retire (v0.38.0).
 	KeyIdentityClaim = "krateo.audit.identity.claim"
 	// KeyReservedForClaim is "krateo.audit.reserved_for.claim". The account a
 	// username is reserved for, in the form of krateo.audit.identity.claim:
@@ -242,13 +257,16 @@ const (
 	// nothing was written: the same account reserves a name it already holds, or
 	// there was nothing to release. From v0.29.0 also: there was nothing blocked
 	// to unblock (authn.session.unblock), and (v0.31.0) nothing of the sign-in was
-	// left to remove (authn.logout). An explicit statement, because a missing
-	// status code or object uid would read as a gap. Only the value true, only on
-	// authn.username.reserve, authn.username.release and authn.session.unblock and
-	// authn.logout with the outcome success. With it krateo.audit.object_ref.uid
-	// and http.response.status_code are refused; without it, on a success, both
-	// are expected as on any write. The verb and the method say what would have
-	// been written.
+	// left to remove (authn.logout), and (v0.38.0) the username already belonged
+	// to the account it was to be moved to (authn.username.move, never on its dry
+	// run), and (v0.38.0) the username was already retired
+	// (authn.username.retire). An explicit statement, because a missing status
+	// code or object uid would read as a gap. Only the value true, only on
+	// authn.username.reserve, authn.username.release and authn.session.unblock,
+	// authn.logout, authn.username.move and authn.username.retire with the outcome
+	// success. With it krateo.audit.object_ref.uid and http.response.status_code
+	// are refused; without it, on a success, both are expected as on any write.
+	// The verb and the method say what would have been written.
 	KeyNoChange = "krateo.audit.no_change"
 	// KeyAffectedUserClaim is "krateo.audit.affected_user.claim". On
 	// authn.username.lookup (v0.31.0), allowed with the outcome success only when
@@ -262,9 +280,48 @@ const (
 	// identity were removed, so the record says which. When those credentials hold
 	// no claim (they are older than the claim), or a malformed one, the key is
 	// omitted and the record is marked affected_user_claim, never filled from what
-	// the caller typed. Optional otherwise, also on authn.session.unblock. Refused
-	// on any other action.
+	// the caller typed. Optional otherwise, also on authn.session.unblock. On
+	// authn.username.move (v0.38.0) it is the account the username belonged to
+	// before, as authn held it on the credential: required with the outcome
+	// success, or marked affected_user_claim when the credential held none; on a
+	// denied or failed record written only when authn holds one, never from what
+	// the caller typed. On authn.username.retire (v0.38.0) it is the account authn
+	// read as the username's, never the one the caller named: required when the
+	// username was retired by this call, unless
+	// krateo.audit.affected_user.no_claim says that none is known, or marked
+	// affected_user_claim; optional on a failure and on a refusal with
+	// retire_not_blocked, retire_not_ended or retire_claimant_mismatch; refused
+	// with any other reason and with krateo.audit.no_change, where authn has read
+	// none. Refused on any other action.
 	KeyAffectedUserClaim = "krateo.audit.affected_user.claim"
+	// KeyAffectedUserNoClaim is "krateo.audit.affected_user.no_claim". true says
+	// that authn looked, and that no account is known for the username it retired
+	// (authn.username.retire, v0.38.0). Only the value true, only with the outcome
+	// success and no krateo.audit.no_change, and only where no credential was
+	// removed and neither krateo.audit.affected_user.claim nor the marker
+	// affected_user_claim (krateo.audit.incomplete) is on the record: a username
+	// retired now has exactly one of the three. Left out on every other record;
+	// absent never means that an account is known.
+	KeyAffectedUserNoClaim = "krateo.audit.affected_user.no_claim"
+	// KeyMovedToClaim is "krateo.audit.moved_to.claim". The account a username is
+	// moved to (authn.username.move), in the form of krateo.audit.identity.claim:
+	// authn's ["<strategy>","<issuer>","<subject>"]. It is what the caller asked
+	// for, the administrator: authn has not verified that it is the same person.
+	// With move_not_allowed the caller is no administrator; with
+	// move_to_not_configured it is left empty. The account the username belonged
+	// to before is krateo.audit.affected_user.claim. Required with the outcome
+	// success. On a denied or failed record optional: written only when it is well
+	// formed and its issuer is configured. Refused on any other action. Never on
+	// an ordinary log line, as any identity key.
+	KeyMovedToClaim = "krateo.audit.moved_to.claim"
+	// KeyMoveReason is "krateo.audit.move.reason". Why a username is moved
+	// (authn.username.move), chosen by the administrator from a closed list, never
+	// free text. account_recreated: the person's account was created again at the
+	// same provider. provider_changed: the person signs in through another
+	// provider now. other: neither; the administrator's own ticket
+	// (krateo.audit.asserted.reference) may say more. Required with the outcome
+	// success, written when known otherwise. Refused on any other action.
+	KeyMoveReason = "krateo.audit.move.reason"
 	// KeySessionSigninBlocked is "krateo.audit.session.signin_blocked". Whether
 	// the person was blocked from signing in again on this installation by ending
 	// the sign-in: true or false, both are written. Required on authn.session.end
@@ -273,14 +330,18 @@ const (
 	// KeySessionCredentialsRemoved is "krateo.audit.session.credentials_removed".
 	// How many credentials the ending removed: 0 or more (0 when the sign-in had
 	// already been ended, a repeat). Required on authn.session.end and
-	// authn.logout (v0.31.0) with the outcome success; allowed on both with the
-	// outcome failure, where it says how many went before the failure (a partial
-	// removal); refused anywhere else.
+	// authn.logout (v0.31.0), authn.username.move and authn.username.retire
+	// (v0.38.0; there the credential Secrets that were removed) with the outcome
+	// success; allowed on them with the outcome failure, where it says how many
+	// went before the failure (a partial removal); refused anywhere else, and on a
+	// dry run of authn.username.move.
 	KeySessionCredentialsRemoved = "krateo.audit.session.credentials_removed" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// KeySessionCredentialsRemaining is "krateo.audit.session.credentials_remaining".
 	// How many credentials the ending could not remove: 1 or more. Only on
-	// authn.session.end or authn.logout (v0.31.0) with the outcome failure,
-	// optional, written when authn knows.
+	// authn.session.end, authn.logout (v0.31.0), authn.username.move or
+	// authn.username.retire (v0.38.0; there the username is retired already) with
+	// the outcome failure, optional, written when authn knows; never on a dry run
+	// of authn.username.move.
 	KeySessionCredentialsRemaining = "krateo.audit.session.credentials_remaining" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 	// KeySessionIssuedBefore is "krateo.audit.session.issued_before_time_unix_nano".
 	// The time, in nanoseconds since the Unix epoch, before which every token of
@@ -291,50 +352,59 @@ const (
 	// KeyAssertedCauseAPIGroup is "krateo.audit.asserted.cause_ref.api_group". The
 	// API group of the object the caller says caused the call. Omitted for the
 	// core group. The caller's statement, as authn received it on
-	// authn.session.end and authn.session.unblock: not verified, never an
-	// identity, never read as krateo.audit.cause_ref.api_group (a controller's
-	// own, which sets the retention class). Optional.
+	// authn.session.end, authn.session.unblock and (v0.38.0)
+	// authn.username.retire: not verified, never an identity, never read as
+	// krateo.audit.cause_ref.api_group (a controller's own, which sets the
+	// retention class). Optional.
 	KeyAssertedCauseAPIGroup = "krateo.audit.asserted.cause_ref.api_group"
 	// KeyAssertedCauseAPIVersion is "krateo.audit.asserted.cause_ref.api_version".
 	// The API version of the object the caller says caused the call. The caller's
-	// statement, as authn received it on authn.session.end and
-	// authn.session.unblock: not verified, never an identity, never read as
-	// krateo.audit.cause_ref.api_version (a controller's own, which sets the
-	// retention class). Optional.
+	// statement, as authn received it on authn.session.end, authn.session.unblock
+	// and (v0.38.0) authn.username.retire: not verified, never an identity, never
+	// read as krateo.audit.cause_ref.api_version (a controller's own, which sets
+	// the retention class). Optional.
 	KeyAssertedCauseAPIVersion = "krateo.audit.asserted.cause_ref.api_version"
 	// KeyAssertedCauseResource is "krateo.audit.asserted.cause_ref.resource". The
 	// resource, the plural, of the object the caller says caused the call. The
-	// caller's statement, as authn received it on authn.session.end and
-	// authn.session.unblock: not verified, never an identity, never read as
-	// krateo.audit.cause_ref.resource (a controller's own, which sets the
-	// retention class). Optional.
+	// caller's statement, as authn received it on authn.session.end,
+	// authn.session.unblock and (v0.38.0) authn.username.retire: not verified,
+	// never an identity, never read as krateo.audit.cause_ref.resource (a
+	// controller's own, which sets the retention class). Optional.
 	KeyAssertedCauseResource = "krateo.audit.asserted.cause_ref.resource"
 	// KeyAssertedCauseNamespace is "krateo.audit.asserted.cause_ref.namespace".
 	// The namespace of the object the caller says caused the call. The caller's
-	// statement, as authn received it on authn.session.end and
-	// authn.session.unblock: not verified, never an identity, never read as
-	// krateo.audit.cause_ref.namespace (a controller's own, which sets the
+	// statement, as authn received it on authn.session.end, authn.session.unblock
+	// and (v0.38.0) authn.username.retire: not verified, never an identity, never
+	// read as krateo.audit.cause_ref.namespace (a controller's own, which sets the
 	// retention class). Optional.
 	KeyAssertedCauseNamespace = "krateo.audit.asserted.cause_ref.namespace"
 	// KeyAssertedCauseName is "krateo.audit.asserted.cause_ref.name". The name of
 	// the object the caller says caused the call. The caller's statement, as authn
-	// received it on authn.session.end and authn.session.unblock: not verified,
-	// never an identity, never read as krateo.audit.cause_ref.name (a controller's
-	// own, which sets the retention class). Optional.
+	// received it on authn.session.end, authn.session.unblock and (v0.38.0)
+	// authn.username.retire: not verified, never an identity, never read as
+	// krateo.audit.cause_ref.name (a controller's own, which sets the retention
+	// class). Optional.
 	KeyAssertedCauseName = "krateo.audit.asserted.cause_ref.name"
 	// KeyAssertedCauseUID is "krateo.audit.asserted.cause_ref.uid". The uid of the
 	// object the caller says caused the call. The caller's statement, as authn
-	// received it on authn.session.end and authn.session.unblock: not verified,
-	// never an identity, never read as krateo.audit.cause_ref.uid (a controller's
-	// own, which sets the retention class). Optional.
+	// received it on authn.session.end, authn.session.unblock and (v0.38.0)
+	// authn.username.retire: not verified, never an identity, never read as
+	// krateo.audit.cause_ref.uid (a controller's own, which sets the retention
+	// class). Optional.
 	KeyAssertedCauseUID = "krateo.audit.asserted.cause_ref.uid"
 	// KeyAssertedCauseGeneration is "krateo.audit.asserted.cause_ref.generation".
 	// The generation of the object the caller says caused the call. The caller's
-	// statement, as authn received it on authn.session.end and
-	// authn.session.unblock: not verified, never an identity, never read as
-	// krateo.audit.cause_ref.generation (a controller's own, which sets the
-	// retention class). Optional.
+	// statement, as authn received it on authn.session.end, authn.session.unblock
+	// and (v0.38.0) authn.username.retire: not verified, never an identity, never
+	// read as krateo.audit.cause_ref.generation (a controller's own, which sets
+	// the retention class). Optional.
 	KeyAssertedCauseGeneration = "krateo.audit.asserted.cause_ref.generation"
+	// KeyAssertedReference is "krateo.audit.asserted.reference". The number of the
+	// ticket or change the administrator gave for a move of a username
+	// (authn.username.move), in the installation's own system. The caller's
+	// statement: not verified, never an identity, never free text. Optional, and
+	// never marked: authn leaves out a value that does not fit.
+	KeyAssertedReference = "krateo.audit.asserted.reference"
 	// KeyAction is "krateo.action". The emit site's logical action, a literal of
 	// the writer (call, export, restaction, rest.write, gateway.<backend type>).
 	// Not the verb. Required of every writer. The pam writer's (v0.19.0) are
@@ -384,11 +454,14 @@ const (
 	// KeyDryRun is "krateo.audit.dry_run". true when the write was validated and
 	// not persisted (Kubernetes dryRun=All, or an endpoint's own dry run), false
 	// for a write meant to persist. On every write record of a writer that serves
-	// requests or performs actions; never on a read. Readers use this key, not a
-	// suffix on krateo.action. The request writer, when the request does not say
-	// whether it was a dry run (v0.34.0), omits the key and marks dry_run in
-	// krateo.audit.incomplete: the answer is not known, and a record that carries
-	// the mark is read as one that may have been a dry run.
+	// requests or performs actions; never on a read. On every record of
+	// authn.username.move (v0.38.0), refused and failed ones included: a dry run
+	// that passed every check has the outcome success and the value true, one that
+	// was refused has the refusal's own reason and the value true. Readers use
+	// this key, not a suffix on krateo.action. The request writer, when the
+	// request does not say whether it was a dry run (v0.34.0), omits the key and
+	// marks dry_run in krateo.audit.incomplete: the answer is not known, and a
+	// record that carries the mark is read as one that may have been a dry run.
 	KeyDryRun = "krateo.audit.dry_run"
 	// KeyOutcome is "krateo.audit.outcome". What the authority this writer sent to
 	// answered, at the protocol level the writer observes. denied means the writer
@@ -471,17 +544,18 @@ const (
 	// caller is known (including sign_in_method_not_allowed, which carries
 	// password); forbidden while the caller is unknown and on a summary of
 	// repeated attempts. A service account's login leaves it out: the action says
-	// it already. From v0.27.0 the identity_provider writer may write it on
-	// idp.signin only (the provider's own record of how the person signed in, as
-	// the reader formed it from the event). From v0.33.0 the request writer also
-	// writes it on call, call.dryRun, restaction and restaction.dryRun (a person's
-	// token), never on a delegated token (no methods, no time, no step-up, no
-	// marker: the delegation has its own keys). A claim that is missing is no gap
-	// and has no marker. A claim that is unreadable (a wrong type, an empty list,
-	// an empty or non-text element) or has a repeated or unknown value leaves the
-	// key out and names the marker authentication_methods, never the known rest of
-	// it. A proven second factor is otp, security_key or external_second_factor,
-	// and only this key proves one: absent never means no second factor.
+	// it already. From v0.38.0 also on authn.username.move, as on the calls below.
+	// From v0.27.0 the identity_provider writer may write it on idp.signin only
+	// (the provider's own record of how the person signed in, as the reader formed
+	// it from the event). From v0.33.0 the request writer also writes it on call,
+	// call.dryRun, restaction and restaction.dryRun (a person's token), never on a
+	// delegated token (no methods, no time, no step-up, no marker: the delegation
+	// has its own keys). A claim that is missing is no gap and has no marker. A
+	// claim that is unreadable (a wrong type, an empty list, an empty or non-text
+	// element) or has a repeated or unknown value leaves the key out and names the
+	// marker authentication_methods, never the known rest of it. A proven second
+	// factor is otp, security_key or external_second_factor, and only this key
+	// proves one: absent never means no second factor.
 	KeyAuthenticationMethods = "krateo.audit.authentication.methods"
 	// KeyAuthorizationKey is "krateo.audit.authorization_key". The
 	// authorization-bearing annotation or label a controller declined to overwrite
@@ -572,9 +646,13 @@ const (
 	// always. The pam writer (the privileged-access proxy) has transport and
 	// no_answer only, only with outcome failure, and only on the record of a
 	// request (record phase request), never on the open or close record of a
-	// stream. Emit leaves out a value that is not on the writer's list, and the
-	// record then conforms without it. The record's outcome unknown goes with
-	// no_answer, but the schema does not force the pair.
+	// stream. The request writer (v0.38.0) has signer_timeout only, which no other
+	// writer has: the certificate request was accepted, and the cluster's signer
+	// issued no certificate in time. Only with outcome failure, and only on the
+	// actions that ask the cluster for a certificate (audit.SignerTimeoutActions).
+	// Emit leaves out a value that is not on the writer's list, and the record
+	// then conforms without it. The record's outcome unknown goes with no_answer,
+	// but the schema does not force the pair.
 	KeyErrorType = "error.type"
 	// KeyPreview is "krateo.audit.preview". true when the target is a namespaced
 	// Kubernetes object whose Namespace carries the label
@@ -1087,7 +1165,9 @@ const (
 	// with: absent, with the marker access_rules_added, never "nothing changed". A
 	// role that grants at most 10000 single permissions on either side is
 	// compared; above that both lists are absent and marked and no count is
-	// written.
+	// written. A second limit stands beside it (v0.38.0): 100,000 object names on
+	// either side, a name counted once for each permission limited to it; above it
+	// the same holds.
 	KeyAccessRulesAdded = "krateo.audit.access.rules_added"
 	// KeyAccessRulesRemoved is "krateo.audit.access.rules_removed". The
 	// permissions the role no longer has, in the form of
@@ -1095,7 +1175,7 @@ const (
 	// here; a created role has an empty list. A permission limited to named
 	// objects that becomes unrestricted is `x` in rules_added and `x (N named)`
 	// here. Absent, with the marker access_rules_removed, when there is no copy to
-	// compare with.
+	// compare with, and above either limit of krateo.audit.access.rules_added.
 	KeyAccessRulesRemoved = "krateo.audit.access.rules_removed"
 	// KeyAccessRulesAddedCount is "krateo.audit.access.rules_added_count". The
 	// real number of permissions in krateo.audit.access.rules_added; a count above
@@ -1123,8 +1203,9 @@ const (
 	// provider's time of the person's last authentication, not the moment a factor
 	// was entered, as RFC 3339. Written on the calls of a person that carry
 	// krateo.audit.authentication.methods's conditions (call and restaction, dry
-	// runs included, and the sign-ins); never on a delegated token. Absent never
-	// means no second factor: only krateo.audit.authentication.methods proves one.
+	// runs included, the sign-ins and, from v0.38.0, authn.username.move); never
+	// on a delegated token. Absent never means no second factor: only
+	// krateo.audit.authentication.methods proves one.
 	KeyAuthenticationTime = "krateo.audit.authentication.time"
 	// KeyAuthenticationStepUp is "krateo.audit.authentication.step_up". true when
 	// the token comes from a step-up. This alone is never proof of a second
@@ -1265,10 +1346,10 @@ const (
 	// was done is one record: result, outcome denied, no intent. The action
 	// writer's group actions (group.create, group.describe, group.delete,
 	// membership.join, membership.leave) and, from v0.37.0, user.deactivate,
-	// user.reactivate and user.read must carry a phase. The controller writer's
-	// phase is optional on any action, so a record without one stays valid: a
-	// controller that writes the two phases (its retention deletes included)
-	// writes both.
+	// user.reactivate and user.read, and, from v0.38.0, user.deletion_request and
+	// user.deletion_withdraw must carry a phase. The controller writer's phase is
+	// optional on any action, so a record without one stays valid: a controller
+	// that writes the two phases (its retention deletes included) writes both.
 	KeyRecordPhase = "krateo.audit.record_phase"
 	// KeyDurationMS is "krateo.audit.duration_ms". How long the request took, in
 	// milliseconds: for a request, from receipt to the last byte answered; for a
@@ -1529,7 +1610,10 @@ const (
 	// realm or directory of the identity provider the event belongs to, 1 to 128
 	// printable characters and no ? (format realm_name). identity_provider's
 	// (v0.27.0), and the action writer's on audit.compare (v0.30.0), where it
-	// names the realm compared and is required.
+	// names the realm compared and is required. Where the condition
+	// account_realm_action holds (v0.38.0) it is optional for the action writer
+	// and the controller writer, and never marked: the realm the account id
+	// belongs to, as configured.
 	KeyIdentityProviderRealm = "krateo.audit.identity_provider.realm"
 	// KeyIdentityProviderActorRealm is "krateo.audit.identity_provider.actor_realm".
 	// The realm the ACTOR belongs to, when it is not the realm of the event (an
@@ -1714,6 +1798,15 @@ const (
 	// ActorClassPublic is "public", a krateo.audit.actor_class value of writer
 	// request.
 	ActorClassPublic = "public"
+	// MoveReasonAccountRecreated is "account_recreated", a
+	// krateo.audit.move.reason value of writer request.
+	MoveReasonAccountRecreated = "account_recreated"
+	// MoveReasonProviderChanged is "provider_changed", a krateo.audit.move.reason
+	// value of writer request.
+	MoveReasonProviderChanged = "provider_changed"
+	// MoveReasonOther is "other", a krateo.audit.move.reason value of writer
+	// request.
+	MoveReasonOther = "other"
 	// DenialReasonNameReserved is "name_reserved", a krateo.audit.denial_reason
 	// value of writer request.
 	DenialReasonNameReserved = "name_reserved"
@@ -1911,6 +2004,51 @@ const (
 	// DenialReasonUsernameLookupNotAllowed is "username_lookup_not_allowed", a
 	// krateo.audit.denial_reason value of writer request.
 	DenialReasonUsernameLookupNotAllowed = "username_lookup_not_allowed"
+	// DenialReasonMoveNotAllowed is "move_not_allowed", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonMoveNotAllowed = "move_not_allowed"
+	// DenialReasonMoveOwnAccount is "move_own_account", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonMoveOwnAccount = "move_own_account"
+	// DenialReasonMoveUserBlocked is "move_user_blocked", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonMoveUserBlocked = "move_user_blocked"
+	// DenialReasonMoveFromMismatch is "move_from_mismatch", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonMoveFromMismatch = "move_from_mismatch"
+	// DenialReasonMoveToHasName is "move_to_has_name", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonMoveToHasName = "move_to_has_name"
+	// DenialReasonMoveToNotConfigured is "move_to_not_configured", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonMoveToNotConfigured = "move_to_not_configured"
+	// DenialReasonMoveLookupIncomplete is "move_lookup_incomplete", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonMoveLookupIncomplete = "move_lookup_incomplete"
+	// DenialReasonMoveNotAPerson is "move_not_a_person", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonMoveNotAPerson = "move_not_a_person"
+	// DenialReasonMoveNotHeld is "move_not_held", a krateo.audit.denial_reason
+	// value of writer request.
+	DenialReasonMoveNotHeld = "move_not_held"
+	// DenialReasonRetireNotAllowed is "retire_not_allowed", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonRetireNotAllowed = "retire_not_allowed"
+	// DenialReasonRetireNotAPerson is "retire_not_a_person", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonRetireNotAPerson = "retire_not_a_person"
+	// DenialReasonRetireNotBlocked is "retire_not_blocked", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonRetireNotBlocked = "retire_not_blocked"
+	// DenialReasonRetireNotEnded is "retire_not_ended", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonRetireNotEnded = "retire_not_ended"
+	// DenialReasonRetireClaimantMismatch is "retire_claimant_mismatch", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonRetireClaimantMismatch = "retire_claimant_mismatch"
+	// DenialReasonRetireIdentityUnknown is "retire_identity_unknown", a
+	// krateo.audit.denial_reason value of writer request.
+	DenialReasonRetireIdentityUnknown = "retire_identity_unknown"
 	// DenialReasonGroupProtected is "group_protected", a
 	// krateo.audit.denial_reason value of writer action.
 	DenialReasonGroupProtected = "group_protected"
@@ -2039,6 +2177,9 @@ const (
 	// krateo.audit.check_result value of action authn.username.check (writer
 	// request).
 	CheckResultNameClaimedByAnother = "name_claimed_by_another"
+	// ErrorTypeSignerTimeout is "signer_timeout", a error.type value of writer
+	// request.
+	ErrorTypeSignerTimeout = "signer_timeout"
 	// ErrorTypeDelegatedRefused is "delegated_refused", a error.type value of
 	// writer action, controller.
 	ErrorTypeDelegatedRefused = "delegated_refused"
@@ -2067,13 +2208,14 @@ const (
 	ErrorTypeOther = "_OTHER"
 	// RecordPhaseIntent is "intent", a krateo.audit.record_phase value of action
 	// group.create, group.delete, group.describe, membership.join,
-	// membership.leave, user.deactivate, user.reactivate (writer action,
-	// controller).
+	// membership.leave, user.deactivate, user.deletion_request,
+	// user.deletion_withdraw, user.reactivate (writer action, controller).
 	RecordPhaseIntent = "intent"
 	// RecordPhaseResult is "result", a krateo.audit.record_phase value of action
 	// group.create, group.delete, group.describe, group.read, membership.join,
-	// membership.leave, user.deactivate, user.reactivate, user.read (writer
-	// action, controller).
+	// membership.leave, user.deactivate, user.deletion_request,
+	// user.deletion_withdraw, user.reactivate, user.read (writer action,
+	// controller).
 	RecordPhaseResult = "result"
 	// RecordPhaseRequest is "request", a krateo.audit.record_phase value of action
 	// pam.replay, pam.replay.list, pam.request (writer pam).
@@ -2117,6 +2259,11 @@ const (
 	// of a text a person agreed to. A value that does not fit is refused as a bad
 	// value, never cut.
 	FormatConsentTextVersion = "consent_text_version"
+	// FormatReferenceNumber is the format "reference_number": 1 to 64 of
+	// `[A-Za-z0-9._/#-]`: the number of a ticket or a change in the installation's
+	// own system. No space and no `@`, so no sentence and no mail address. A value
+	// that does not fit is refused as a bad value, never cut.
+	FormatReferenceNumber = "reference_number"
 	// FormatRFC3339UTC is the format "rfc3339_utc": A time in RFC 3339 written in
 	// UTC, with the offset `Z` (for example `2026-12-25T10:00:00Z`; fractions of a
 	// second are allowed).
@@ -2297,7 +2444,7 @@ const (
 	FormatTokenAudience = "token_audience" // #nosec G101 -- a name schema/v1.yaml declares, never a credential
 )
 
-var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatConsentTextVersion, FormatRFC3339UTC, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatISODay, FormatPolicyCode, FormatAuthenticationMethod, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatIPAddressOrNetwork, FormatUpperToken, FormatErrorCode, FormatRealmName, FormatResourcePath, FormatFieldName, FormatRequiredAction, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatAccessRecipient, FormatAccessPermission, FormatIdentityClaim, FormatTokenAudience}
+var schemaFormats = []string{FormatDelegationLink, FormatMarkerList, FormatSHA256Hex, FormatContentHash, FormatUUID, FormatOpaqueID, FormatSessionID, FormatConsentTextVersion, FormatReferenceNumber, FormatRFC3339UTC, FormatUUIDRFC4122, FormatPAMObjectKey, FormatK8sObjectName, FormatPrintableText, FormatGroupPath, FormatProviderToken, FormatISODay, FormatPolicyCode, FormatAuthenticationMethod, FormatK8sNameSegment, FormatIPAddress, FormatCanonicalIPAddress, FormatIPAddressOrNetwork, FormatUpperToken, FormatErrorCode, FormatRealmName, FormatResourcePath, FormatFieldName, FormatRequiredAction, FormatDNSLabel, FormatK8sNamespace, FormatEndpointRefName, FormatURLPath, FormatRFC3339, FormatAccessRecipient, FormatAccessPermission, FormatIdentityClaim, FormatTokenAudience}
 
 // formatPatterns holds the formats whose whole rule is a regular expression,
 // compiled once from schema/v1.yaml's patterns.
@@ -2307,6 +2454,7 @@ var formatPatterns = map[string]*regexp.Regexp{
 	FormatOpaqueID:             regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$"),
 	FormatSessionID:            regexp.MustCompile("^[A-Za-z0-9._-]{1,128}$"),
 	FormatConsentTextVersion:   regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9-]{1,31})?$"),
+	FormatReferenceNumber:      regexp.MustCompile("^[A-Za-z0-9._/#-]{1,64}$"),
 	FormatUUIDRFC4122:          regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"),
 	FormatPAMObjectKey:         regexp.MustCompile("^sessions/(?:(?:0{3}[1-9]|0{2}[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})/(?:(?:0[13578]|1[02])/(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)/(?:0[1-9]|[12][0-9]|30)|02/(?:0[1-9]|1[0-9]|2[0-8]))|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:0[48]|[2468][048]|[13579][26])00)/02/29)/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?:\\.(?:cast|pfwd)|/)$"),
 	FormatK8sObjectName:        regexp.MustCompile("^([a-z0-9]|[a-z0-9][-a-z0-9.]{0,251}[a-z0-9])$"),
@@ -2366,6 +2514,12 @@ func ValidSessionID(s string) bool { return ValidFormat(FormatSessionID, s) }
 // the version of a text a person agreed to. A value that does not fit is
 // refused as a bad value, never cut.
 func ValidConsentTextVersion(s string) bool { return ValidFormat(FormatConsentTextVersion, s) }
+
+// ValidReferenceNumber reports whether s is of format reference_number, as Check enforces it:
+// 1 to 64 of `[A-Za-z0-9._/#-]`: the number of a ticket or a change in the
+// installation's own system. No space and no `@`, so no sentence and no mail
+// address. A value that does not fit is refused as a bad value, never cut.
+func ValidReferenceNumber(s string) bool { return ValidFormat(FormatReferenceNumber, s) }
 
 // ValidRFC3339UTC reports whether s is of format rfc3339_utc, as Check enforces it:
 // A time in RFC 3339 written in UTC, with the offset `Z` (for example
@@ -2593,6 +2747,7 @@ var formatValidators = map[string]func(string) bool{
 	FormatOpaqueID:             ValidOpaqueID,
 	FormatSessionID:            ValidSessionID,
 	FormatConsentTextVersion:   ValidConsentTextVersion,
+	FormatReferenceNumber:      ValidReferenceNumber,
 	FormatRFC3339UTC:           ValidRFC3339UTC,
 	FormatUUIDRFC4122:          ValidUUIDRFC4122,
 	FormatPAMObjectKey:         ValidPAMObjectKey,
@@ -2775,37 +2930,43 @@ const (
 	// krateo.audit.outcome is not denied (an intent has no outcome): the record is
 	// not a refusal, so the number of people in the group is known.
 	CondGroupDeleteCounted Condition = "group_delete_counted"
-	// CondUserAccessPerson: krateo.action is user.deactivate or user.reactivate
-	// and the person is expected to be known: the record shows that the person was
-	// looked up, so person_from_request does not hold.
+	// CondUserAccessPerson: krateo.action is user.deactivate, user.reactivate,
+	// user.deletion_request or user.deletion_withdraw and the person is expected
+	// to be known: the record shows that the person was looked up, so
+	// person_from_request does not hold.
 	CondUserAccessPerson Condition = "user_access_person"
-	// CondUserAccessUIDUnknown: krateo.action is user.deactivate or
-	// user.reactivate and krateo.audit.denial_reason is state_conflict or
-	// protection_unknown: the refusals on which the person's account may be gone
-	// or could not be read, so that there may be no id to write.
+	// CondUserAccessUIDUnknown: krateo.action is user.deactivate, user.reactivate,
+	// user.deletion_request or user.deletion_withdraw and
+	// krateo.audit.denial_reason is state_conflict or protection_unknown: the
+	// refusals on which the person's account may be gone or could not be read, so
+	// that there may be no id to write.
 	CondUserAccessUIDUnknown Condition = "user_access_uid_unknown"
 	// CondUserAccessReasonMismatch: krateo.audit.denial_reason does not belong to
 	// krateo.action: it is one of own_access, last_administrator,
 	// account_protected, protection_unknown and state_conflict and the action is
-	// not user.deactivate or user.reactivate, or it is subject_not_a_person and
-	// the action is not one of those two or user.read, or it is one of
-	// group_protected, group_declared, group_in_use, group_too_large and
-	// group_changed and the action is one of those three.
+	// not user.deactivate, user.reactivate, user.deletion_request or
+	// user.deletion_withdraw, or it is subject_not_a_person and the action is not
+	// one of those or user.read, or it is one of group_protected, group_declared,
+	// group_in_use, group_too_large and group_changed and the action is one of
+	// those or user.read.
 	CondUserAccessReasonMismatch Condition = "user_access_reason_mismatch"
 	// CondPersonFromRequest: Nobody was looked up, so what is said of the person
 	// can only come from the request: krateo.action is user.read, or it is
-	// user.deactivate or user.reactivate and the record does not show that the
-	// person was looked up. It shows it in three cases only: krateo.audit.outcome
-	// is success, failure or unknown, with no krateo.audit.denial_reason or one of
-	// the two actions' own; the outcome is denied, with one of their own; or the
-	// record is an intent with no outcome and no reason. So the six refusals made
-	// before the person was looked up are meant (not_administrator,
-	// human_required, group_names_not_full, step_up_required, origin_not_allowed,
+	// user.deactivate, user.reactivate, user.deletion_request or
+	// user.deletion_withdraw and the record does not show that the person was
+	// looked up. It shows it in three cases only: krateo.audit.outcome is success,
+	// failure or unknown, with no krateo.audit.denial_reason or one of these
+	// actions' own; the outcome is denied, with one of their own; or the record is
+	// an intent with no outcome and no reason. So the six refusals made before the
+	// person was looked up are meant (not_administrator, human_required,
+	// group_names_not_full, step_up_required, origin_not_allowed,
 	// subject_not_a_person), and so are any other reason and an outcome that is
 	// absent or no word of the list. On any writer such a record carries the keys
 	// of a fixed list and no other (audit.EarlyRefusalKeys: what the program sets
 	// itself, the person who asks, the source address, the type of the target, and
-	// an id only when it is a UUID). The keys are `event.name`,
+	// an id only when it is a UUID). A record that would read as an intent but is
+	// marked refused_value is meant as well (v0.38.0): a word that is not on its
+	// list was left out of it. The keys are `event.name`,
 	// `krateo.audit.schema_version`, `krateo.action`, `krateo.audit.verb`,
 	// `krateo.audit.record_phase`, `krateo.audit.outcome`,
 	// `krateo.audit.denial_reason`, `krateo.audit.request_id`,
@@ -2826,15 +2987,18 @@ const (
 	// `k8s.resource.resource`, `k8s.resource.name`, `k8s.object.uid`; Check
 	// reports anything else as not-on-early-refusal.
 	CondPersonFromRequest Condition = "person_from_request"
-	// CondAccessRefused: krateo.action is user.deactivate, user.reactivate or
-	// user.read and krateo.audit.outcome is denied: the refusal says why.
+	// CondAccessRefused: krateo.action is user.deactivate, user.reactivate,
+	// user.deletion_request, user.deletion_withdraw or user.read and
+	// krateo.audit.outcome is denied: the refusal says why.
 	CondAccessRefused Condition = "access_refused"
 	// CondPhaseAction: krateo.action is a group action (group_action),
-	// user.deactivate, user.reactivate or user.read: the action writer says which
-	// record of the action this is.
+	// user.deactivate, user.reactivate, user.deletion_request,
+	// user.deletion_withdraw or user.read: the action writer says which record of
+	// the action this is.
 	CondPhaseAction Condition = "phase_action"
 	// CondAffectedUIDAction: krateo.action is membership.join, membership.leave,
-	// user.deactivate, user.reactivate or user.read: the action writer may write
+	// user.deactivate, user.reactivate, user.deletion_request,
+	// user.deletion_withdraw or user.read: the action writer may write
 	// krateo.audit.affected_user.uid.
 	CondAffectedUIDAction Condition = "affected_uid_action"
 	// CondAffectedUIDExpected: The person's id is expected of the action writer:
@@ -2969,8 +3133,10 @@ const (
 	CondApprovalStepNoneAllowed Condition = "approval_step_none_allowed"
 	// CondAffectedUserRequired: krateo.audit.affected_user.name is required of the
 	// request writer: the action is authn.session.end or authn.session.unblock and
-	// the outcome is success (session_succeeded), or a role binding has exactly
-	// one recipient and it is a person (access_person_recipient).
+	// the outcome is success (session_succeeded), or (v0.38.0) a username was
+	// moved (username_move_succeeded) or retired (authn.username.retire with the
+	// outcome success), or a role binding has exactly one recipient and it is a
+	// person (access_person_recipient).
 	CondAffectedUserRequired Condition = "affected_user_required"
 	// CondMembershipOrBaseline: krateo.action is membership.join,
 	// membership.leave, membership.baseline or (v0.34.0) membership.request or
@@ -2978,7 +3144,10 @@ const (
 	CondMembershipOrBaseline Condition = "membership_or_baseline"
 	// CondAffectedUIDAllowed: krateo.action is membership.join, membership.leave,
 	// membership.baseline, membership.request, membership.withdraw or (v0.35.0)
-	// user.delete: the controller writer may write krateo.audit.affected_user.uid.
+	// user.delete, or (v0.38.0) it is deactivate.user, reactivate.user,
+	// session.logout, revoke.client_grant, accountinvitation.retention_delete or
+	// userlifecycle.retention_delete and krateo.audit.affected_user.uid is a UUID:
+	// the controller writer may write krateo.audit.affected_user.uid.
 	CondAffectedUIDAllowed Condition = "affected_uid_allowed"
 	// CondMembershipOriginReferenced: The record is of a membership change
 	// (membership_change) or of the GroupMembership object
@@ -3133,14 +3302,15 @@ const (
 	// (audit.CallerUnknownReasons).
 	CondCallerKnown Condition = "caller_known"
 	// CondCallerOptional: The refusal is of a credential exchange whose subject
-	// token was not accepted: krateo.audit.denial_reason is subject_token_invalid
-	// or subject_token_expired (audit.CallerOptionalReasons) and krateo.action is
-	// token.exchange or grant.exchange (audit.CallerOptionalActions). Nobody is
-	// known there, and a writer that did identify one may still name them:
-	// user.name, user.roles and krateo.audit.actor_class may be absent with no
-	// marker, and may be present. It is not caller_known's converse: the two
-	// reasons are not in audit.CallerUnknownReasons, because a present name would
-	// then be unexpected.
+	// token was not accepted, or (v0.38.0) of a move of a username whose caller's
+	// token was not: krateo.audit.denial_reason is subject_token_invalid or
+	// subject_token_expired (audit.CallerOptionalReasons) and krateo.action is
+	// token.exchange, grant.exchange or authn.username.move
+	// (audit.CallerOptionalActions). Nobody is known there, and a writer that did
+	// identify one may still name them: user.name, user.roles and
+	// krateo.audit.actor_class may be absent with no marker, and may be present.
+	// It is not caller_known's converse: the two reasons are not in
+	// audit.CallerUnknownReasons, because a present name would then be unexpected.
 	CondCallerOptional Condition = "caller_optional"
 	// CondCallerRequired: The record must name its caller: it says nothing that
 	// makes the caller unknown (caller_known) and it is not a refused exchange of
@@ -3180,8 +3350,8 @@ const (
 	// krateo.action is authn.login.basic, authn.login.ldap, authn.login.oidc,
 	// authn.login.oauth, authn.login.serviceaccount or authn.stepup.oidc
 	// (audit.MethodsActions), or, from v0.33.0, call, call.dryRun, restaction or
-	// restaction.dryRun; the caller is known (caller_known) and the record is one
-	// attempt (individual).
+	// restaction.dryRun, or, from v0.38.0, authn.username.move; the caller is
+	// known (caller_known) and the record is one attempt (individual).
 	CondMethodsAllowed Condition = "methods_allowed"
 	// CondIDPSignin: krateo.action is idp.signin.
 	CondIDPSignin Condition = "idp_signin"
@@ -3281,8 +3451,10 @@ const (
 	CondReservedForRequired Condition = "reserved_for_required"
 	// CondNoChangeAllowed: krateo.action is authn.username.reserve or
 	// authn.username.release, or (v0.29.0) authn.session.unblock, or (v0.31.0)
-	// authn.logout, and the outcome is success: krateo.audit.no_change may be
-	// written (audit.NoChangeActions).
+	// authn.logout, or (v0.38.0) authn.username.move when krateo.audit.dry_run is
+	// not true, or (v0.38.0) authn.username.retire when
+	// krateo.audit.session.credentials_removed is not 1 or more, and the outcome
+	// is success: krateo.audit.no_change may be written (audit.NoChangeActions).
 	CondNoChangeAllowed Condition = "no_change_allowed"
 	// CondNoChange: krateo.audit.no_change is present: the action succeeded and
 	// nothing was written, so the record carries no status code and no object uid.
@@ -3294,11 +3466,21 @@ const (
 	// CondAffectedClaimAllowed: krateo.audit.affected_user.claim may be written:
 	// krateo.action is authn.session.end or authn.session.unblock
 	// (session_action), or authn.username.lookup with the outcome success and
-	// krateo.audit.lookup.names_found at least 1 (v0.31.0).
+	// krateo.audit.lookup.names_found at least 1 (v0.31.0), or authn.username.move
+	// (username_move, v0.38.0), or authn.username.retire (v0.38.0) where authn has
+	// read whose the username is: with the outcome success and no
+	// krateo.audit.no_change, with the outcome failure, or with the outcome denied
+	// and the reason retire_not_blocked, retire_not_ended or
+	// retire_claimant_mismatch.
 	CondAffectedClaimAllowed Condition = "affected_claim_allowed"
 	// CondSessionAction: krateo.action is authn.session.end or
-	// authn.session.unblock (audit.SessionActions).
+	// authn.session.unblock (audit.SessionActions). From v0.38.0
+	// asserted_cause_allowed uses it; no key names it itself.
 	CondSessionAction Condition = "session_action"
+	// CondAssertedCauseAllowed: krateo.audit.asserted.cause_ref.* may be written:
+	// krateo.action is authn.session.end or authn.session.unblock
+	// (session_action), or (v0.38.0) authn.username.retire.
+	CondAssertedCauseAllowed Condition = "asserted_cause_allowed"
 	// CondSessionSucceeded: krateo.action is authn.session.end or
 	// authn.session.unblock and krateo.audit.outcome is success: the person's
 	// sign-in was ended or unblocked, so the record names the person.
@@ -3311,16 +3493,20 @@ const (
 	// how many credentials went and whether the person can sign in again.
 	CondSessionEndSucceeded Condition = "session_end_succeeded"
 	// CondSessionEndCounted: krateo.action is authn.session.end or (v0.31.0)
-	// authn.logout and krateo.audit.outcome is success or failure: the call got as
-	// far as removing credentials, so it can say how many it removed (also when it
-	// removed some and failed on the rest).
+	// authn.logout or (v0.38.0) authn.username.retire or authn.username.move, the
+	// last when krateo.audit.dry_run is not true, and krateo.audit.outcome is
+	// success or failure: the call got as far as removing credentials, so it can
+	// say how many it removed (also when it removed some and failed on the rest).
 	CondSessionEndCounted Condition = "session_end_counted"
 	// CondSessionEndFailed: krateo.action is authn.session.end or (v0.31.0)
-	// authn.logout and krateo.audit.outcome is failure.
+	// authn.logout or (v0.38.0) authn.username.retire or authn.username.move, the
+	// last when krateo.audit.dry_run is not true, and krateo.audit.outcome is
+	// failure.
 	CondSessionEndFailed Condition = "session_end_failed"
 	// CondSessionRemovalSucceeded: krateo.action is authn.session.end or
-	// authn.logout and krateo.audit.outcome is success: the credentials were
-	// removed, and the record says how many
+	// authn.logout or (v0.38.0) authn.username.retire or authn.username.move, the
+	// last when krateo.audit.dry_run is not true, and krateo.audit.outcome is
+	// success: the credentials were removed, and the record says how many
 	// (krateo.audit.session.credentials_removed).
 	CondSessionRemovalSucceeded Condition = "session_removal_succeeded"
 	// CondLogoutSucceeded: krateo.action is authn.logout and krateo.audit.outcome
@@ -3335,24 +3521,85 @@ const (
 	// CondSessionClaimRequired: krateo.action is authn.session.end,
 	// krateo.audit.outcome is success and krateo.audit.session.credentials_removed
 	// is at least 1: credentials of an identity were removed, so the record must
-	// name that identity.
+	// name that identity. From v0.38.0 affected_claim_required uses it; no key
+	// names it itself.
 	CondSessionClaimRequired Condition = "session_claim_required"
 	// CondAffectedUserNamed: krateo.audit.affected_user.name may be written by the
 	// request writer: krateo.audit.denial_reason is bad_credentials
 	// (account_named: a refused sign-in that named an account that exists), or
 	// krateo.action is authn.session.end or authn.session.unblock (session_action:
 	// the person whose sign-in was ended or unblocked), or the record is a write
-	// to a role binding or a cluster role binding (access_binding_write, v0.33.0).
+	// to a role binding or a cluster role binding (access_binding_write, v0.33.0),
+	// or krateo.action is authn.username.move (username_move, v0.38.0: the
+	// username that is moved) or authn.username.retire (v0.38.0: the username that
+	// is retired).
 	CondAffectedUserNamed Condition = "affected_user_named"
 	// CondBoundReasonOffAction: krateo.audit.denial_reason is one of the reasons
 	// bound to actions (audit.BoundReasons: the eight of sign_in_reason_off_action
 	// and, from v0.29.0, session_end_not_allowed, session_ended and
-	// account_blocked, and, from v0.32.0, username_lookup_not_allowed) and
-	// krateo.action is not one of the actions that may carry that reason
-	// (audit.ReasonActions), or the record has no krateo.action. From v0.32.0 it
-	// also holds for username_check_not_allowed on authn.username.lookup: that
-	// reason belongs to the check, and the lookup has its own.
+	// account_blocked, and, from v0.32.0, username_lookup_not_allowed, and, from
+	// v0.38.0, the nine of authn.username.move, audit.UsernameMoveReasons, and the
+	// six of authn.username.retire, audit.UsernameRetireReasons) and krateo.action
+	// is not one of the actions that may carry that reason (audit.ReasonActions),
+	// or the record has no krateo.action. From v0.32.0 it also holds for
+	// username_check_not_allowed on authn.username.lookup: that reason belongs to
+	// the check, and the lookup has its own. From v0.38.0 also for
+	// dry_run_not_executed on authn.username.move: a dry run there says so with
+	// krateo.audit.dry_run.
 	CondBoundReasonOffAction Condition = "bound_reason_off_action"
+	// CondUsernameMove: krateo.action is authn.username.move, an administrator
+	// moves a username to the same person's new account, and the caller's token
+	// was accepted (not caller_optional): the record may say whose username it is,
+	// the two accounts, the reason and the ticket. When the token was not accepted
+	// the request comes from nobody known, and the record carries none of them.
+	CondUsernameMove Condition = "username_move"
+	// CondUsernameMoveSucceeded: username_move and krateo.audit.outcome is
+	// success: the record names the username, the account it is moved from and the
+	// one it is moved to, and the reason. A dry run that passed every check has
+	// the outcome success and krateo.audit.dry_run true, and names them too.
+	CondUsernameMoveSucceeded Condition = "username_move_succeeded"
+	// CondDryRunStated: The record says whether it was a dry run: it is a write
+	// (write), or krateo.action is authn.username.move, whatever its verb
+	// (v0.38.0).
+	CondDryRunStated Condition = "dry_run_stated"
+	// CondAffectedClaimRequired: krateo.audit.affected_user.claim is required, or
+	// marked: credentials of an identity were removed by authn.session.end
+	// (session_claim_required), or a username was moved (username_move_succeeded),
+	// or a username was retired now (authn.username.retire with the outcome
+	// success and no krateo.audit.no_change) and the record does not say that no
+	// account is known for it (krateo.audit.affected_user.no_claim).
+	CondAffectedClaimRequired Condition = "affected_claim_required"
+	// CondUsernameRetire: krateo.action is authn.username.retire (v0.38.0),
+	// whatever the outcome: krateo.audit.identity.claim is never written there.
+	CondUsernameRetire Condition = "username_retire"
+	// CondAccountRealmAction: krateo.action is one of deactivate.user,
+	// reactivate.user, session.logout, revoke.client_grant, user.delete,
+	// user.deactivate, user.reactivate, user.deletion_request and
+	// user.deletion_withdraw (v0.38.0): the record may say the realm the account
+	// id belongs to.
+	CondAccountRealmAction Condition = "account_realm_action"
+	// CondRealmAllowed: The action writer may write
+	// krateo.audit.identity_provider.realm: krateo.action is audit.compare
+	// (compare_action), or (v0.38.0) account_realm_action holds.
+	CondRealmAllowed Condition = "realm_allowed"
+	// CondNoClaimAllowed: krateo.audit.affected_user.no_claim may be written
+	// (v0.38.0): krateo.action is authn.username.retire with the outcome success
+	// and no krateo.audit.no_change, krateo.audit.affected_user.claim is absent,
+	// the marker affected_user_claim is not in krateo.audit.incomplete, and
+	// krateo.audit.session.credentials_removed is not 1 or more.
+	CondNoClaimAllowed Condition = "no_claim_allowed"
+	// CondPersonActorNotHuman: krateo.action is authn.logout
+	// (logout_actor_not_human) or authn.username.move, the outcome is not denied
+	// and krateo.audit.actor_class is present and not human: the actor of both is
+	// a person. A denied record may be of a caller that is not a person.
+	CondPersonActorNotHuman Condition = "person_actor_not_human"
+	// CondSignerTimeoutAllowed: The request writer may say error.type
+	// signer_timeout: krateo.audit.outcome is failure and krateo.action is one of
+	// audit.SignerTimeoutActions (authn.login.basic, authn.login.ldap,
+	// authn.login.oauth, authn.login.oidc, authn.login.serviceaccount,
+	// authn.stepup.oidc, authn.delegate.credential, grant.exchange), the actions
+	// that ask the cluster for a certificate.
+	CondSignerTimeoutAllowed Condition = "signer_timeout_allowed"
 	// CondPAMTimed: krateo.audit.record_phase is request or close, and the record
 	// is not pam_refused_before_stream (the record ends what it timed; an open
 	// record has not ended; a refusal before any stream timed nothing).
@@ -3629,7 +3876,7 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM, WriterIdentityProvider}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondUserAccessPerson, CondUserAccessUIDUnknown, CondUserAccessReasonMismatch, CondPersonFromRequest, CondAccessRefused, CondPhaseAction, CondAffectedUIDAction, CondAffectedUIDExpected, CondCompareAction, CondAuditGap, CondItemsNothingExecuted, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondReviewDecidedByPerson, CondReviewDecidedByNoPerson, CondPersonNamed, CondReviewPersonUnexpected, CondAccessBindingWrite, CondAccessRoleWrite, CondAccessWrite, CondAccessRoleAllowed, CondAccessBasisNeeded, CondAccessBasisContradictsOutcome, CondObjectScopeContradicts, CondAccessCreatedByUpdate, CondAccessBeforeExpected, CondAccessPersonRecipient, CondAccessRecipientsCountMismatch, CondApprovalStepNoneAllowed, CondAffectedUserRequired, CondMembershipOrBaseline, CondAffectedUIDAllowed, CondMembershipOriginReferenced, CondOriginRefNameAllowed, CondBaselineWithGroup, CondBaselineWithoutGroup, CondGroupNamedAllowed, CondGroupCountAllowed, CondAccountGroupWrite, CondInvitationWrite, CondV33Signal, CondV34Signal, CondAccessBindingExpected, CondAccessRoleExpected, CondAccessRulesExpected, CondAccountGroupExpected, CondInvitationExpected, CondMembershipOriginExpected, CondConsentExpected, CondMembershipObjectStep, CondMembershipOriginAllowed, CondMembershipObjectDirect, CondControllerVerbRefused, CondMembershipObjectNamed, CondMembershipObjectUIDExpected, CondMembershipObjectFailed, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPLinkActions, CondIDPSessionLinkActions, CondIDPSessionActions, CondIDPSessionHashNull, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProviderLinkSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondLookupSucceeded, CondAffectedClaimAllowed, CondSessionAction, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionRemovalSucceeded, CondLogoutSucceeded, CondLogoutActorNotHuman, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondPAMTimed, CondPAMAnswered, CondPAMAuthorisedByGrant, CondPAMReplayListing, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondGrantExpire, CondGrantPersonStep, CondActedByExpected, CondActedByNamed, CondActedByProgramAllowed, CondGrantTimesAllowed, CondGrantTimesRequired, CondGrantTimesUnpaired, CondGrantTargetWithoutScope, CondGrantObjectMismatch, CondGrantRequestIDMismatch, CondGrantPhaseMismatch, CondGrantStep, CondPAMReplayAnswered, CondPAMReplayPerson, CondPAMReplayOwnSession, CondPAMCheckContradictsOutcome, CondPAMCheckGiven, CondPAMNullGivenHead, CondPAMStatusExpected, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMCapturePartial, CondPAMCaptureReasoned, CondPAMNotStartedPartial, CondPAMNullHead, CondPAMKeyContradictsPieces, CondPAMInPieces, CondPAMWholeStored, CondPAMObjectStored, CondPAMPiecesAllowed, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondUserAccessPerson, CondUserAccessUIDUnknown, CondUserAccessReasonMismatch, CondPersonFromRequest, CondAccessRefused, CondPhaseAction, CondAffectedUIDAction, CondAffectedUIDExpected, CondCompareAction, CondAuditGap, CondItemsNothingExecuted, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondReviewDecidedByPerson, CondReviewDecidedByNoPerson, CondPersonNamed, CondReviewPersonUnexpected, CondAccessBindingWrite, CondAccessRoleWrite, CondAccessWrite, CondAccessRoleAllowed, CondAccessBasisNeeded, CondAccessBasisContradictsOutcome, CondObjectScopeContradicts, CondAccessCreatedByUpdate, CondAccessBeforeExpected, CondAccessPersonRecipient, CondAccessRecipientsCountMismatch, CondApprovalStepNoneAllowed, CondAffectedUserRequired, CondMembershipOrBaseline, CondAffectedUIDAllowed, CondMembershipOriginReferenced, CondOriginRefNameAllowed, CondBaselineWithGroup, CondBaselineWithoutGroup, CondGroupNamedAllowed, CondGroupCountAllowed, CondAccountGroupWrite, CondInvitationWrite, CondV33Signal, CondV34Signal, CondAccessBindingExpected, CondAccessRoleExpected, CondAccessRulesExpected, CondAccountGroupExpected, CondInvitationExpected, CondMembershipOriginExpected, CondConsentExpected, CondMembershipObjectStep, CondMembershipOriginAllowed, CondMembershipObjectDirect, CondControllerVerbRefused, CondMembershipObjectNamed, CondMembershipObjectUIDExpected, CondMembershipObjectFailed, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPLinkActions, CondIDPSessionLinkActions, CondIDPSessionActions, CondIDPSessionHashNull, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProviderLinkSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondLookupSucceeded, CondAffectedClaimAllowed, CondSessionAction, CondAssertedCauseAllowed, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionRemovalSucceeded, CondLogoutSucceeded, CondLogoutActorNotHuman, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondUsernameMove, CondUsernameMoveSucceeded, CondDryRunStated, CondAffectedClaimRequired, CondUsernameRetire, CondAccountRealmAction, CondRealmAllowed, CondNoClaimAllowed, CondPersonActorNotHuman, CondSignerTimeoutAllowed, CondPAMTimed, CondPAMAnswered, CondPAMAuthorisedByGrant, CondPAMReplayListing, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondGrantExpire, CondGrantPersonStep, CondActedByExpected, CondActedByNamed, CondActedByProgramAllowed, CondGrantTimesAllowed, CondGrantTimesRequired, CondGrantTimesUnpaired, CondGrantTargetWithoutScope, CondGrantObjectMismatch, CondGrantRequestIDMismatch, CondGrantPhaseMismatch, CondGrantStep, CondPAMReplayAnswered, CondPAMReplayPerson, CondPAMReplayOwnSession, CondPAMCheckContradictsOutcome, CondPAMCheckGiven, CondPAMNullGivenHead, CondPAMStatusExpected, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMCapturePartial, CondPAMCaptureReasoned, CondPAMNotStartedPartial, CondPAMNullHead, CondPAMKeyContradictsPieces, CondPAMInPieces, CondPAMWholeStored, CondPAMObjectStored, CondPAMPiecesAllowed, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
 var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_name", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "dry_run", "authentication_methods", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "access_role", "membership_origin", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", "account_groups", "invitation_groups", "stream_id", "grant_id", "content_object_key", "content_hash", "content_head_hash", "acted_by_name", "grant_scope_name", "refused_value", "writer", "value_length", "value_left_out", "roles_cut", "name_cut", "source_ips_cut", "user_agent_cut", "access_list_entry", "target"}
 
@@ -3674,6 +3921,7 @@ var schemaPopulations = []Population{
 	{Scope: "github.com/krateo-platformops/core-provider/audit", Writer: WriterController, Who: "core-provider's *.krateo.io spec writes (authn mapping, spoke mirror Compositions, hub delete) and its RBAC and credential-Secret writes", Historical: false},
 	{Scope: "github.com/krateo-agentiko/agentgateway-policies/cert-replay-hop/audit", Writer: WriterPAM, Who: "pam-hop", Historical: false},
 	{Scope: "github.com/krateo-platformops/identity-lifecycle/audit/idp", Writer: WriterIdentityProvider, Who: "identity-lifecycle's reader of the identity provider's events (idp.*)", Historical: false},
+	{Scope: "github.com/krateo-platformops/observability/audit-test", Writer: WriterAction, Who: "the check of the ways a record takes to the audit table (audit.test and nothing else)", Historical: false},
 	{Scope: "github.com/krateo-platformops/identity-lifecycle/audit/action", Writer: WriterAction, Who: "identity-lifecycle's group service (group.create, group.describe, group.delete, group.read, membership.join, membership.leave)", Historical: false},
 	{Scope: "github.com/krateo-platformops/oasgen-provider/audit", Writer: WriterController, Who: "oasgen-provider's RBAC (rbac.apply, rbac.delete) and admission-policy (admissionpolicy.apply) writes", Historical: false},
 }
@@ -3866,7 +4114,7 @@ var schemaKeys = []KeySpec{
 		EmptyList:      false,
 		Description:    "The class of the principal in user.name, as its credential proves it: authn's signed `principal` claim (UserInfo.ActorPrincipal()). Omitted, never defaulted, when the claim is absent or unknown. Under TOKEN_PASSTHROUGH an agent replays a person's token, so the class is human; only a /delegate token names the agent. public (v0.15.0, the request writer's only) is a request that carried no credential at all, served as the writer's configured public identity: never a credential's class, and never beside a key that names a person. Forbidden, and never marked when absent, on a request record whose caller was never identified (v0.26.0, krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected). The identity_provider writer (v0.27.0) writes it when an actor is known (user.id) and the reader could establish its class; human, or the class of a program. There is no class unknown: when the reader cannot establish it (an actor of a realm it may not look into) it omits the key and marks it actor_class, as every writer does, and then krateo.audit.identity_provider.client_id is required, so that the actor can still be recognised. Forbidden on idp.account.reset_requested, which has no actor.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:          {Level: LevelConditional, When: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown, NotWhen: CondLogoutActorNotHuman, Values: []string{"human", "agent", "controller", "service", "public"}},
+			WriterRequest:          {Level: LevelConditional, When: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown, NotWhen: CondPersonActorNotHuman, Values: []string{"human", "agent", "controller", "service", "public"}},
 			WriterGateway:          {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
 			WriterAction:           {Level: LevelRequired, NotWhen: CondAuditGap, Values: []string{"human", "agent", "controller", "service"}},
 			WriterController:       {Level: LevelRequired, NotWhen: CondReviewActorMismatch, Values: []string{"human", "agent", "controller", "service"}},
@@ -4125,11 +4373,11 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The user the action was done TO, when that is not the actor: separates \"done to alice\" from \"done by alice\". Never equal to user.name, except on membership.join and membership.leave (v0.25.0), where a person may be added to or removed from a group by themselves. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, where the account was named and the secret did not match: the account's name AS STORED (the name of the account that exists), never what was typed, and never anything derived from what was typed (a hash, a length, a prefix). With any other reason it is forbidden (unexpected): an unknown or ambiguous account has no stored name, and what was typed is not written. The identity_provider writer (v0.27.0) may write it on its account actions (idp.account.*): the name of the account the action was about, also when it is the actor's own (the rule above does not apply there). As for user.name it is the reader's LOOKUP of the account's id at the time it fetched, never taken from the event (what was typed is never written); when the account no longer exists only the id remains, and nothing marks that. The request writer (v0.29.0) also writes it on authn.session.end and authn.session.unblock, where it is required with outcome success only and written when known on a denied or failed record, never a placeholder (authn cannot always name the person: the caller is not mapped or not allowed, the body cannot be read, or it has no username): the name of the person whose sign-in was ended or unblocked, as stored. The actor of those records is the service that called authn. The controller writer (v0.34.0) writes it, required, on accessrequest.expire (the person the request was for), user.delete (the person deleted), and membership.request and membership.withdraw (the person the GroupMembership object is for). The controller writer (v0.30.0) writes it, required, on access.mark.set, access.mark.remove and on campaign.decide for a subject of kind User (the same value as krateo.audit.review.subject_name); on a decision about a Group or a ServiceAccount, or with a name that differs from the subject's, it is unexpected. The pam writer (v0.32.0) writes it on pam.replay only: the person who was recorded, as the recorder stored it with the recording and never from the caller. Required on a success, written when known on a failure, and never on a refusal (replay_own_session and replay_not_allowed included). It is never equal to user.name: a viewer who is the person recorded is refused as replay_own_session. The action writer (v0.37.0) writes it on user.deactivate and user.reactivate: the platform name of the person whose access is ended or restored. Required there, or marked affected_user_name when no platform name exists yet or it could not be found out; on a refusal made before the person was looked up it is never written (person_from_request). It may equal user.name on these two actions only when the outcome is denied and the reason is own_access. It is never written on user.read. The request writer and the controller writer (v0.33.0) write it on the writes of role bindings and cluster role bindings (access_binding_write) when the binding has exactly one recipient and it is a person (kind User, a name that does not start with system:): the recipient as bound, AFTER the change, required then; whoever searches for a person reads krateo.audit.access.recipients and recipients_before. Here it may equal user.name: somebody who gives themselves a right is the case an inspector looks for first.",
+		Description:    "The user the action was done TO, when that is not the actor: separates \"done to alice\" from \"done by alice\". Never equal to user.name, except on membership.join and membership.leave (v0.25.0), where a person may be added to or removed from a group by themselves. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, where the account was named and the secret did not match: the account's name AS STORED (the name of the account that exists), never what was typed, and never anything derived from what was typed (a hash, a length, a prefix). With any other reason it is forbidden (unexpected): an unknown or ambiguous account has no stored name, and what was typed is not written. The identity_provider writer (v0.27.0) may write it on its account actions (idp.account.*): the name of the account the action was about, also when it is the actor's own (the rule above does not apply there). As for user.name it is the reader's LOOKUP of the account's id at the time it fetched, never taken from the event (what was typed is never written); when the account no longer exists only the id remains, and nothing marks that. The request writer (v0.29.0) also writes it on authn.session.end and authn.session.unblock, where it is required with outcome success only and written when known on a denied or failed record, never a placeholder (authn cannot always name the person: the caller is not mapped or not allowed, the body cannot be read, or it has no username): the name of the person whose sign-in was ended or unblocked, as stored. The actor of those records is the service that called authn. The request writer (v0.38.0) writes it on authn.username.move too: the username that is moved, required with the outcome success and written when it is well formed on a denied or failed record. It may equal user.name there only when the outcome is denied and the reason is move_own_account. On authn.username.retire (v0.38.0) it is the username that is retired, required with the outcome success and written when it is known on a denied or failed record. The controller writer (v0.34.0) writes it, required, on accessrequest.expire (the person the request was for), user.delete (the person deleted), and membership.request and membership.withdraw (the person the GroupMembership object is for). The controller writer (v0.30.0) writes it, required, on access.mark.set, access.mark.remove and on campaign.decide for a subject of kind User (the same value as krateo.audit.review.subject_name); on a decision about a Group or a ServiceAccount, or with a name that differs from the subject's, it is unexpected. The pam writer (v0.32.0) writes it on pam.replay only: the person who was recorded, as the recorder stored it with the recording and never from the caller. Required on a success, written when known on a failure, and never on a refusal (replay_own_session and replay_not_allowed included). It is never equal to user.name: a viewer who is the person recorded is refused as replay_own_session. The action writer (v0.37.0) writes it on user.deactivate and user.reactivate: the platform name of the person whose access is ended or restored, and in the same way (v0.38.0) on user.deletion_request and user.deletion_withdraw. Required there, or marked affected_user_name when no platform name exists yet or it could not be found out; on a refusal made before the person was looked up it is never written (person_from_request). It may equal user.name on these actions only when the outcome is denied and the reason is own_access. It is never written on user.read. The request writer and the controller writer (v0.33.0) write it on the writes of role bindings and cluster role bindings (access_binding_write) when the binding has exactly one recipient and it is a person (kind User, a name that does not start with system:): the recipient as bound, AFTER the change, required then; whoever searches for a person reads krateo.audit.access.recipients and recipients_before. Here it may equal user.name: somebody who gives themselves a right is the case an inspector looks for first.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end or authn.session.unblock and the outcome is success, or a role binding has exactly one recipient and it is a person (otherwise optional: written when known)", Check: CondAffectedUserRequired, OnlyWhen: CondAffectedUserNamed},
+			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end, authn.session.unblock, authn.username.move or authn.username.retire and the outcome is success, or a role binding has exactly one recipient and it is a person (otherwise optional: written when known)", Check: CondAffectedUserRequired, OnlyWhen: CondAffectedUserNamed},
 			WriterGateway:          {Level: LevelNotApplicable},
-			WriterAction:           {Level: LevelConditional, When: "the action is user.deactivate or user.reactivate and the person was looked up (v0.37.0: required, or marked affected_user_name); otherwise optional", Check: CondUserAccessPerson, Markable: true, MarkableWhen: CondUserAccessPerson},
+			WriterAction:           {Level: LevelConditional, When: "the action is user.deactivate, user.reactivate, user.deletion_request or user.deletion_withdraw and the person was looked up (v0.37.0: required, or marked affected_user_name); otherwise optional", Check: CondUserAccessPerson, Markable: true, MarkableWhen: CondUserAccessPerson},
 			WriterController:       {Level: LevelConditional, When: "the action is access.mark.set, access.mark.remove (v0.30.0: required), accessrequest.expire, user.delete, membership.request or membership.withdraw (v0.34.0: required), or the object is about a user, or a role binding has exactly one recipient and it is a person (v0.33.0)", Check: CondPersonNamed, NotWhen: CondReviewPersonUnexpected},
 			WriterPAM:              {Level: LevelConditional, When: "the action is pam.replay and the outcome is success (v0.32.0: required; on a failure written when known)", Check: CondPAMReplayPerson, OnlyWhen: CondPAMReplayAnswered, Format: "printable_text"},
 			WriterIdentityProvider: {Level: LevelOptional, OnlyWhen: CondIDPAccount, Format: "printable_text"},
@@ -4154,11 +4402,11 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The identity provider's unchanging identifier of the person the membership action was done to (membership.join, membership.leave): an opaque string the provider assigned and never reuses, as the writer read it from the provider, never derived from a name or an address. Required for the action writer, except on a refusal made before the person is known (krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required, origin_not_allowed or group_protected), where it is optional and written when known. Optional for the controller writer: on membership.leave the writer marks the gap with affected_user_uid when it does not know the id; on membership.join it does not (the controller records the creation of the object, and the person is looked up later), so the id stays optional and unmarked there. krateo.audit.affected_user.uid is optional on user.delete (v0.35.0). krateo.audit.affected_user.name stays optional beside it. On user.deactivate and user.reactivate (v0.37.0) it is required of the action writer in the same way, except on a refusal made before the person was looked up, where it is optional and always a UUID; with krateo.audit.denial_reason state_conflict or protection_unknown it may be absent when the account is gone or could not be read, and the record is then marked affected_user_uid. On user.read (v0.37.0) it is optional, never marked, and always a UUID; a refused read of the list of people has none. Only on membership.join, membership.leave, user.deactivate, user.reactivate and user.read for the action writer, and only where the condition affected_uid_allowed holds for the controller writer. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, the id of the account that exists, optional because an account may have none; never derived from what was typed; forbidden with any other reason. Identity data: kept out of spans and ordinary logs. The identity_provider writer (v0.27.0): the provider's id of the account an account action (idp.account.*) was about, also when it is the actor's own, required when the action succeeded. A failure may have no account (a reset asked for with a name nobody has: no id, and never what was typed). Forbidden on idp.signin, idp.signout and idp.admin.*.",
+		Description:    "The identity provider's unchanging identifier of the person the membership action was done to (membership.join, membership.leave): an opaque string the provider assigned and never reuses, as the writer read it from the provider, never derived from a name or an address. Required for the action writer, except on a refusal made before the person is known (krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required, origin_not_allowed or group_protected), where it is optional and written when known. Optional for the controller writer: on membership.leave the writer marks the gap with affected_user_uid when it does not know the id; on membership.join it does not (the controller records the creation of the object, and the person is looked up later), so the id stays optional and unmarked there. krateo.audit.affected_user.uid is optional on user.delete (v0.35.0), and on deactivate.user, reactivate.user, session.logout, revoke.client_grant, accountinvitation.retention_delete and userlifecycle.retention_delete (v0.38.0): there it is the id the writer noted from its own lookup, always a UUID, and absent while none is noted, so on a refusal made before the lookup too. Nothing marks that. krateo.audit.affected_user.name stays optional beside it. On user.deactivate and user.reactivate (v0.37.0), and on user.deletion_request and user.deletion_withdraw (v0.38.0), it is required of the action writer in the same way, except on a refusal made before the person was looked up, where it is optional and always a UUID; with krateo.audit.denial_reason state_conflict or protection_unknown it may be absent when the account is gone or could not be read, and the record is then marked affected_user_uid. On user.read (v0.37.0) it is optional, never marked, and always a UUID; a refused read of the list of people has none. Only on membership.join, membership.leave, user.deactivate, user.reactivate, user.deletion_request, user.deletion_withdraw and user.read for the action writer, and only where the condition affected_uid_allowed holds for the controller writer. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, the id of the account that exists, optional because an account may have none; never derived from what was typed; forbidden with any other reason. Identity data: kept out of spans and ordinary logs. The identity_provider writer (v0.27.0): the provider's id of the account an account action (idp.account.*) was about, also when it is the actor's own, required when the action succeeded. A failure may have no account (a reset asked for with a name nobody has: no id, and never what was typed). Forbidden on idp.signin, idp.signout and idp.admin.*.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional, OnlyWhen: CondAccountNamed},
 			WriterGateway:          {Level: LevelNotApplicable},
-			WriterAction:           {Level: LevelConditional, When: "the action is membership.join, membership.leave, user.deactivate or user.reactivate and the person is known", Check: CondAffectedUIDExpected, Markable: true, MarkableWhen: CondUserAccessUIDUnknown, OnlyWhen: CondAffectedUIDAction},
+			WriterAction:           {Level: LevelConditional, When: "the action is membership.join, membership.leave, user.deactivate, user.reactivate, user.deletion_request or user.deletion_withdraw and the person is known", Check: CondAffectedUIDExpected, Markable: true, MarkableWhen: CondUserAccessUIDUnknown, OnlyWhen: CondAffectedUIDAction},
 			WriterController:       {Level: LevelOptional, OnlyWhen: CondAffectedUIDAllowed},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelConditional, When: "an account action that succeeded: whose account it is, also when it is the actor's own", Check: CondIDPAccountSucceeded, OnlyWhen: CondIDPAccount},
@@ -4212,9 +4460,9 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The verified identity's claim, as authn compares it in its name guard: exactly storage.EncodeClaim(strategy, subject.Issuer, subject.ID), the JSON array [strategy, issuer, subject], built after the identity provider or the apiserver verified the identity, never from request input. It is byte for byte the value an administrator writes to the authn.krateo.io/claim annotation to give that identity its name, so the record and the annotation are one string. Never on a public actor's record.",
+		Description:    "The verified identity's claim, as authn compares it in its name guard: exactly storage.EncodeClaim(strategy, subject.Issuer, subject.ID), the JSON array [strategy, issuer, subject], built after the identity provider or the apiserver verified the identity, never from request input. It is byte for byte the value an administrator writes to the authn.krateo.io/claim annotation to give that identity its name, so the record and the annotation are one string. Never on a public actor's record, and never on authn.username.retire (v0.38.0).",
 		Writers: map[Writer]Requirement{
-			WriterRequest:          {Level: LevelConditional, When: "the writer verified the identity of a sign-in (a login, the ServiceAccount login, OIDC step-up), whatever the outcome"},
+			WriterRequest:          {Level: LevelConditional, When: "the writer verified the identity of a sign-in (a login, the ServiceAccount login, OIDC step-up), whatever the outcome", NotWhen: CondUsernameRetire},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
@@ -4270,7 +4518,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "true when the action succeeded and nothing was written: the same account reserves a name it already holds, or there was nothing to release. From v0.29.0 also: there was nothing blocked to unblock (authn.session.unblock), and (v0.31.0) nothing of the sign-in was left to remove (authn.logout). An explicit statement, because a missing status code or object uid would read as a gap. Only the value true, only on authn.username.reserve, authn.username.release and authn.session.unblock and authn.logout with the outcome success. With it krateo.audit.object_ref.uid and http.response.status_code are refused; without it, on a success, both are expected as on any write. The verb and the method say what would have been written.",
+		Description:    "true when the action succeeded and nothing was written: the same account reserves a name it already holds, or there was nothing to release. From v0.29.0 also: there was nothing blocked to unblock (authn.session.unblock), and (v0.31.0) nothing of the sign-in was left to remove (authn.logout), and (v0.38.0) the username already belonged to the account it was to be moved to (authn.username.move, never on its dry run), and (v0.38.0) the username was already retired (authn.username.retire). An explicit statement, because a missing status code or object uid would read as a gap. Only the value true, only on authn.username.reserve, authn.username.release and authn.session.unblock, authn.logout, authn.username.move and authn.username.retire with the outcome success. With it krateo.audit.object_ref.uid and http.response.status_code are refused; without it, on a success, both are expected as on any write. The verb and the method say what would have been written.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -4299,9 +4547,96 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "On authn.username.lookup (v0.31.0), allowed with the outcome success only when krateo.audit.lookup.names_found is at least 1, as authn holds it. On authn.session.end and authn.session.unblock: the claim of the identity whose sign-in was ended or unblocked, in the form of krateo.audit.identity.claim: authn's storage.EncodeClaim(strategy, issuer, subject), as authn holds it on the credential it removed, never from what the caller typed. Required on authn.session.end with the outcome success when krateo.audit.session.credentials_removed is at least 1: credentials of an identity were removed, so the record says which. When those credentials hold no claim (they are older than the claim), or a malformed one, the key is omitted and the record is marked affected_user_claim, never filled from what the caller typed. Optional otherwise, also on authn.session.unblock. Refused on any other action.",
+		Description:    "On authn.username.lookup (v0.31.0), allowed with the outcome success only when krateo.audit.lookup.names_found is at least 1, as authn holds it. On authn.session.end and authn.session.unblock: the claim of the identity whose sign-in was ended or unblocked, in the form of krateo.audit.identity.claim: authn's storage.EncodeClaim(strategy, issuer, subject), as authn holds it on the credential it removed, never from what the caller typed. Required on authn.session.end with the outcome success when krateo.audit.session.credentials_removed is at least 1: credentials of an identity were removed, so the record says which. When those credentials hold no claim (they are older than the claim), or a malformed one, the key is omitted and the record is marked affected_user_claim, never filled from what the caller typed. Optional otherwise, also on authn.session.unblock. On authn.username.move (v0.38.0) it is the account the username belonged to before, as authn held it on the credential: required with the outcome success, or marked affected_user_claim when the credential held none; on a denied or failed record written only when authn holds one, never from what the caller typed. On authn.username.retire (v0.38.0) it is the account authn read as the username's, never the one the caller named: required when the username was retired by this call, unless krateo.audit.affected_user.no_claim says that none is known, or marked affected_user_claim; optional on a failure and on a refusal with retire_not_blocked, retire_not_ended or retire_claimant_mismatch; refused with any other reason and with krateo.audit.no_change, where authn has read none. Refused on any other action.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end, the outcome is success and credentials_removed is at least 1", Check: CondSessionClaimRequired, Markable: true},
+			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end, the outcome is success and credentials_removed is at least 1, or the action is authn.username.move and the outcome is success, or the action is authn.username.retire, the outcome is success, and no_change and affected_user.no_claim are absent", Check: CondAffectedClaimRequired, Markable: true},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyAffectedUserNoClaim,
+		Type:           TypeBool,
+		Semconv:        "none",
+		Values:         []string{"true"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondNoClaimAllowed,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "true says that authn looked, and that no account is known for the username it retired (authn.username.retire, v0.38.0). Only the value true, only with the outcome success and no krateo.audit.no_change, and only where no credential was removed and neither krateo.audit.affected_user.claim nor the marker affected_user_claim (krateo.audit.incomplete) is on the record: a username retired now has exactly one of the three. Left out on every other record; absent never means that an account is known.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelConditional, When: "no account is known for the username that is retired"},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyMovedToClaim,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "identity_claim",
+		Marker:         "",
+		Identity:       true,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondUsernameMove,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "The account a username is moved to (authn.username.move), in the form of krateo.audit.identity.claim: authn's [\"<strategy>\",\"<issuer>\",\"<subject>\"]. It is what the caller asked for, the administrator: authn has not verified that it is the same person. With move_not_allowed the caller is no administrator; with move_to_not_configured it is left empty. The account the username belonged to before is krateo.audit.affected_user.claim. Required with the outcome success. On a denied or failed record optional: written only when it is well formed and its issuer is configured. Refused on any other action. Never on an ordinary log line, as any identity key.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelConditional, When: "the action is authn.username.move and the outcome is success", Check: CondUsernameMoveSucceeded},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyMoveReason,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondUsernameMove,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "Why a username is moved (authn.username.move), chosen by the administrator from a closed list, never free text. account_recreated: the person's account was created again at the same provider. provider_changed: the person signs in through another provider now. other: neither; the administrator's own ticket (krateo.audit.asserted.reference) may say more. Required with the outcome success, written when known otherwise. Refused on any other action.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelConditional, When: "the action is authn.username.move and the outcome is success", Check: CondUsernameMoveSucceeded, Values: []string{"account_recreated", "provider_changed", "other"}},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
@@ -4357,9 +4692,9 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "How many credentials the ending removed: 0 or more (0 when the sign-in had already been ended, a repeat). Required on authn.session.end and authn.logout (v0.31.0) with the outcome success; allowed on both with the outcome failure, where it says how many went before the failure (a partial removal); refused anywhere else.",
+		Description:    "How many credentials the ending removed: 0 or more (0 when the sign-in had already been ended, a repeat). Required on authn.session.end and authn.logout (v0.31.0), authn.username.move and authn.username.retire (v0.38.0; there the credential Secrets that were removed) with the outcome success; allowed on them with the outcome failure, where it says how many went before the failure (a partial removal); refused anywhere else, and on a dry run of authn.username.move.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end or authn.logout and the outcome is success", Check: CondSessionRemovalSucceeded},
+			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end, authn.logout, authn.username.retire or authn.username.move (not a dry run) and the outcome is success", Check: CondSessionRemovalSucceeded},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
@@ -4386,7 +4721,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "How many credentials the ending could not remove: 1 or more. Only on authn.session.end or authn.logout (v0.31.0) with the outcome failure, optional, written when authn knows.",
+		Description:    "How many credentials the ending could not remove: 1 or more. Only on authn.session.end, authn.logout (v0.31.0), authn.username.move or authn.username.retire (v0.38.0; there the username is retired already) with the outcome failure, optional, written when authn knows; never on a dry run of authn.username.move.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -4437,14 +4772,14 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondSessionAction,
+		OnlyWhen:       CondAssertedCauseAllowed,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The API group of the object the caller says caused the call. Omitted for the core group. The caller's statement, as authn received it on authn.session.end and authn.session.unblock: not verified, never an identity, never read as krateo.audit.cause_ref.api_group (a controller's own, which sets the retention class). Optional.",
+		Description:    "The API group of the object the caller says caused the call. Omitted for the core group. The caller's statement, as authn received it on authn.session.end, authn.session.unblock and (v0.38.0) authn.username.retire: not verified, never an identity, never read as krateo.audit.cause_ref.api_group (a controller's own, which sets the retention class). Optional.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -4466,14 +4801,14 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondSessionAction,
+		OnlyWhen:       CondAssertedCauseAllowed,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The API version of the object the caller says caused the call. The caller's statement, as authn received it on authn.session.end and authn.session.unblock: not verified, never an identity, never read as krateo.audit.cause_ref.api_version (a controller's own, which sets the retention class). Optional.",
+		Description:    "The API version of the object the caller says caused the call. The caller's statement, as authn received it on authn.session.end, authn.session.unblock and (v0.38.0) authn.username.retire: not verified, never an identity, never read as krateo.audit.cause_ref.api_version (a controller's own, which sets the retention class). Optional.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -4495,14 +4830,14 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondSessionAction,
+		OnlyWhen:       CondAssertedCauseAllowed,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The resource, the plural, of the object the caller says caused the call. The caller's statement, as authn received it on authn.session.end and authn.session.unblock: not verified, never an identity, never read as krateo.audit.cause_ref.resource (a controller's own, which sets the retention class). Optional.",
+		Description:    "The resource, the plural, of the object the caller says caused the call. The caller's statement, as authn received it on authn.session.end, authn.session.unblock and (v0.38.0) authn.username.retire: not verified, never an identity, never read as krateo.audit.cause_ref.resource (a controller's own, which sets the retention class). Optional.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -4524,14 +4859,14 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondSessionAction,
+		OnlyWhen:       CondAssertedCauseAllowed,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The namespace of the object the caller says caused the call. The caller's statement, as authn received it on authn.session.end and authn.session.unblock: not verified, never an identity, never read as krateo.audit.cause_ref.namespace (a controller's own, which sets the retention class). Optional.",
+		Description:    "The namespace of the object the caller says caused the call. The caller's statement, as authn received it on authn.session.end, authn.session.unblock and (v0.38.0) authn.username.retire: not verified, never an identity, never read as krateo.audit.cause_ref.namespace (a controller's own, which sets the retention class). Optional.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -4553,14 +4888,14 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondSessionAction,
+		OnlyWhen:       CondAssertedCauseAllowed,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The name of the object the caller says caused the call. The caller's statement, as authn received it on authn.session.end and authn.session.unblock: not verified, never an identity, never read as krateo.audit.cause_ref.name (a controller's own, which sets the retention class). Optional.",
+		Description:    "The name of the object the caller says caused the call. The caller's statement, as authn received it on authn.session.end, authn.session.unblock and (v0.38.0) authn.username.retire: not verified, never an identity, never read as krateo.audit.cause_ref.name (a controller's own, which sets the retention class). Optional.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -4582,14 +4917,14 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondSessionAction,
+		OnlyWhen:       CondAssertedCauseAllowed,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The uid of the object the caller says caused the call. The caller's statement, as authn received it on authn.session.end and authn.session.unblock: not verified, never an identity, never read as krateo.audit.cause_ref.uid (a controller's own, which sets the retention class). Optional.",
+		Description:    "The uid of the object the caller says caused the call. The caller's statement, as authn received it on authn.session.end, authn.session.unblock and (v0.38.0) authn.username.retire: not verified, never an identity, never read as krateo.audit.cause_ref.uid (a controller's own, which sets the retention class). Optional.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -4611,14 +4946,43 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondSessionAction,
+		OnlyWhen:       CondAssertedCauseAllowed,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The generation of the object the caller says caused the call. The caller's statement, as authn received it on authn.session.end and authn.session.unblock: not verified, never an identity, never read as krateo.audit.cause_ref.generation (a controller's own, which sets the retention class). Optional.",
+		Description:    "The generation of the object the caller says caused the call. The caller's statement, as authn received it on authn.session.end, authn.session.unblock and (v0.38.0) authn.username.retire: not verified, never an identity, never read as krateo.audit.cause_ref.generation (a controller's own, which sets the retention class). Optional.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelOptional},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyAssertedReference,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "reference_number",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       true,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondUsernameMove,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "The number of the ticket or change the administrator gave for a move of a username (authn.username.move), in the installation's own system. The caller's statement: not verified, never an identity, never free text. Optional, and never marked: authn leaves out a value that does not fit.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -4756,16 +5120,16 @@ var schemaKeys = []KeySpec{
 		ReplacedBy:     "",
 		DualWrite:      false,
 		NoDualWrite:    nil,
-		OnlyWhen:       CondWrite,
+		OnlyWhen:       CondDryRunStated,
 		NotWhen:        "",
 		CredentialFree: false,
 		Min:            nil,
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "true when the write was validated and not persisted (Kubernetes dryRun=All, or an endpoint's own dry run), false for a write meant to persist. On every write record of a writer that serves requests or performs actions; never on a read. Readers use this key, not a suffix on krateo.action. The request writer, when the request does not say whether it was a dry run (v0.34.0), omits the key and marks dry_run in krateo.audit.incomplete: the answer is not known, and a record that carries the mark is read as one that may have been a dry run.",
+		Description:    "true when the write was validated and not persisted (Kubernetes dryRun=All, or an endpoint's own dry run), false for a write meant to persist. On every write record of a writer that serves requests or performs actions; never on a read. On every record of authn.username.move (v0.38.0), refused and failed ones included: a dry run that passed every check has the outcome success and the value true, one that was refused has the refusal's own reason and the value true. Readers use this key, not a suffix on krateo.action. The request writer, when the request does not say whether it was a dry run (v0.34.0), omits the key and marks dry_run in krateo.audit.incomplete: the answer is not known, and a record that carries the mark is read as one that may have been a dry run.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:          {Level: LevelConditional, When: "the record is a write", Check: CondWrite, Markable: true},
+			WriterRequest:          {Level: LevelConditional, When: "the record is a write, or the action is authn.username.move", Check: CondDryRunStated, Markable: true},
 			WriterGateway:          {Level: LevelNotEstablished},
 			WriterAction:           {Level: LevelConditional, When: "the record is a write", Check: CondWrite},
 			WriterController:       {Level: LevelNotApplicable},
@@ -4823,9 +5187,9 @@ var schemaKeys = []KeySpec{
 		EmptyList:      false,
 		Description:    "Why the writer itself refused, on a denied record only: one of the closed values its writer class declares, never free text. The caller's answer can stay opaque while the audit reader gets the reason. Optional: a denied record without it conforms. A writer class with no declared value cannot write it. account_disabled means the account is disabled at the identity source; account_blocked (v0.29.0) means the person is blocked on this installation by authn.session.end, which is another thing. session_ended (v0.29.0): a token or a sign-in under way was refused because the person's sign-in had been ended. session_end_not_allowed (v0.29.0): the caller of authn.session.end or authn.session.unblock may not do it. endpoint_not_allowed (v0.29.0, the controller writer): the target host is not on the list of permitted endpoints, so nothing was sent.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:          {Level: LevelOptional, NotWhen: CondBoundReasonOffAction, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", "grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch", "bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused", "sign_in_method_not_allowed", "reserved_group", "username_reserve_not_allowed", "name_in_use", "session_end_not_allowed", "session_ended", "account_blocked", "username_lookup_not_allowed"}},
+			WriterRequest:          {Level: LevelOptional, NotWhen: CondBoundReasonOffAction, Values: []string{"name_reserved", "name_claimed", "name_held_legacy", "name_provisioned", "name_bound", "system_group", "group_not_allowed", "delegation_not_allowed", "delegation_too_deep", "platform_group", "name_missing", "subject_token_expired", "subject_token_invalid", "stepup_not_enabled", "insufficient_assurance", "stale_authentication", "no_mapping", "ambiguous_mapping", "not_a_service_account", "username_check_not_allowed", "invalid_request", "name_not_issued", "destination_refused", "per_user_credential_ref", "endpoint_ref_malformed", "internal_identity_context", "write_refused", "dry_run_not_executed", "dependency_failed", "uaf_on_write_verb", "invalid_path", "template_error", "session_credential_missing", "step_up_required", "rbac_not_allowed", "subject_not_signed_in", "audience_not_allowed", "subject_not_a_person", "audience_mismatch", "namespace_not_allowed", "namespace_unavailable", "ttl_exceeds_policy", "grant_not_found", "grant_expired", "grant_revoked", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_grant_mismatch", "bad_credentials", "unknown_account", "ambiguous_account", "code_rejected", "id_token_rejected", "account_disabled", "policy_refused", "sign_in_method_not_allowed", "reserved_group", "username_reserve_not_allowed", "name_in_use", "session_end_not_allowed", "session_ended", "account_blocked", "username_lookup_not_allowed", "move_not_allowed", "move_own_account", "move_user_blocked", "move_from_mismatch", "move_to_has_name", "move_to_not_configured", "move_lookup_incomplete", "move_not_a_person", "move_not_held", "retire_not_allowed", "retire_not_a_person", "retire_not_blocked", "retire_not_ended", "retire_claimant_mismatch", "retire_identity_unknown"}},
 			WriterGateway:          {Level: LevelNotApplicable},
-			WriterAction:           {Level: LevelConditional, When: "the action is user.deactivate, user.reactivate or user.read and the outcome is denied (v0.37.0: required); otherwise optional", Check: CondAccessRefused, NotWhen: CondUserAccessReasonMismatch, Values: []string{"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed", "own_access", "last_administrator", "account_protected", "protection_unknown", "state_conflict", "subject_not_a_person"}},
+			WriterAction:           {Level: LevelConditional, When: "the action is user.deactivate, user.reactivate, user.deletion_request, user.deletion_withdraw or user.read and the outcome is denied (v0.37.0: required); otherwise optional", Check: CondAccessRefused, NotWhen: CondUserAccessReasonMismatch, Values: []string{"group_protected", "group_declared", "group_in_use", "group_too_large", "group_changed", "group_names_not_full", "not_administrator", "human_required", "step_up_required", "origin_not_allowed", "own_access", "last_administrator", "account_protected", "protection_unknown", "state_conflict", "subject_not_a_person"}},
 			WriterController:       {Level: LevelOptional, Values: []string{"kept_resource_policy", "kept_existing_value", "endpoint_not_allowed"}},
 			WriterPAM:              {Level: LevelConditional, When: "the record is denied", Check: CondDenied, NotWhen: CondPAMReasonContradictsPath, ActionValues: map[string][]string{"pam.replay": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "replay_not_allowed", "replay_own_session"}, "pam.replay.list": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "replay_not_allowed"}, "pam.request": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}, "pam.stream": {"audience_mismatch", "audience_missing", "subject_invalid", "grant_claim_invalid", "grant_not_active", "grant_not_approved", "requester_mismatch", "credential_invalid", "credential_mismatch", "credential_grant_mismatch", "delegation_refused", "path_not_canonical", "protocol_not_allowed", "subresource_not_allowed", "upgrade_not_allowed"}}},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
@@ -4995,7 +5359,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The ways a person proved who they are at this sign-in: a list of password, otp, security_key, external_idp and external_second_factor, each at most once (a repeated value is reported duplicate). Optional: absent means not stated, which is no gap and has no marker. It is never derived from the assurance level. password: the account's password was checked. otp: a one-time code was checked. security_key: a WebAuthn credential was used, whatever it is, a hardware key, one on the device or one synchronised in software; the value says nothing about hardware. external_idp: the person signed in through the customer's own identity system; it says nothing about a factor. external_second_factor: that system also confirmed a second factor and our identity provider vouches for it; which one is not known. external_idp and external_second_factor may stand together, and each together with otp or security_key. A proven second factor is otp, security_key or external_second_factor; external_idp or password alone is not one. Allowed on authn.login.* and authn.stepup.oidc, on a success and on a refusal whose caller is known (including sign_in_method_not_allowed, which carries password); forbidden while the caller is unknown and on a summary of repeated attempts. A service account's login leaves it out: the action says it already. From v0.27.0 the identity_provider writer may write it on idp.signin only (the provider's own record of how the person signed in, as the reader formed it from the event). From v0.33.0 the request writer also writes it on call, call.dryRun, restaction and restaction.dryRun (a person's token), never on a delegated token (no methods, no time, no step-up, no marker: the delegation has its own keys). A claim that is missing is no gap and has no marker. A claim that is unreadable (a wrong type, an empty list, an empty or non-text element) or has a repeated or unknown value leaves the key out and names the marker authentication_methods, never the known rest of it. A proven second factor is otp, security_key or external_second_factor, and only this key proves one: absent never means no second factor.",
+		Description:    "The ways a person proved who they are at this sign-in: a list of password, otp, security_key, external_idp and external_second_factor, each at most once (a repeated value is reported duplicate). Optional: absent means not stated, which is no gap and has no marker. It is never derived from the assurance level. password: the account's password was checked. otp: a one-time code was checked. security_key: a WebAuthn credential was used, whatever it is, a hardware key, one on the device or one synchronised in software; the value says nothing about hardware. external_idp: the person signed in through the customer's own identity system; it says nothing about a factor. external_second_factor: that system also confirmed a second factor and our identity provider vouches for it; which one is not known. external_idp and external_second_factor may stand together, and each together with otp or security_key. A proven second factor is otp, security_key or external_second_factor; external_idp or password alone is not one. Allowed on authn.login.* and authn.stepup.oidc, on a success and on a refusal whose caller is known (including sign_in_method_not_allowed, which carries password); forbidden while the caller is unknown and on a summary of repeated attempts. A service account's login leaves it out: the action says it already. From v0.38.0 also on authn.username.move, as on the calls below. From v0.27.0 the identity_provider writer may write it on idp.signin only (the provider's own record of how the person signed in, as the reader formed it from the event). From v0.33.0 the request writer also writes it on call, call.dryRun, restaction and restaction.dryRun (a person's token), never on a delegated token (no methods, no time, no step-up, no marker: the delegation has its own keys). A claim that is missing is no gap and has no marker. A claim that is unreadable (a wrong type, an empty list, an empty or non-text element) or has a repeated or unknown value leaves the key out and names the marker authentication_methods, never the known rest of it. A proven second factor is otp, security_key or external_second_factor, and only this key proves one: absent never means no second factor.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional, OnlyWhen: CondMethodsAllowed, NotWhen: CondDelegated, Format: "authentication_method"},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -5169,9 +5533,9 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "Why the change did not complete: one of a closed list, never free text and never a message of the authority. \"Vendor\" means every outside system, a CRM included. delegated_refused: the component the change was delegated to refused it (a 4xx other than 429). delegated_failed: that component accepted it and failed (a 5xx, or an answer that cannot be used). vendor_refused: the vendor's own service refused it (a 4xx other than 429). vendor_failed: the vendor's service accepted it and failed (a 5xx, or an answer that cannot be used). rate_limited: refused for now, try later (429). transport: the connection never came about, so nothing happened. no_answer: the request was sent and no answer came, so the change may or may not have happened. validation: the request could not be formed (missing or invalid input); no rule forbade it and nothing was sent. A rule of ours that forbids it, with nothing sent, is no error.type: the record is denied and says why in krateo.audit.denial_reason. _OTHER: any other cause. Optional, and only on a record whose krateo.audit.outcome is failure or unknown: with success or denied (denied is the writer's own refusal, krateo.audit.denial_reason says why) the key is unexpected, and Emit never writes it there. The controller and the action writer have the whole list; for the action writer unknown is an outcome of a result record only, as always. The pam writer (the privileged-access proxy) has transport and no_answer only, only with outcome failure, and only on the record of a request (record phase request), never on the open or close record of a stream. Emit leaves out a value that is not on the writer's list, and the record then conforms without it. The record's outcome unknown goes with no_answer, but the schema does not force the pair.",
+		Description:    "Why the change did not complete: one of a closed list, never free text and never a message of the authority. \"Vendor\" means every outside system, a CRM included. delegated_refused: the component the change was delegated to refused it (a 4xx other than 429). delegated_failed: that component accepted it and failed (a 5xx, or an answer that cannot be used). vendor_refused: the vendor's own service refused it (a 4xx other than 429). vendor_failed: the vendor's service accepted it and failed (a 5xx, or an answer that cannot be used). rate_limited: refused for now, try later (429). transport: the connection never came about, so nothing happened. no_answer: the request was sent and no answer came, so the change may or may not have happened. validation: the request could not be formed (missing or invalid input); no rule forbade it and nothing was sent. A rule of ours that forbids it, with nothing sent, is no error.type: the record is denied and says why in krateo.audit.denial_reason. _OTHER: any other cause. Optional, and only on a record whose krateo.audit.outcome is failure or unknown: with success or denied (denied is the writer's own refusal, krateo.audit.denial_reason says why) the key is unexpected, and Emit never writes it there. The controller and the action writer have the whole list; for the action writer unknown is an outcome of a result record only, as always. The pam writer (the privileged-access proxy) has transport and no_answer only, only with outcome failure, and only on the record of a request (record phase request), never on the open or close record of a stream. The request writer (v0.38.0) has signer_timeout only, which no other writer has: the certificate request was accepted, and the cluster's signer issued no certificate in time. Only with outcome failure, and only on the actions that ask the cluster for a certificate (audit.SignerTimeoutActions). Emit leaves out a value that is not on the writer's list, and the record then conforms without it. The record's outcome unknown goes with no_answer, but the schema does not force the pair.",
 		Writers: map[Writer]Requirement{
-			WriterRequest:          {Level: LevelNotApplicable},
+			WriterRequest:          {Level: LevelOptional, OnlyWhen: CondSignerTimeoutAllowed, Values: []string{"signer_timeout"}},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelOptional, Values: []string{"delegated_refused", "delegated_failed", "vendor_refused", "vendor_failed", "rate_limited", "transport", "no_answer", "validation", "_OTHER"}},
 			WriterController:       {Level: LevelConditional, When: "optional; required on membership.request and membership.withdraw with outcome failure or unknown (v0.34.0)", Check: CondMembershipObjectFailed, Values: []string{"delegated_refused", "delegated_failed", "vendor_refused", "vendor_failed", "rate_limited", "transport", "no_answer", "validation", "_OTHER"}},
@@ -7344,7 +7708,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       200,
 		EmptyList:      true,
-		Description:    "On a write to a role or a cluster role: the permissions the role has now and did not have, as a difference and never the rules before and after. One entry each, `<verb> <group>/<resource>[/<subresource>]` (the core group is an empty group before the slash), `<verb> url:<path>` for a non-resource path, with the suffix ` (N named)` when the permission is limited to N named objects (the names are never recorded); `*` stays `*`, never expanded (format access_permission). Rules are compared as a set; a permission covered by a wildcard is not worked out, so `*` and `get secrets` stay two entries. Sorted, each at most once, the entries with a `*` first, at most 200; krateo.audit.access.rules_added_count is the real number. A new role has all its permissions here. Only labels changed: an empty list. No copy to compare with: absent, with the marker access_rules_added, never \"nothing changed\". A role that grants at most 10000 single permissions on either side is compared; above that both lists are absent and marked and no count is written.",
+		Description:    "On a write to a role or a cluster role: the permissions the role has now and did not have, as a difference and never the rules before and after. One entry each, `<verb> <group>/<resource>[/<subresource>]` (the core group is an empty group before the slash), `<verb> url:<path>` for a non-resource path, with the suffix ` (N named)` when the permission is limited to N named objects (the names are never recorded); `*` stays `*`, never expanded (format access_permission). Rules are compared as a set; a permission covered by a wildcard is not worked out, so `*` and `get secrets` stay two entries. Sorted, each at most once, the entries with a `*` first, at most 200; krateo.audit.access.rules_added_count is the real number. A new role has all its permissions here. Only labels changed: an empty list. No copy to compare with: absent, with the marker access_rules_added, never \"nothing changed\". A role that grants at most 10000 single permissions on either side is compared; above that both lists are absent and marked and no count is written. A second limit stands beside it (v0.38.0): 100,000 object names on either side, a name counted once for each permission limited to it; above it the same holds.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelConditional, When: "a role or cluster role is written (required, or marked access_rules_added)", Check: CondAccessRulesExpected, Markable: true, Format: "access_permission"},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -7373,7 +7737,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       200,
 		EmptyList:      true,
-		Description:    "The permissions the role no longer has, in the form of krateo.audit.access.rules_added. A deleted role has all its permissions here; a created role has an empty list. A permission limited to named objects that becomes unrestricted is `x` in rules_added and `x (N named)` here. Absent, with the marker access_rules_removed, when there is no copy to compare with.",
+		Description:    "The permissions the role no longer has, in the form of krateo.audit.access.rules_added. A deleted role has all its permissions here; a created role has an empty list. A permission limited to named objects that becomes unrestricted is `x` in rules_added and `x (N named)` here. Absent, with the marker access_rules_removed, when there is no copy to compare with, and above either limit of krateo.audit.access.rules_added.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelConditional, When: "a role or cluster role is written (required, or marked access_rules_removed)", Check: CondAccessRulesExpected, Markable: true, Format: "access_permission"},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -7518,7 +7882,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The identity provider's time of the person's last authentication, not the moment a factor was entered, as RFC 3339. Written on the calls of a person that carry krateo.audit.authentication.methods's conditions (call and restaction, dry runs included, and the sign-ins); never on a delegated token. Absent never means no second factor: only krateo.audit.authentication.methods proves one.",
+		Description:    "The identity provider's time of the person's last authentication, not the moment a factor was entered, as RFC 3339. Written on the calls of a person that carry krateo.audit.authentication.methods's conditions (call and restaction, dry runs included, the sign-ins and, from v0.38.0, authn.username.move); never on a delegated token. Absent never means no second factor: only krateo.audit.authentication.methods proves one.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional, OnlyWhen: CondMethodsAllowed, NotWhen: CondDelegated},
 			WriterGateway:          {Level: LevelNotApplicable},
@@ -8272,11 +8636,11 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "Which record of a request this is: request, the one record of a request that is not a stream; open, the first record of a watch or a stream, written when it starts; close, the last, written when it ends. The closed set is per krateo.action: pam.request writes request, pam.stream writes open or close, pam.replay and pam.replay.list (v0.32.0) write request. A value the record's action does not declare is reported as bad-enum, and any other action as not-for-action, which is also how Check refuses an action pam does not declare. pam's (v0.19.0). From v0.25.0 the action and controller writers carry the two phases of a change: intent, written before the change is made and with no krateo.audit.outcome, and result, written after it, with the outcome (success, failure, denied, or unknown when the call was sent and no answer came). The two share krateo.audit.request_id. A refusal made before anything was done is one record: result, outcome denied, no intent. The action writer's group actions (group.create, group.describe, group.delete, membership.join, membership.leave) and, from v0.37.0, user.deactivate, user.reactivate and user.read must carry a phase. The controller writer's phase is optional on any action, so a record without one stays valid: a controller that writes the two phases (its retention deletes included) writes both.",
+		Description:    "Which record of a request this is: request, the one record of a request that is not a stream; open, the first record of a watch or a stream, written when it starts; close, the last, written when it ends. The closed set is per krateo.action: pam.request writes request, pam.stream writes open or close, pam.replay and pam.replay.list (v0.32.0) write request. A value the record's action does not declare is reported as bad-enum, and any other action as not-for-action, which is also how Check refuses an action pam does not declare. pam's (v0.19.0). From v0.25.0 the action and controller writers carry the two phases of a change: intent, written before the change is made and with no krateo.audit.outcome, and result, written after it, with the outcome (success, failure, denied, or unknown when the call was sent and no answer came). The two share krateo.audit.request_id. A refusal made before anything was done is one record: result, outcome denied, no intent. The action writer's group actions (group.create, group.describe, group.delete, membership.join, membership.leave) and, from v0.37.0, user.deactivate, user.reactivate and user.read, and, from v0.38.0, user.deletion_request and user.deletion_withdraw must carry a phase. The controller writer's phase is optional on any action, so a record without one stays valid: a controller that writes the two phases (its retention deletes included) writes both.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
-			WriterAction:           {Level: LevelConditional, When: "the action is one of the group actions, user.deactivate, user.reactivate or user.read", Check: CondPhaseAction, ActionValues: map[string][]string{"group.create": {"intent", "result"}, "group.delete": {"intent", "result"}, "group.describe": {"intent", "result"}, "group.read": {"result"}, "membership.join": {"intent", "result"}, "membership.leave": {"intent", "result"}, "user.deactivate": {"intent", "result"}, "user.reactivate": {"intent", "result"}, "user.read": {"result"}}},
+			WriterAction:           {Level: LevelConditional, When: "the action is one of the group actions, user.deactivate, user.reactivate, user.deletion_request, user.deletion_withdraw or user.read", Check: CondPhaseAction, ActionValues: map[string][]string{"group.create": {"intent", "result"}, "group.delete": {"intent", "result"}, "group.describe": {"intent", "result"}, "group.read": {"result"}, "membership.join": {"intent", "result"}, "membership.leave": {"intent", "result"}, "user.deactivate": {"intent", "result"}, "user.deletion_request": {"intent", "result"}, "user.deletion_withdraw": {"intent", "result"}, "user.reactivate": {"intent", "result"}, "user.read": {"result"}}},
 			WriterController:       {Level: LevelConditional, When: "required on a grant step (v0.32.0), which writes result only; optional on any other action", Check: CondGrantStep, NotWhen: CondGrantPhaseMismatch, Values: []string{"intent", "result"}},
 			WriterPAM:              {Level: LevelRequired, NotWhen: CondPAMDeniedClose, ActionValues: map[string][]string{"pam.replay": {"request"}, "pam.replay.list": {"request"}, "pam.request": {"request"}, "pam.stream": {"open", "close"}}},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
@@ -9084,12 +9448,12 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The realm or directory of the identity provider the event belongs to, 1 to 128 printable characters and no ? (format realm_name). identity_provider's (v0.27.0), and the action writer's on audit.compare (v0.30.0), where it names the realm compared and is required.",
+		Description:    "The realm or directory of the identity provider the event belongs to, 1 to 128 printable characters and no ? (format realm_name). identity_provider's (v0.27.0), and the action writer's on audit.compare (v0.30.0), where it names the realm compared and is required. Where the condition account_realm_action holds (v0.38.0) it is optional for the action writer and the controller writer, and never marked: the realm the account id belongs to, as configured.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
-			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare", Check: CondCompareAction, OnlyWhen: CondCompareAction, Format: "realm_name"},
-			WriterController:       {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelConditional, When: "the action is audit.compare (required); otherwise optional", Check: CondCompareAction, OnlyWhen: CondRealmAllowed, Format: "realm_name"},
+			WriterController:       {Level: LevelOptional, OnlyWhen: CondAccountRealmAction, Format: "realm_name"},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelRequired, Format: "realm_name"},
 		},

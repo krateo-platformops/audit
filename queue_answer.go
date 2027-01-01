@@ -52,6 +52,11 @@ var (
 	finalStatus = regexp.MustCompile(`failed to send logs to \S+: (\d{3}) `)
 	// partialSuccess is the error the exporters make of an answer that says "partly accepted".
 	partialSuccess = regexp.MustCompile(`OTLP partial success: (?s:.*?)\((\d+) logs? rejected\)`)
+	// repeatMarker is how the HTTP exporter begins the error of an answer that says to try again (429, 502,
+	// 503, 504): with the marker itself, or with what ended the repeats of its own: the most time it
+	// repeats, its timeout (from otlploghttp 0.24.0 on it limits the export with all its repeats, and comes
+	// with a text of its own that is no context.DeadlineExceeded), or the end of the context of the call.
+	repeatMarker = regexp.MustCompile(`^(?:max retry time|exporter export timeout|(?:context deadline exceeded: |context canceled: )?retry-able request failure)`)
 )
 
 // refusedForSize reports whether a final refusal was for the size of the request.
@@ -78,6 +83,11 @@ func classifyAnswer(err error) answer {
 		return classifyGRPC(s)
 	}
 	msg := err.Error()
+	// The exporter's own marker first: what follows it is the text of the receiver, which may quote any of
+	// the texts looked for below.
+	if first, _, _ := strings.Cut(strings.TrimSpace(msg), "\n"); repeatMarker.MatchString(first) {
+		return answer{kind: answerRepeat}
+	}
 	// the size of the request, before the exporter sent it
 	if strings.Contains(msg, "request body too large") || strings.Contains(msg, "request message too large") {
 		return answer{kind: answerFinal, size: true}
@@ -119,13 +129,12 @@ func classifyAnswer(err error) answer {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return answer{kind: answerRepeat}
 	}
-	// The exporter's own marker for an answer that says to try again (429, 502, 503, 504) stands first,
-	// before the text of a body that cannot be read: its error is "retry-able request failure", with the
-	// body after it and no status. By the start of a line, so that a refusal whose body quotes it stays final.
+	// The marker on a later line, when the exporter joined another error before it: before the text of a
+	// body that cannot be read. By the start of a line, so that a refusal whose body quotes it stays final.
 	// A non-2xx answer whose body is above the limit of the exporter comes only as "response body too
 	// large", with no status: it cannot be told from a 2xx, and is judged as one.
 	for _, line := range strings.Split(msg, "\n") {
-		if l := strings.TrimSpace(line); strings.HasPrefix(l, "retry-able request failure") || strings.HasPrefix(l, "max retry time") {
+		if repeatMarker.MatchString(strings.TrimSpace(line)) {
 			return answer{kind: answerRepeat}
 		}
 	}
@@ -136,6 +145,11 @@ func classifyAnswer(err error) answer {
 	// the exporter marks the answers that say to try again, and what it gave up repeating
 	if strings.Contains(msg, "retry-able request failure") || strings.Contains(msg, "max retry time") {
 		return answer{kind: answerRepeat}
+	}
+	// An answer marked gzip that has no body: the exporter (otlploghttp 0.24.0) returns the bare "EOF" of the
+	// gzip reader, whatever the status was. A connection that ended has the request before its "EOF".
+	if msg == "EOF" {
+		return answer{kind: answerUnknown}
 	}
 	if networkFault(err, msg) {
 		return answer{kind: answerRepeat}

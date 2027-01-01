@@ -4,11 +4,83 @@ title: audit — log
 description: Curated history of the audit package.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, log]
-timestamp: 2026-12-29T00:00:00Z
+timestamp: 2026-12-31T00:00:00Z
 ---
 
 # Log
 
+- **2026-12-31**: v0.38.0. Additive: a record that uses none of it is judged and written as in v0.37.0.
+  - **A username is moved to the same person's new account.** `authn.username.move` (`audit.ActionAuthnUsernameMove`),
+    the request writer's: one record at the end of each call. The actor is the administrator, a person. The username is
+    `krateo.audit.affected_user.name`, the account it belonged to `krateo.audit.affected_user.claim` (or the marker
+    `affected_user_claim`), and three keys are new: `krateo.audit.moved_to.claim` (`Event.MovedToClaim`, identity),
+    `krateo.audit.move.reason` (`Event.MoveReason`: `account_recreated`, `provider_changed` or `other`,
+    `audit.MoveReasons()`), all four required on a success, and `krateo.audit.asserted.reference`
+    (`Event.AssertedReference`, optional, of the new format `reference_number`), the administrator's own ticket.
+    `krateo.audit.session.credentials_removed` is required on a success, and `credentials_remaining`, `no_change` and
+    the keys about the caller's sign-in (`audit.MethodsCallActions()`) are allowed as on the calls beside it.
+  - **Every record of a move says whether it was a dry run** (`krateo.audit.dry_run`, or the marker `dry_run`). One that
+    passed every check has the outcome `success`, one that was refused the refusal's own reason; neither says anything of
+    credentials or of no change, and `dry_run_not_executed` is `unexpected` on a move. New condition `dry_run_stated`.
+  - **Nine denial reasons of its own** (`audit.UsernameMoveReasons()`, `unexpected` on any other action):
+    `move_not_allowed`, `move_own_account`, `move_user_blocked`, `move_from_mismatch`, `move_to_has_name`,
+    `move_to_not_configured`, `move_lookup_incomplete`, `move_not_a_person` and `move_not_held`. `session_ended` and
+    `account_blocked` may be written there too, of the caller. Only with `move_own_account` may the affected user be the actor.
+  - **The caller's token was not accepted.** `authn.username.move` joins `audit.CallerOptionalActions()`: with
+    `subject_token_expired` or `subject_token_invalid` the record needs no caller, and says nothing of what was asked for.
+  - **authn can retire a username: only the name is kept, and nobody gets it.** `authn.username.retire`
+    (`audit.ActionAuthnUsernameRetire`), the request writer's. One record at the end of each call. The actor is the
+    service that called authn, the username `krateo.audit.affected_user.name`, the object its Person, and
+    `krateo.audit.asserted.cause_ref.*` what the caller said caused the call. A success states
+    `krateo.audit.session.credentials_removed` and whose the username was, `krateo.audit.affected_user.claim` (or the marker
+    `affected_user_claim`); `krateo.audit.no_change` says that it was already retired. A failure that states
+    `credentials_removed` or `credentials_remaining` was done in part. New conditions `asserted_cause_allowed`,
+    `no_claim_allowed` and `username_retire`.
+    - One new key, `krateo.audit.affected_user.no_claim` (bool, only ever `true`, `Event.AffectedUserNoClaim`): no account is
+      known for the username. A username retired now has exactly one of the account, this key and the marker.
+    - Six denial reasons of its own (`audit.UsernameRetireReasons()`, `unexpected` on any other action):
+      `retire_not_allowed`, `retire_not_a_person`, `retire_not_blocked`, `retire_not_ended`, `retire_claimant_mismatch`
+      and `retire_identity_unknown`.
+    - The account on the record is the one authn read, never the one the caller named. Where authn has read none (a repeat,
+      a refusal with any other reason, an unknown outcome) Emit leaves it out and Check reports it `unexpected`.
+      `krateo.audit.identity.claim` is never on a retirement, and `no_change` never beside a credential that was removed.
+  - **The person's id on four actions of a controller.** `krateo.audit.affected_user.uid` is optional for the controller
+    writer on `deactivate.user`, `reactivate.user`, `session.logout` and `revoke.client_grant` (`audit.PersonIDActions()`),
+    where it was `unexpected`: the id the writer noted from its own lookup, only ever a UUID. Emit leaves any other text out.
+    In `krateo.audit.records.not_allowed` the label `action` of these four is their name now, no longer `other`.
+  - **Records for deletion after a period.** Four actions. `user.deletion_request` (`audit.ActionUserDeletionRequest`) and
+    `user.deletion_withdraw` (`audit.ActionUserDeletionWithdraw`), the action writer's, join `audit.UserAccessActions()` and
+    have the rules of `user.deactivate`; a request also ends the person's access, with no separate `user.deactivate`.
+    `accountinvitation.retention_delete` (`audit.ActionAccountInvitationRetentionDelete`) and `userlifecycle.retention_delete`
+    (`audit.ActionUserLifecycleRetentionDelete`) are the controller writer's, with the person's id as on
+    `deactivate.user`.
+  - **The realm of an account.** `krateo.audit.identity_provider.realm` (`Event.IdentityProvider.Realm`) is optional for the
+    controller and action writers on the nine actions of `audit.AccountRealmActions()`: the realm the account id belongs to,
+    as configured. Never demanded and never marked. New conditions `account_realm_action` and `realm_allowed`. On another
+    action of the controller writer the key is `unexpected` now, where it was `not-for-writer`.
+  - **`error.type` of the request writer: `signer_timeout`** (`audit.ErrorTypeSignerTimeout`): the certificate request was
+    accepted, and the cluster's signer issued no certificate in time. Optional, only with the outcome `failure`, on the eight
+    actions of `audit.SignerTimeoutActions()`. `audit.ErrorTypes()` is unchanged. A value of another writer on a request
+    record is `bad-enum` or `unexpected` now, where it was `not-for-writer`.
+  - **A test record.** `audit.test` (`audit.ActionAuditTest`, `audit.AuditTestEvent`), the action writer's, under the scope
+    `github.com/krateo-platformops/observability/audit-test` (`audit.ScopeAuditTest`): a program sends one at a fixed
+    interval on each way to the audit table. Every record of this scope is a test record, and nothing else may use the scope.
+  - **An intent with a word that is not on its list.** On `user.deactivate` and `user.reactivate` Emit leaves such an outcome
+    or reason out and marks the record `refused_value`; Check now reads the mark, and reports neither the person nor the mark.
+  - **A limit.** `audit.MaxProtectedBytes` is 106,000, where it was 100,000: a move has one account more. The limit of each
+    value and of a record (`audit.MaxRecordBytes`, 120,000) is unchanged.
+  - **A second limit for the permissions of a role**: 100,000 object names on either side, beside the first one. Above it
+    the lists are absent and marked, as before. Text only.
+  - **Dependencies.** otlploghttp 0.24.0 with the OpenTelemetry Go modules 1.48.0. The exporter now sends a batch that
+    holds a text which is not valid UTF-8, with that text as bytes; Emit makes every text valid before, as it did.
+    Its timeout (10 s by default) now limits an export with all its repeats; before, it limited each try. A program that
+    uses the batch processor with the exporter's repeats on gives a batch up after 10 s instead of up to 30 s: set the
+    timeout, or use the queue. A partial success is also read when the Content-Type has parameters. Export after Shutdown
+    returns an error.
+  - **The export queue.** An answer that says to try again (429, 502, 503, 504) is repeated also when the exporter's own
+    timeout or the end of the call's context ended its repeats, and whatever the body of the answer quotes. An answer
+    marked gzip that has no body says nothing about what the receiver did: it is repeated only for
+    `WithQueueUnknownLimit`.
 - **2026-12-29**: v0.37.0. Additive: a record that uses none of it is as in v0.36.0, byte for byte.
   - **Two actions for ending and restoring a person's access.** `user.deactivate` (`audit.ActionUserDeactivate`) and
     `user.reactivate` (`audit.ActionUserReactivate`), the action writer's: an intent and a result, or one denied
@@ -22,7 +94,7 @@ timestamp: 2026-12-29T00:00:00Z
     `own_access`, `last_administrator`, `account_protected`, `protection_unknown` and `state_conflict`. The two actions
     also take `not_administrator`, `human_required`, `group_names_not_full`, `step_up_required`, `origin_not_allowed`
     and `subject_not_a_person`, for a refusal before the person was looked up (`audit.ReasonsBeforePersonLookup()`). The
-    last is new for the action writer, and `unexpected` on its other actions. The reasons about a group
+    last is new for the action writer, and `unexpected` on its other actions except `user.read`, which takes it too. The reasons about a group
     (`audit.GroupOnlyReasons()`) are `unexpected` on them.
   - **A refusal says why.** On the three actions `krateo.audit.denial_reason` is required with outcome `denied`.
   - **The person.** `krateo.audit.affected_user.uid` is required. With `state_conflict` or `protection_unknown` it may be

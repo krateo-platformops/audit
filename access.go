@@ -430,7 +430,7 @@ func authenticationAttributes(ev Event) []attribute.KeyValue {
 // methodsMarkerActions are the actions whose record may carry the marker
 // authentication_methods.
 func methodsMarkerAction(action string) bool {
-	return slices.Contains(methodsActions, action) || slices.Contains([]string{"call", "call.dryRun", "restaction", "restaction.dryRun"}, action)
+	return slices.Contains(methodsActions, action) || slices.Contains(methodsCallActions, action)
 }
 
 // methodsUnreadable reports whether the record says its claim of methods was
