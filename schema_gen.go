@@ -34,7 +34,12 @@ const (
 	// a success, and that is never written. It is the name at the time of
 	// fetching, not at the time of the event; when the account no longer exists
 	// only user.id remains, and nothing marks that. The key is optional there, and
-	// forbidden on idp.account.reset_requested, which has no actor.
+	// forbidden on idp.account.reset_requested, which has no actor. On
+	// idp.account.impersonated (v0.39.0) it is the administrator's name: the
+	// lookup, or the name the provider itself put in the event for the
+	// administrator. On a record with an impersonator
+	// (krateo.audit.identity_provider.impersonator.*, or the marker
+	// impersonator_id) it is the name of the account whose session it was.
 	KeyUserName = "user.name"
 	// KeyUserRoles is "user.roles". The groups of the principal in user.name
 	// (Kubernetes user.groups). Forbidden on a request record whose caller was
@@ -55,10 +60,13 @@ const (
 	// identity_provider writer (v0.27.0) writes it when an actor is known
 	// (user.id) and the reader could establish its class; human, or the class of a
 	// program. There is no class unknown: when the reader cannot establish it (an
-	// actor of a realm it may not look into) it omits the key and marks it
-	// actor_class, as every writer does, and then
+	// actor of a realm it may not look into, or an actor whose account could not
+	// be looked up) it omits the key and marks it actor_class, as every writer
+	// does. Such an actor is not known to be a person and not known to be a
+	// program: a reader counts it as neither. Then
 	// krateo.audit.identity_provider.client_id is required, so that the actor can
-	// still be recognised. Forbidden on idp.account.reset_requested, which has no
+	// still be recognised, except on idp.account.impersonated, whose event may
+	// name no application. Forbidden on idp.account.reset_requested, which has no
 	// actor.
 	KeyActorClass = "krateo.audit.actor_class"
 	// KeyOnBehalfOf is "krateo.audit.on_behalf_of.user.name". On a delegated
@@ -137,7 +145,12 @@ const (
 	// (the rule above does not apply there). As for user.name it is the reader's
 	// LOOKUP of the account's id at the time it fetched, never taken from the
 	// event (what was typed is never written); when the account no longer exists
-	// only the id remains, and nothing marks that. The request writer (v0.29.0)
+	// only the id remains. From v0.39.0 the reader may then name the marker
+	// affected_user_name: the name was looked up and not found. The marker is
+	// valid for this writer only beside krateo.audit.affected_user.uid, and its
+	// absence says nothing. From v0.39.0 the key is also allowed on idp.admin.*,
+	// optional: the person the administrator's action was about, when it was about
+	// one. It may be the administrator's own account. The request writer (v0.29.0)
 	// also writes it on authn.session.end and authn.session.unblock, where it is
 	// required with outcome success only and written when known on a denied or
 	// failed record, never a placeholder (authn cannot always name the person: the
@@ -218,7 +231,9 @@ const (
 	// of the account an account action (idp.account.*) was about, also when it is
 	// the actor's own, required when the action succeeded. A failure may have no
 	// account (a reset asked for with a name nobody has: no id, and never what was
-	// typed). Forbidden on idp.signin, idp.signout and idp.admin.*.
+	// typed). On idp.admin.* (v0.39.0) it is optional and nothing marks its
+	// absence: the provider's id of the person the administrator's action was
+	// about, when it was about one. Forbidden on idp.signin and idp.signout.
 	KeyAffectedUserUID = "krateo.audit.affected_user.uid"
 	// KeyGroupMemberCount is "krateo.audit.group.member_count". The number of
 	// people in the group when it is deleted, on both group.delete records (the
@@ -592,16 +607,22 @@ const (
 	// of spans and ordinary logs, because a group path together with a member
 	// names a person's membership. Nothing but the path: no member list, no group
 	// attributes. A value that is present but not a full path is omitted by Emit
-	// and the marker membership_group (the controller writer's only) names the
-	// gap; an absent group is no gap and is not marked. From v0.25.0 the action
-	// writer writes it on all five group actions (group.create, group.describe,
+	// and the marker membership_group (the controller writer's) names the gap; an
+	// absent group is no gap and is not marked. From v0.25.0 the action writer
+	// writes it on all five group actions (group.create, group.describe,
 	// group.delete, membership.join, membership.leave), and requires it on them:
 	// the group is the subject of every one of those records, and it is a full
 	// path, with the leading slash. It is absent only on a refusal made before the
 	// group could be named: krateo.audit.denial_reason not_administrator,
 	// human_required, group_names_not_full, step_up_required or
 	// origin_not_allowed. The controller writer's stays optional and only on
-	// membership.join and membership.leave.
+	// membership.join and membership.leave. The identity_provider writer (v0.39.0)
+	// may write it on idp.admin.*: the group the administrator's action was about,
+	// as the path the group had when the event was read. The event itself may name
+	// the group by its id only (krateo.audit.identity_provider.group_id).
+	// Optional. When the group was looked up and not found, or its path is not a
+	// full path, the record has no path and names the marker membership_group,
+	// which is valid for this writer only beside the group's id.
 	KeyMembershipGroup = "krateo.audit.membership.group"
 	// KeyTokenAudience is "krateo.audit.token.audience". The audience of the token
 	// a /delegate exchange issued (on success), or the audience it refused
@@ -957,6 +978,24 @@ const (
 	// a reader that has both compares them. The rules of krateo.audit.consent.kind
 	// are its rules.
 	KeyConsentGivenAt = "krateo.audit.consent.given_at"
+	// KeyDecision is "krateo.audit.decision". What was decided on an access
+	// request (v0.39.0): approved or rejected. The controller writer's, only on
+	// accessrequest.decision. A record of that action without it does not say what
+	// was decided. The decision of an access review is
+	// krateo.audit.review.decision.
+	KeyDecision = "krateo.audit.decision"
+	// KeyDecisionReason is "krateo.audit.decision_reason". Why an access request
+	// was rejected (v0.39.0), from a closed list: incomplete (the request was not
+	// complete), not_eligible, duplicate, not_recognised (the person or the
+	// organisation was not recognised), other, or not_given (no reason was given:
+	// a fact, and no gap of the record). Required with the decision rejected, and
+	// no mark excuses it; refused anywhere else. The controller writer's.
+	KeyDecisionReason = "krateo.audit.decision_reason"
+	// KeyDecisionTextGiven is "krateo.audit.decision_text_given". Whether a text
+	// was written with the rejection of an access request (v0.39.0). The text is
+	// not part of the record. Optional, only with the decision rejected; absent is
+	// not stated. The controller writer's.
+	KeyDecisionTextGiven = "krateo.audit.decision_text_given"
 	// KeyGapCount is "krateo.audit.gap.count". How many records could not be sent,
 	// for the reason in krateo.audit.gap.reason, between
 	// krateo.audit.gap.first_unix_nano and krateo.audit.gap.last_unix_nano
@@ -1624,8 +1663,9 @@ const (
 	// The application the person used, as the provider names it, when the event
 	// names one. Required when an actor is known and its class could not be
 	// established (the record is marked actor_class): the application is then what
-	// still tells who it was. identity_provider's (v0.27.0); from v0.32.0 also the
-	// request writer's, on authn.login.oidc, authn.login.oauth and
+	// still tells who it was. Not required on idp.account.impersonated (v0.39.0),
+	// whose event may name none. identity_provider's (v0.27.0); from v0.32.0 also
+	// the request writer's, on authn.login.oidc, authn.login.oauth and
 	// authn.stepup.oidc, where it names the client authn uses at the provider and,
 	// with identity_provider.session_sha256, ties authn's record to the provider's
 	// record of the same sign-in. Refused on every other action.
@@ -1677,9 +1717,73 @@ const (
 	// The path of the resource an administrator acted on, as the provider gives
 	// it, without a query or a fragment: at most 1024 printable characters, no ?,
 	// no # and no line break (format resource_path). A segment may be a name an
-	// administrator chose (roles/<name>, an alias). Required on idp.admin.*,
-	// forbidden elsewhere. identity_provider's only (v0.27.0).
+	// administrator chose (roles/<name>, an alias). On idp.admin.* it is present,
+	// or absent and marked resource_path (v0.39.0): the provider gave no path (the
+	// settings of a whole realm have none), or one that is not of the format.
+	// Forbidden elsewhere. identity_provider's only (v0.27.0).
 	KeyIdentityProviderResourcePath = "krateo.audit.identity_provider.resource_path"
+	// KeyIdentityProviderGroupID is "krateo.audit.identity_provider.group_id". The
+	// provider's id of the group an administrator's action was about, when the
+	// event names one: a fact of the event, unlike the path in
+	// krateo.audit.membership.group, which the reader looks up by this id.
+	// Optional, only on idp.admin.*. Identity data, as the path is: beside a
+	// person it names a membership; kept out of spans and ordinary logs.
+	// identity_provider's only (v0.39.0).
+	KeyIdentityProviderGroupID = "krateo.audit.identity_provider.group_id"
+	// KeyIdentityProviderGroupsAtReading is "krateo.audit.identity_provider.groups_at_reading".
+	// The groups of the account an administrator created, as they were when the
+	// event was read: the reader asked the provider for them after the event. It
+	// is not a part of the event and does not say that anybody was added to a
+	// group by it; that is krateo.audit.membership.group. Each entry is a full
+	// path (/org-a/dev), sorted, none twice, at most 50 entries of 512 bytes each
+	// and 8,192 bytes together. An empty list with the count 0 says that the
+	// account had none. With neither this key nor the count nothing is known; the
+	// marker groups_at_reading says so where the groups were asked for and could
+	// not be read. A list that does not hold every group is marked value_left_out
+	// (cut at a limit) or access_list_entry (an entry that is no full path, or is
+	// too long), and the count has the real number; without one of these marks a
+	// list shorter than its count is a finding (krateo.audit.incomplete, missing).
+	// Only on idp.admin.create with the outcome success and the resource type
+	// USER, or REALM where the path of the resource is users/<id> and nothing more
+	// (a provider may give an account's creation the type of its realm). Identity
+	// data: kept out of spans and ordinary logs. identity_provider's only
+	// (v0.39.0).
+	KeyIdentityProviderGroupsAtReading = "krateo.audit.identity_provider.groups_at_reading"
+	// KeyIdentityProviderGroupsAtReadingCount is "krateo.audit.identity_provider.groups_at_reading_count".
+	// How many groups the account had when the event was read. The real number:
+	// entries of krateo.audit.identity_provider.groups_at_reading that could not
+	// be recorded and entries beyond its limits are counted, a repeated entry
+	// once. 0 says that the groups were asked for and there were none; no count
+	// says that the number is not known. Never below the number of entries of the
+	// list. identity_provider's only (v0.39.0).
+	KeyIdentityProviderGroupsAtReadingCount = "krateo.audit.identity_provider.groups_at_reading_count"
+	// KeyIdentityProviderImpersonatorID is "krateo.audit.identity_provider.impersonator.id".
+	// The provider's id of the administrator in whose hands the session of the
+	// account was, as the provider names it on the event. The account itself is in
+	// user.id. Required, or marked impersonator_id, where
+	// krateo.audit.identity_provider.impersonator.name or .realm is on the record;
+	// the marker alone says that the session was in an administrator's hands and
+	// nothing is known of the administrator. Only on idp.signin, idp.signout and
+	// idp.account.* other than idp.account.impersonated, where the administrator
+	// is the actor (user.id). Not the impersonation of a Kubernetes request
+	// (krateo.audit.impersonated_user.*). Identity data: kept out of spans and
+	// ordinary logs. identity_provider's only (v0.39.0).
+	KeyIdentityProviderImpersonatorID = "krateo.audit.identity_provider.impersonator.id"
+	// KeyIdentityProviderImpersonatorName is "krateo.audit.identity_provider.impersonator.name".
+	// The name of the administrator in
+	// krateo.audit.identity_provider.impersonator.id, when it is known: the
+	// reader's lookup of the id, or the name the provider itself put in the event
+	// for the administrator. Optional, nothing marks its absence. On the same
+	// actions as the id. Identity data: kept out of spans and ordinary logs.
+	// identity_provider's only (v0.39.0).
+	KeyIdentityProviderImpersonatorName = "krateo.audit.identity_provider.impersonator.name"
+	// KeyIdentityProviderImpersonatorRealm is "krateo.audit.identity_provider.impersonator.realm".
+	// The realm the administrator in
+	// krateo.audit.identity_provider.impersonator.id belongs to, when it is not
+	// the realm of the event (format realm_name). Two realms can hold the same
+	// name. Optional, on the same actions as the id. identity_provider's only
+	// (v0.39.0).
+	KeyIdentityProviderImpersonatorRealm = "krateo.audit.identity_provider.impersonator.realm"
 	// KeyUserID is "user.id". The identity provider's own, unchanging id of the
 	// ACTOR. Required when the action succeeded (somebody did it), optional on a
 	// denied or failed attempt, where the actor may be unknown, with no marker: a
@@ -1687,7 +1791,12 @@ const (
 	// own identity provider, it is the same value as the third element of authn's
 	// krateo.audit.identity.claim, so that the two can be matched; they are never
 	// matched by name. Identity data: kept out of spans and ordinary logs.
-	// Forbidden on idp.account.reset_requested, which has no actor.
+	// Forbidden on idp.account.reset_requested, which has no actor. On
+	// idp.account.impersonated (v0.39.0) it is the id of the administrator, never
+	// the account's own, and it is required on every outcome, or marked actor_id
+	// when it is not known: the marker is valid on that action only. On a record
+	// with an impersonator (krateo.audit.identity_provider.impersonator.*, or the
+	// marker impersonator_id) it is the id of the account whose session it was.
 	// identity_provider's only (v0.27.0).
 	KeyUserID = "user.id"
 	// KeyCredentialType is "krateo.audit.credential.type". What kind of credential
@@ -2818,16 +2927,16 @@ const (
 	// fetched by a reader from the provider's own event store (v0.27.0): a sign-in
 	// or a sign-out, a change to an account (a credential set or removed, a reset
 	// asked for, an e-mail changed or verified, a profile changed, a set-up link
-	// used) and an administrator's action on the provider. The reader was asked
-	// for nothing, sent nothing and decided nothing, so there is no verb, no HTTP
-	// method, no status code, no trace, no delegation and no Kubernetes object:
-	// those keys are not applicable here, which is no gap and has no marker. The
-	// record's time is the time the provider gave the event (Event.Time), not the
-	// time the reader read it; the observed time is when it was read. Names in a
-	// record are the reader's lookup of the id at the time it fetched, never what
-	// the event held (see user.name). Nothing in a name or a text here is specific
-	// to one provider. A strict writer, as pam: Emit never writes a value this
-	// schema refuses for it.
+	// used, a session opened by an administrator) and an administrator's action on
+	// the provider. The reader was asked for nothing, sent nothing and decided
+	// nothing, so there is no verb, no HTTP method, no status code, no trace, no
+	// delegation and no Kubernetes object: those keys are not applicable here,
+	// which is no gap and has no marker. The record's time is the time the
+	// provider gave the event (Event.Time), not the time the reader read it; the
+	// observed time is when it was read. Names in a record are the reader's lookup
+	// of the id at the time it fetched, never what the event held (see user.name).
+	// Nothing in a name or a text here is specific to one provider. A strict
+	// writer, as pam: Emit never writes a value this schema refuses for it.
 	WriterIdentityProvider Writer = "identity_provider"
 )
 
@@ -3172,7 +3281,8 @@ const (
 	CondBaselineWithoutGroup Condition = "baseline_without_group"
 	// CondGroupNamedAllowed: krateo.audit.membership.group may be written:
 	// group_action, or krateo.action is membership.baseline, membership.request or
-	// membership.withdraw (v0.34.0).
+	// membership.withdraw (v0.34.0), or one of the administrator actions of an
+	// identity provider (idp_admin, v0.39.0).
 	CondGroupNamedAllowed Condition = "group_named_allowed"
 	// CondGroupCountAllowed: krateo.audit.group.member_count may be written:
 	// krateo.action is group.delete (group_delete), or a record of a group of the
@@ -3246,6 +3356,12 @@ const (
 	// (v0.35.0): then all three are required, since they are always all written or
 	// none.
 	CondConsentExpected Condition = "consent_expected"
+	// CondAccessRequestDecision: krateo.action is accessrequest.decision
+	// (v0.39.0): an access request was decided.
+	CondAccessRequestDecision Condition = "access_request_decision"
+	// CondAccessRequestRejected: krateo.action is accessrequest.decision and
+	// krateo.audit.decision is rejected (v0.39.0).
+	CondAccessRequestRejected Condition = "access_request_rejected"
 	// CondMembershipObjectStep: krateo.action is membership.request or
 	// membership.withdraw (v0.34.0): the controller created or deleted the
 	// GroupMembership object, after an invitation or an approved access request.
@@ -3379,7 +3495,7 @@ const (
 	// CondIDPAccount: krateo.action is one of the account actions of an identity
 	// provider: idp.account.credential_set, credential_removed, reset_requested,
 	// email_changed, email_verified, profile_changed, setup_link_used,
-	// provider_linked, provider_unlinked or created
+	// provider_linked, provider_unlinked, created or impersonated (v0.39.0)
 	// (audit.IdentityProviderAccountActions).
 	CondIDPAccount Condition = "idp_account"
 	// CondIDPCredential: krateo.action is idp.account.credential_set or
@@ -3408,8 +3524,39 @@ const (
 	// (audit.IdentityProviderAdminActions).
 	CondIDPAdmin Condition = "idp_admin"
 	// CondIDPNoActor: krateo.action is idp.account.reset_requested: anybody can
-	// ask for a reset, so the record has no actor.
+	// ask for a reset, so the record has no actor. Or krateo.action is
+	// idp.account.impersonated (v0.39.0) and what stands as the actor is the
+	// account itself: user.id is krateo.audit.affected_user.uid, or, with no
+	// user.id and no krateo.audit.identity_provider.actor_realm other than
+	// krateo.audit.identity_provider.realm, user.name is
+	// krateo.audit.affected_user.name. The actor of that action is the
+	// administrator.
 	CondIDPNoActor Condition = "idp_no_actor"
+	// CondIDPAccountOrAdmin: krateo.action is one of the account actions
+	// (idp_account) or one of the administrator actions (idp_admin) of an identity
+	// provider: the actions that may name the person they are about.
+	CondIDPAccountOrAdmin Condition = "idp_account_or_admin"
+	// CondIDPUserCreated: krateo.action is idp.admin.create, krateo.audit.outcome
+	// is success, and krateo.audit.identity_provider.resource_type is USER, or is
+	// REALM with a krateo.audit.identity_provider.resource_path that is users/ and
+	// one id, with nothing before it and no further slash: an administrator
+	// created an account.
+	CondIDPUserCreated Condition = "idp_user_created"
+	// CondIDPGroupsListed: krateo.audit.identity_provider.groups_at_reading is
+	// present, an empty list too.
+	CondIDPGroupsListed Condition = "idp_groups_listed"
+	// CondIDPGroupsCounted: krateo.audit.identity_provider.groups_at_reading_count
+	// is present.
+	CondIDPGroupsCounted Condition = "idp_groups_counted"
+	// CondIDPImpersonated: krateo.action is idp.account.impersonated.
+	CondIDPImpersonated Condition = "idp_impersonated"
+	// CondIDPImpersonatorActions: krateo.action is idp.signin, idp.signout or one
+	// of the account actions (idp_account) other than idp.account.impersonated,
+	// whose actor is the administrator already (audit.ImpersonatorActions).
+	CondIDPImpersonatorActions Condition = "idp_impersonator_actions"
+	// CondIDPImpersonatorNamed: krateo.audit.identity_provider.impersonator.name
+	// or krateo.audit.identity_provider.impersonator.realm is present.
+	CondIDPImpersonatorNamed Condition = "idp_impersonator_named"
 	// CondNotSucceeded: krateo.audit.outcome is present and is not success
 	// (denied, failure or unknown).
 	CondNotSucceeded Condition = "not_succeeded"
@@ -3426,14 +3573,15 @@ const (
 	// an identity-provider action other than idp.account.reset_requested: an
 	// action that succeeded was done by somebody, so the provider's id of that
 	// actor must be on the record. On a denied or failed attempt the actor may be
-	// unknown.
+	// unknown. Or krateo.action is idp.account.impersonated, whatever the outcome
+	// (v0.39.0): there the id is present, or marked actor_id.
 	CondIDPActorRequired Condition = "idp_actor_required"
 	// CondIDPActorKnown: user.id is present: the provider named the actor.
 	CondIDPActorKnown Condition = "idp_actor_known"
 	// CondIDPActorUnclassified: user.id is present and krateo.audit.actor_class is
 	// not: the reader could not establish the actor's class (an actor of a realm
 	// it may not look into), so the application the person used must say who it
-	// was.
+	// was. Not on idp.account.impersonated, whose event may name no application.
 	CondIDPActorUnclassified Condition = "idp_actor_unclassified"
 	// CondGrantUnread: krateo.audit.denial_reason is grant_claim_invalid,
 	// audience_missing or audience_mismatch: the refusal came before the verified
@@ -3876,9 +4024,9 @@ const (
 
 var schemaWriters = []Writer{WriterRequest, WriterGateway, WriterAction, WriterController, WriterPAM, WriterIdentityProvider}
 
-var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondUserAccessPerson, CondUserAccessUIDUnknown, CondUserAccessReasonMismatch, CondPersonFromRequest, CondAccessRefused, CondPhaseAction, CondAffectedUIDAction, CondAffectedUIDExpected, CondCompareAction, CondAuditGap, CondItemsNothingExecuted, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondReviewDecidedByPerson, CondReviewDecidedByNoPerson, CondPersonNamed, CondReviewPersonUnexpected, CondAccessBindingWrite, CondAccessRoleWrite, CondAccessWrite, CondAccessRoleAllowed, CondAccessBasisNeeded, CondAccessBasisContradictsOutcome, CondObjectScopeContradicts, CondAccessCreatedByUpdate, CondAccessBeforeExpected, CondAccessPersonRecipient, CondAccessRecipientsCountMismatch, CondApprovalStepNoneAllowed, CondAffectedUserRequired, CondMembershipOrBaseline, CondAffectedUIDAllowed, CondMembershipOriginReferenced, CondOriginRefNameAllowed, CondBaselineWithGroup, CondBaselineWithoutGroup, CondGroupNamedAllowed, CondGroupCountAllowed, CondAccountGroupWrite, CondInvitationWrite, CondV33Signal, CondV34Signal, CondAccessBindingExpected, CondAccessRoleExpected, CondAccessRulesExpected, CondAccountGroupExpected, CondInvitationExpected, CondMembershipOriginExpected, CondConsentExpected, CondMembershipObjectStep, CondMembershipOriginAllowed, CondMembershipObjectDirect, CondControllerVerbRefused, CondMembershipObjectNamed, CondMembershipObjectUIDExpected, CondMembershipObjectFailed, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPLinkActions, CondIDPSessionLinkActions, CondIDPSessionActions, CondIDPSessionHashNull, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProviderLinkSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondLookupSucceeded, CondAffectedClaimAllowed, CondSessionAction, CondAssertedCauseAllowed, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionRemovalSucceeded, CondLogoutSucceeded, CondLogoutActorNotHuman, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondUsernameMove, CondUsernameMoveSucceeded, CondDryRunStated, CondAffectedClaimRequired, CondUsernameRetire, CondAccountRealmAction, CondRealmAllowed, CondNoClaimAllowed, CondPersonActorNotHuman, CondSignerTimeoutAllowed, CondPAMTimed, CondPAMAnswered, CondPAMAuthorisedByGrant, CondPAMReplayListing, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondGrantExpire, CondGrantPersonStep, CondActedByExpected, CondActedByNamed, CondActedByProgramAllowed, CondGrantTimesAllowed, CondGrantTimesRequired, CondGrantTimesUnpaired, CondGrantTargetWithoutScope, CondGrantObjectMismatch, CondGrantRequestIDMismatch, CondGrantPhaseMismatch, CondGrantStep, CondPAMReplayAnswered, CondPAMReplayPerson, CondPAMReplayOwnSession, CondPAMCheckContradictsOutcome, CondPAMCheckGiven, CondPAMNullGivenHead, CondPAMStatusExpected, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMCapturePartial, CondPAMCaptureReasoned, CondPAMNotStartedPartial, CondPAMNullHead, CondPAMKeyContradictsPieces, CondPAMInPieces, CondPAMWholeStored, CondPAMObjectStored, CondPAMPiecesAllowed, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
+var schemaConditions = []Condition{CondK8sTarget, CondWrite, CondMethodOther, CondDelegated, CondImpersonated, CondCaused, CondDenied, CondContentWrite, CondClientRejected, CondClientProvenance, CondConfirmedSet, CondEndpointTarget, CondSucceeded, CondKeptExistingValue, CondPublicActor, CondIssuedOrAudienceRefused, CondGrantExchangeApproved, CondAudienceExchangeIssued, CondGrantExchangeApprover, CondMembershipChange, CondCRMAction, CondGroupAction, CondGroupDelete, CondGroupKnown, CondPersonKnown, CondGroupDeleteCounted, CondUserAccessPerson, CondUserAccessUIDUnknown, CondUserAccessReasonMismatch, CondPersonFromRequest, CondAccessRefused, CondPhaseAction, CondAffectedUIDAction, CondAffectedUIDExpected, CondCompareAction, CondAuditGap, CondItemsNothingExecuted, CondCompareComparable, CondCampaignDecide, CondReviewActorMismatch, CondReviewSubjectServiceAccount, CondReviewDecidedByPerson, CondReviewDecidedByNoPerson, CondPersonNamed, CondReviewPersonUnexpected, CondAccessBindingWrite, CondAccessRoleWrite, CondAccessWrite, CondAccessRoleAllowed, CondAccessBasisNeeded, CondAccessBasisContradictsOutcome, CondObjectScopeContradicts, CondAccessCreatedByUpdate, CondAccessBeforeExpected, CondAccessPersonRecipient, CondAccessRecipientsCountMismatch, CondApprovalStepNoneAllowed, CondAffectedUserRequired, CondMembershipOrBaseline, CondAffectedUIDAllowed, CondMembershipOriginReferenced, CondOriginRefNameAllowed, CondBaselineWithGroup, CondBaselineWithoutGroup, CondGroupNamedAllowed, CondGroupCountAllowed, CondAccountGroupWrite, CondInvitationWrite, CondV33Signal, CondV34Signal, CondAccessBindingExpected, CondAccessRoleExpected, CondAccessRulesExpected, CondAccountGroupExpected, CondInvitationExpected, CondMembershipOriginExpected, CondConsentExpected, CondAccessRequestDecision, CondAccessRequestRejected, CondMembershipObjectStep, CondMembershipOriginAllowed, CondMembershipObjectDirect, CondControllerVerbRefused, CondMembershipObjectNamed, CondMembershipObjectUIDExpected, CondMembershipObjectFailed, CondRESTActionCalled, CondPhasePresent, CondOutcomePhaseConflict, CondCallerKnown, CondCallerOptional, CondCallerRequired, CondIndividual, CondRepeated, CondAccountNamed, CondPolicyRefused, CondSignInReasonOffAction, CondMethodsAllowed, CondIDPSignin, CondIDPLinkActions, CondIDPSessionLinkActions, CondIDPSessionActions, CondIDPSessionHashNull, CondIDPAccount, CondIDPCredential, CondIDPCredentialSucceeded, CondIDPAccountSucceeded, CondIDPProviderLinkSucceeded, CondIDPProfileChanged, CondIDPSetupLink, CondIDPAdmin, CondIDPNoActor, CondIDPAccountOrAdmin, CondIDPUserCreated, CondIDPGroupsListed, CondIDPGroupsCounted, CondIDPImpersonated, CondIDPImpersonatorActions, CondIDPImpersonatorNamed, CondNotSucceeded, CondRequestRecordFailed, CondFailedOrUnknown, CondIDPActorRequired, CondIDPActorKnown, CondIDPActorUnclassified, CondGrantUnread, CondUsernameReservation, CondReservedForRequired, CondNoChangeAllowed, CondNoChange, CondLookupSucceeded, CondAffectedClaimAllowed, CondSessionAction, CondAssertedCauseAllowed, CondSessionSucceeded, CondSessionEnd, CondSessionEndSucceeded, CondSessionEndCounted, CondSessionEndFailed, CondSessionRemovalSucceeded, CondLogoutSucceeded, CondLogoutActorNotHuman, CondSessionClaimRequired, CondAffectedUserNamed, CondBoundReasonOffAction, CondUsernameMove, CondUsernameMoveSucceeded, CondDryRunStated, CondAffectedClaimRequired, CondUsernameRetire, CondAccountRealmAction, CondRealmAllowed, CondNoClaimAllowed, CondPersonActorNotHuman, CondSignerTimeoutAllowed, CondPAMTimed, CondPAMAnswered, CondPAMAuthorisedByGrant, CondPAMReplayListing, CondPAMRecordedStream, CondPAMServedReplay, CondPAMSession, CondPAMSessionRequired, CondGrantExpire, CondGrantPersonStep, CondActedByExpected, CondActedByNamed, CondActedByProgramAllowed, CondGrantTimesAllowed, CondGrantTimesRequired, CondGrantTimesUnpaired, CondGrantTargetWithoutScope, CondGrantObjectMismatch, CondGrantRequestIDMismatch, CondGrantPhaseMismatch, CondGrantStep, CondPAMReplayAnswered, CondPAMReplayPerson, CondPAMReplayOwnSession, CondPAMCheckContradictsOutcome, CondPAMCheckGiven, CondPAMNullGivenHead, CondPAMStatusExpected, CondPAMStreamTarget, CondPAMCaptureStored, CondPAMCapturePartial, CondPAMCaptureReasoned, CondPAMNotStartedPartial, CondPAMNullHead, CondPAMKeyContradictsPieces, CondPAMInPieces, CondPAMWholeStored, CondPAMObjectStored, CondPAMPiecesAllowed, CondPAMStdioStream, CondPAMForwardStream, CondPAMSubresourceFits, CondPAMPathContradicts, CondPAMReasonContradictsPath, CondPAMPathNotRead, CondPAMStatusContradicts, CondPAMVerbContradicts, CondPAMMethodContradicts, CondPAMDeniedClose, CondPAMRefusedBeforeStream, CondPAMDelegated, CondPAMStdioStored, CondPAMForwardStored, CondPAMNullDigest, CondPAMKeyExtensionMismatch, CondPAMContainerTarget}
 
-var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_name", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "dry_run", "authentication_methods", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "access_role", "membership_origin", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", "account_groups", "invitation_groups", "stream_id", "grant_id", "content_object_key", "content_hash", "content_head_hash", "acted_by_name", "grant_scope_name", "refused_value", "writer", "value_length", "value_left_out", "roles_cut", "name_cut", "source_ips_cut", "user_agent_cut", "access_list_entry", "target"}
+var schemaMarkers = []string{"actor", "actor_class", "approver", "affected_user_name", "affected_user_uid", "affected_user_claim", "action", "verb", "method", "dry_run", "authentication_methods", "crm_provider", "membership_group", "audience", "preview", "subresource", "source_ips", "received_time", "session", "access_role", "membership_origin", "access_recipients", "access_recipients_before", "access_rules_added", "access_rules_removed", "account_groups", "invitation_groups", "stream_id", "grant_id", "content_object_key", "content_hash", "content_head_hash", "acted_by_name", "grant_scope_name", "resource_path", "groups_at_reading", "impersonator_id", "actor_id", "refused_value", "writer", "value_length", "value_left_out", "roles_cut", "name_cut", "source_ips_cut", "user_agent_cut", "access_list_entry", "target"}
 
 var schemaTarget = TargetRule{
 	Marker: "target",
@@ -3945,19 +4093,19 @@ var schemaActionScoped = map[Writer]bool{
 // schemaWriterActions holds the krateo.action literals a writer declares in
 // its own list (v0.27.0), beside the actions of its per-action sets.
 var schemaWriterActions = map[Writer][]string{
-	WriterIdentityProvider: []string{"idp.signin", "idp.signout", "idp.account.credential_set", "idp.account.credential_removed", "idp.account.reset_requested", "idp.account.email_changed", "idp.account.email_verified", "idp.account.profile_changed", "idp.account.setup_link_used", "idp.account.provider_linked", "idp.account.provider_unlinked", "idp.account.created", "idp.admin.create", "idp.admin.update", "idp.admin.delete", "idp.admin.action"},
+	WriterIdentityProvider: []string{"idp.signin", "idp.signout", "idp.account.credential_set", "idp.account.credential_removed", "idp.account.reset_requested", "idp.account.email_changed", "idp.account.email_verified", "idp.account.profile_changed", "idp.account.setup_link_used", "idp.account.provider_linked", "idp.account.provider_unlinked", "idp.account.created", "idp.account.impersonated", "idp.admin.create", "idp.admin.update", "idp.admin.delete", "idp.admin.action"},
 }
 
 // schemaMarkerWriters holds, for each marker only some writers may raise, the
 // writers that may.
 var schemaMarkerWriters = map[string][]Writer{
 	"approver":            {WriterRequest},
-	"affected_user_name":  {WriterAction},
+	"affected_user_name":  {WriterAction, WriterIdentityProvider},
 	"affected_user_uid":   {WriterAction, WriterController},
 	"affected_user_claim": {WriterRequest},
 	"dry_run":             {WriterRequest},
 	"crm_provider":        {WriterController},
-	"membership_group":    {WriterController},
+	"membership_group":    {WriterController, WriterIdentityProvider},
 	"audience":            {WriterRequest},
 	"subresource":         {WriterPAM},
 	"source_ips":          {WriterPAM, WriterGateway},
@@ -3968,8 +4116,12 @@ var schemaMarkerWriters = map[string][]Writer{
 	"content_hash":        {WriterPAM},
 	"content_head_hash":   {WriterPAM},
 	"grant_scope_name":    {WriterController},
+	"resource_path":       {WriterIdentityProvider},
+	"groups_at_reading":   {WriterIdentityProvider},
+	"impersonator_id":     {WriterIdentityProvider},
+	"actor_id":            {WriterIdentityProvider},
 	"writer":              {WriterPAM},
-	"access_list_entry":   {WriterRequest, WriterController},
+	"access_list_entry":   {WriterRequest, WriterController, WriterIdentityProvider},
 }
 
 var schemaLegacyControls = []Population{
@@ -4054,7 +4206,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The principal performing the action (Kubernetes user.username). On a delegated token, the outermost actor. For a controller, system:serviceaccount:<namespace>:<name>. For an unauthenticated visitor (actor class public, v0.15.0), the fixed name of the identity the writer serves it as (snowplow's krateo:public), never a person. A writer that names no actor still emits the record, without this key and marked actor: a record is never dropped. The one exception is the request writer's refused sign-in whose caller was never identified (krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected, v0.26.0): there is no actor, so the key is forbidden on that record (unexpected), and its absence is no gap and is not marked. On a record of the identity_provider writer (v0.27.0) the name is the reader's LOOKUP of user.id at the time it fetched the event, never taken from the event: a provider keeps in the event what was typed at the sign-in, even on a success, and that is never written. It is the name at the time of fetching, not at the time of the event; when the account no longer exists only user.id remains, and nothing marks that. The key is optional there, and forbidden on idp.account.reset_requested, which has no actor.",
+		Description:    "The principal performing the action (Kubernetes user.username). On a delegated token, the outermost actor. For a controller, system:serviceaccount:<namespace>:<name>. For an unauthenticated visitor (actor class public, v0.15.0), the fixed name of the identity the writer serves it as (snowplow's krateo:public), never a person. A writer that names no actor still emits the record, without this key and marked actor: a record is never dropped. The one exception is the request writer's refused sign-in whose caller was never identified (krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected, v0.26.0): there is no actor, so the key is forbidden on that record (unexpected), and its absence is no gap and is not marked. On a record of the identity_provider writer (v0.27.0) the name is the reader's LOOKUP of user.id at the time it fetched the event, never taken from the event: a provider keeps in the event what was typed at the sign-in, even on a success, and that is never written. It is the name at the time of fetching, not at the time of the event; when the account no longer exists only user.id remains, and nothing marks that. The key is optional there, and forbidden on idp.account.reset_requested, which has no actor. On idp.account.impersonated (v0.39.0) it is the administrator's name: the lookup, or the name the provider itself put in the event for the administrator. On a record with an impersonator (krateo.audit.identity_provider.impersonator.*, or the marker impersonator_id) it is the name of the account whose session it was.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelConditional, When: "the record does not say the caller was unknown (v0.26.0: a sign-in refused before any account was identified has no caller, and so no user.name, no gap and no marker; nor has a token exchange refused for its subject token, where the name is optional: caller_optional)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown},
 			WriterGateway:          {Level: LevelRequired, Markable: true, NotWhen: CondAuditGap},
@@ -4112,7 +4264,7 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The class of the principal in user.name, as its credential proves it: authn's signed `principal` claim (UserInfo.ActorPrincipal()). Omitted, never defaulted, when the claim is absent or unknown. Under TOKEN_PASSTHROUGH an agent replays a person's token, so the class is human; only a /delegate token names the agent. public (v0.15.0, the request writer's only) is a request that carried no credential at all, served as the writer's configured public identity: never a credential's class, and never beside a key that names a person. Forbidden, and never marked when absent, on a request record whose caller was never identified (v0.26.0, krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected). The identity_provider writer (v0.27.0) writes it when an actor is known (user.id) and the reader could establish its class; human, or the class of a program. There is no class unknown: when the reader cannot establish it (an actor of a realm it may not look into) it omits the key and marks it actor_class, as every writer does, and then krateo.audit.identity_provider.client_id is required, so that the actor can still be recognised. Forbidden on idp.account.reset_requested, which has no actor.",
+		Description:    "The class of the principal in user.name, as its credential proves it: authn's signed `principal` claim (UserInfo.ActorPrincipal()). Omitted, never defaulted, when the claim is absent or unknown. Under TOKEN_PASSTHROUGH an agent replays a person's token, so the class is human; only a /delegate token names the agent. public (v0.15.0, the request writer's only) is a request that carried no credential at all, served as the writer's configured public identity: never a credential's class, and never beside a key that names a person. Forbidden, and never marked when absent, on a request record whose caller was never identified (v0.26.0, krateo.audit.denial_reason bad_credentials, unknown_account, ambiguous_account, code_rejected or id_token_rejected). The identity_provider writer (v0.27.0) writes it when an actor is known (user.id) and the reader could establish its class; human, or the class of a program. There is no class unknown: when the reader cannot establish it (an actor of a realm it may not look into, or an actor whose account could not be looked up) it omits the key and marks it actor_class, as every writer does. Such an actor is not known to be a person and not known to be a program: a reader counts it as neither. Then krateo.audit.identity_provider.client_id is required, so that the actor can still be recognised, except on idp.account.impersonated, whose event may name no application. Forbidden on idp.account.reset_requested, which has no actor.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelConditional, When: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", Check: CondCallerRequired, Markable: true, OnlyWhen: CondCallerKnown, NotWhen: CondPersonActorNotHuman, Values: []string{"human", "agent", "controller", "service", "public"}},
 			WriterGateway:          {Level: LevelConditional, When: "the token carries a known principal claim", Markable: true, Values: []string{"human", "agent", "controller", "service"}},
@@ -4373,14 +4525,14 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The user the action was done TO, when that is not the actor: separates \"done to alice\" from \"done by alice\". Never equal to user.name, except on membership.join and membership.leave (v0.25.0), where a person may be added to or removed from a group by themselves. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, where the account was named and the secret did not match: the account's name AS STORED (the name of the account that exists), never what was typed, and never anything derived from what was typed (a hash, a length, a prefix). With any other reason it is forbidden (unexpected): an unknown or ambiguous account has no stored name, and what was typed is not written. The identity_provider writer (v0.27.0) may write it on its account actions (idp.account.*): the name of the account the action was about, also when it is the actor's own (the rule above does not apply there). As for user.name it is the reader's LOOKUP of the account's id at the time it fetched, never taken from the event (what was typed is never written); when the account no longer exists only the id remains, and nothing marks that. The request writer (v0.29.0) also writes it on authn.session.end and authn.session.unblock, where it is required with outcome success only and written when known on a denied or failed record, never a placeholder (authn cannot always name the person: the caller is not mapped or not allowed, the body cannot be read, or it has no username): the name of the person whose sign-in was ended or unblocked, as stored. The actor of those records is the service that called authn. The request writer (v0.38.0) writes it on authn.username.move too: the username that is moved, required with the outcome success and written when it is well formed on a denied or failed record. It may equal user.name there only when the outcome is denied and the reason is move_own_account. On authn.username.retire (v0.38.0) it is the username that is retired, required with the outcome success and written when it is known on a denied or failed record. The controller writer (v0.34.0) writes it, required, on accessrequest.expire (the person the request was for), user.delete (the person deleted), and membership.request and membership.withdraw (the person the GroupMembership object is for). The controller writer (v0.30.0) writes it, required, on access.mark.set, access.mark.remove and on campaign.decide for a subject of kind User (the same value as krateo.audit.review.subject_name); on a decision about a Group or a ServiceAccount, or with a name that differs from the subject's, it is unexpected. The pam writer (v0.32.0) writes it on pam.replay only: the person who was recorded, as the recorder stored it with the recording and never from the caller. Required on a success, written when known on a failure, and never on a refusal (replay_own_session and replay_not_allowed included). It is never equal to user.name: a viewer who is the person recorded is refused as replay_own_session. The action writer (v0.37.0) writes it on user.deactivate and user.reactivate: the platform name of the person whose access is ended or restored, and in the same way (v0.38.0) on user.deletion_request and user.deletion_withdraw. Required there, or marked affected_user_name when no platform name exists yet or it could not be found out; on a refusal made before the person was looked up it is never written (person_from_request). It may equal user.name on these actions only when the outcome is denied and the reason is own_access. It is never written on user.read. The request writer and the controller writer (v0.33.0) write it on the writes of role bindings and cluster role bindings (access_binding_write) when the binding has exactly one recipient and it is a person (kind User, a name that does not start with system:): the recipient as bound, AFTER the change, required then; whoever searches for a person reads krateo.audit.access.recipients and recipients_before. Here it may equal user.name: somebody who gives themselves a right is the case an inspector looks for first.",
+		Description:    "The user the action was done TO, when that is not the actor: separates \"done to alice\" from \"done by alice\". Never equal to user.name, except on membership.join and membership.leave (v0.25.0), where a person may be added to or removed from a group by themselves. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, where the account was named and the secret did not match: the account's name AS STORED (the name of the account that exists), never what was typed, and never anything derived from what was typed (a hash, a length, a prefix). With any other reason it is forbidden (unexpected): an unknown or ambiguous account has no stored name, and what was typed is not written. The identity_provider writer (v0.27.0) may write it on its account actions (idp.account.*): the name of the account the action was about, also when it is the actor's own (the rule above does not apply there). As for user.name it is the reader's LOOKUP of the account's id at the time it fetched, never taken from the event (what was typed is never written); when the account no longer exists only the id remains. From v0.39.0 the reader may then name the marker affected_user_name: the name was looked up and not found. The marker is valid for this writer only beside krateo.audit.affected_user.uid, and its absence says nothing. From v0.39.0 the key is also allowed on idp.admin.*, optional: the person the administrator's action was about, when it was about one. It may be the administrator's own account. The request writer (v0.29.0) also writes it on authn.session.end and authn.session.unblock, where it is required with outcome success only and written when known on a denied or failed record, never a placeholder (authn cannot always name the person: the caller is not mapped or not allowed, the body cannot be read, or it has no username): the name of the person whose sign-in was ended or unblocked, as stored. The actor of those records is the service that called authn. The request writer (v0.38.0) writes it on authn.username.move too: the username that is moved, required with the outcome success and written when it is well formed on a denied or failed record. It may equal user.name there only when the outcome is denied and the reason is move_own_account. On authn.username.retire (v0.38.0) it is the username that is retired, required with the outcome success and written when it is known on a denied or failed record. The controller writer (v0.34.0) writes it, required, on accessrequest.expire (the person the request was for), user.delete (the person deleted), and membership.request and membership.withdraw (the person the GroupMembership object is for). The controller writer (v0.30.0) writes it, required, on access.mark.set, access.mark.remove and on campaign.decide for a subject of kind User (the same value as krateo.audit.review.subject_name); on a decision about a Group or a ServiceAccount, or with a name that differs from the subject's, it is unexpected. The pam writer (v0.32.0) writes it on pam.replay only: the person who was recorded, as the recorder stored it with the recording and never from the caller. Required on a success, written when known on a failure, and never on a refusal (replay_own_session and replay_not_allowed included). It is never equal to user.name: a viewer who is the person recorded is refused as replay_own_session. The action writer (v0.37.0) writes it on user.deactivate and user.reactivate: the platform name of the person whose access is ended or restored, and in the same way (v0.38.0) on user.deletion_request and user.deletion_withdraw. Required there, or marked affected_user_name when no platform name exists yet or it could not be found out; on a refusal made before the person was looked up it is never written (person_from_request). It may equal user.name on these actions only when the outcome is denied and the reason is own_access. It is never written on user.read. The request writer and the controller writer (v0.33.0) write it on the writes of role bindings and cluster role bindings (access_binding_write) when the binding has exactly one recipient and it is a person (kind User, a name that does not start with system:): the recipient as bound, AFTER the change, required then; whoever searches for a person reads krateo.audit.access.recipients and recipients_before. Here it may equal user.name: somebody who gives themselves a right is the case an inspector looks for first.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelConditional, When: "the action is authn.session.end, authn.session.unblock, authn.username.move or authn.username.retire and the outcome is success, or a role binding has exactly one recipient and it is a person (otherwise optional: written when known)", Check: CondAffectedUserRequired, OnlyWhen: CondAffectedUserNamed},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelConditional, When: "the action is user.deactivate, user.reactivate, user.deletion_request or user.deletion_withdraw and the person was looked up (v0.37.0: required, or marked affected_user_name); otherwise optional", Check: CondUserAccessPerson, Markable: true, MarkableWhen: CondUserAccessPerson},
 			WriterController:       {Level: LevelConditional, When: "the action is access.mark.set, access.mark.remove (v0.30.0: required), accessrequest.expire, user.delete, membership.request or membership.withdraw (v0.34.0: required), or the object is about a user, or a role binding has exactly one recipient and it is a person (v0.33.0)", Check: CondPersonNamed, NotWhen: CondReviewPersonUnexpected},
 			WriterPAM:              {Level: LevelConditional, When: "the action is pam.replay and the outcome is success (v0.32.0: required; on a failure written when known)", Check: CondPAMReplayPerson, OnlyWhen: CondPAMReplayAnswered, Format: "printable_text"},
-			WriterIdentityProvider: {Level: LevelOptional, OnlyWhen: CondIDPAccount, Format: "printable_text"},
+			WriterIdentityProvider: {Level: LevelOptional, OnlyWhen: CondIDPAccountOrAdmin, Format: "printable_text"},
 		},
 	},
 	{
@@ -4402,14 +4554,14 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The identity provider's unchanging identifier of the person the membership action was done to (membership.join, membership.leave): an opaque string the provider assigned and never reuses, as the writer read it from the provider, never derived from a name or an address. Required for the action writer, except on a refusal made before the person is known (krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required, origin_not_allowed or group_protected), where it is optional and written when known. Optional for the controller writer: on membership.leave the writer marks the gap with affected_user_uid when it does not know the id; on membership.join it does not (the controller records the creation of the object, and the person is looked up later), so the id stays optional and unmarked there. krateo.audit.affected_user.uid is optional on user.delete (v0.35.0), and on deactivate.user, reactivate.user, session.logout, revoke.client_grant, accountinvitation.retention_delete and userlifecycle.retention_delete (v0.38.0): there it is the id the writer noted from its own lookup, always a UUID, and absent while none is noted, so on a refusal made before the lookup too. Nothing marks that. krateo.audit.affected_user.name stays optional beside it. On user.deactivate and user.reactivate (v0.37.0), and on user.deletion_request and user.deletion_withdraw (v0.38.0), it is required of the action writer in the same way, except on a refusal made before the person was looked up, where it is optional and always a UUID; with krateo.audit.denial_reason state_conflict or protection_unknown it may be absent when the account is gone or could not be read, and the record is then marked affected_user_uid. On user.read (v0.37.0) it is optional, never marked, and always a UUID; a refused read of the list of people has none. Only on membership.join, membership.leave, user.deactivate, user.reactivate, user.deletion_request, user.deletion_withdraw and user.read for the action writer, and only where the condition affected_uid_allowed holds for the controller writer. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, the id of the account that exists, optional because an account may have none; never derived from what was typed; forbidden with any other reason. Identity data: kept out of spans and ordinary logs. The identity_provider writer (v0.27.0): the provider's id of the account an account action (idp.account.*) was about, also when it is the actor's own, required when the action succeeded. A failure may have no account (a reset asked for with a name nobody has: no id, and never what was typed). Forbidden on idp.signin, idp.signout and idp.admin.*.",
+		Description:    "The identity provider's unchanging identifier of the person the membership action was done to (membership.join, membership.leave): an opaque string the provider assigned and never reuses, as the writer read it from the provider, never derived from a name or an address. Required for the action writer, except on a refusal made before the person is known (krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required, origin_not_allowed or group_protected), where it is optional and written when known. Optional for the controller writer: on membership.leave the writer marks the gap with affected_user_uid when it does not know the id; on membership.join it does not (the controller records the creation of the object, and the person is looked up later), so the id stays optional and unmarked there. krateo.audit.affected_user.uid is optional on user.delete (v0.35.0), and on deactivate.user, reactivate.user, session.logout, revoke.client_grant, accountinvitation.retention_delete and userlifecycle.retention_delete (v0.38.0): there it is the id the writer noted from its own lookup, always a UUID, and absent while none is noted, so on a refusal made before the lookup too. Nothing marks that. krateo.audit.affected_user.name stays optional beside it. On user.deactivate and user.reactivate (v0.37.0), and on user.deletion_request and user.deletion_withdraw (v0.38.0), it is required of the action writer in the same way, except on a refusal made before the person was looked up, where it is optional and always a UUID; with krateo.audit.denial_reason state_conflict or protection_unknown it may be absent when the account is gone or could not be read, and the record is then marked affected_user_uid. On user.read (v0.37.0) it is optional, never marked, and always a UUID; a refused read of the list of people has none. Only on membership.join, membership.leave, user.deactivate, user.reactivate, user.deletion_request, user.deletion_withdraw and user.read for the action writer, and only where the condition affected_uid_allowed holds for the controller writer. The request writer (v0.26.0) may write it only on a refused sign-in with krateo.audit.denial_reason bad_credentials, the id of the account that exists, optional because an account may have none; never derived from what was typed; forbidden with any other reason. Identity data: kept out of spans and ordinary logs. The identity_provider writer (v0.27.0): the provider's id of the account an account action (idp.account.*) was about, also when it is the actor's own, required when the action succeeded. A failure may have no account (a reset asked for with a name nobody has: no id, and never what was typed). On idp.admin.* (v0.39.0) it is optional and nothing marks its absence: the provider's id of the person the administrator's action was about, when it was about one. Forbidden on idp.signin and idp.signout.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional, OnlyWhen: CondAccountNamed},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelConditional, When: "the action is membership.join, membership.leave, user.deactivate, user.reactivate, user.deletion_request or user.deletion_withdraw and the person is known", Check: CondAffectedUIDExpected, Markable: true, MarkableWhen: CondUserAccessUIDUnknown, OnlyWhen: CondAffectedUIDAction},
 			WriterController:       {Level: LevelOptional, OnlyWhen: CondAffectedUIDAllowed},
 			WriterPAM:              {Level: LevelNotApplicable},
-			WriterIdentityProvider: {Level: LevelConditional, When: "an account action that succeeded: whose account it is, also when it is the actor's own", Check: CondIDPAccountSucceeded, OnlyWhen: CondIDPAccount},
+			WriterIdentityProvider: {Level: LevelConditional, When: "an account action that succeeded: whose account it is, also when it is the actor's own", Check: CondIDPAccountSucceeded, OnlyWhen: CondIDPAccountOrAdmin},
 		},
 	},
 	{
@@ -5446,14 +5598,14 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The group the action added the affected user to or removed them from, always the full path the group holds in the system that owns it (/org-a/dev), never a bare name that two groups may share. Written on the record of the action that changes the membership, so the record names the group by itself: the object that asked for the change may be gone when the record is read (a deleted membership). Only on the actions membership.join and membership.leave (a user was added to, or removed from, a group), and on membership.baseline, membership.request and membership.withdraw (v0.34.0; required on the last two, or marked). On them the controller writer SHOULD write it; it is optional in this release (a later release may require it), so a record of those actions without it conforms. It is not the member (that is krateo.audit.affected_user.name). It is handled as identity data, kept out of spans and ordinary logs, because a group path together with a member names a person's membership. Nothing but the path: no member list, no group attributes. A value that is present but not a full path is omitted by Emit and the marker membership_group (the controller writer's only) names the gap; an absent group is no gap and is not marked. From v0.25.0 the action writer writes it on all five group actions (group.create, group.describe, group.delete, membership.join, membership.leave), and requires it on them: the group is the subject of every one of those records, and it is a full path, with the leading slash. It is absent only on a refusal made before the group could be named: krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required or origin_not_allowed. The controller writer's stays optional and only on membership.join and membership.leave.",
+		Description:    "The group the action added the affected user to or removed them from, always the full path the group holds in the system that owns it (/org-a/dev), never a bare name that two groups may share. Written on the record of the action that changes the membership, so the record names the group by itself: the object that asked for the change may be gone when the record is read (a deleted membership). Only on the actions membership.join and membership.leave (a user was added to, or removed from, a group), and on membership.baseline, membership.request and membership.withdraw (v0.34.0; required on the last two, or marked). On them the controller writer SHOULD write it; it is optional in this release (a later release may require it), so a record of those actions without it conforms. It is not the member (that is krateo.audit.affected_user.name). It is handled as identity data, kept out of spans and ordinary logs, because a group path together with a member names a person's membership. Nothing but the path: no member list, no group attributes. A value that is present but not a full path is omitted by Emit and the marker membership_group (the controller writer's) names the gap; an absent group is no gap and is not marked. From v0.25.0 the action writer writes it on all five group actions (group.create, group.describe, group.delete, membership.join, membership.leave), and requires it on them: the group is the subject of every one of those records, and it is a full path, with the leading slash. It is absent only on a refusal made before the group could be named: krateo.audit.denial_reason not_administrator, human_required, group_names_not_full, step_up_required or origin_not_allowed. The controller writer's stays optional and only on membership.join and membership.leave. The identity_provider writer (v0.39.0) may write it on idp.admin.*: the group the administrator's action was about, as the path the group had when the event was read. The event itself may name the group by its id only (krateo.audit.identity_provider.group_id). Optional. When the group was looked up and not found, or its path is not a full path, the record has no path and names the marker membership_group, which is valid for this writer only beside the group's id.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
-			WriterAction:           {Level: LevelConditional, When: "the action is a group action and the group could be named", Check: CondGroupKnown},
+			WriterAction:           {Level: LevelConditional, When: "the action is a group action and the group could be named", Check: CondGroupKnown, NotWhen: CondIDPAdmin},
 			WriterController:       {Level: LevelConditional, When: "optional on membership.join, membership.leave and membership.baseline; required, or marked membership_group, on membership.request and membership.withdraw (v0.34.0)", Check: CondMembershipObjectStep, Markable: true, OnlyWhen: CondMembershipOrBaseline},
 			WriterPAM:              {Level: LevelNotApplicable},
-			WriterIdentityProvider: {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelOptional, OnlyWhen: CondIDPAdmin},
 		},
 	},
 	{
@@ -6960,6 +7112,93 @@ var schemaKeys = []KeySpec{
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelConditional, When: "the action is consent.record, or one of the three consent keys is present with a value (all three or none)", Check: CondConsentExpected},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyDecision,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"approved", "rejected"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondAccessRequestDecision,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "What was decided on an access request (v0.39.0): approved or rejected. The controller writer's, only on accessrequest.decision. A record of that action without it does not say what was decided. The decision of an access review is krateo.audit.review.decision.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelOptional},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyDecisionReason,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         []string{"incomplete", "not_eligible", "duplicate", "not_recognised", "other", "not_given"},
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondAccessRequestRejected,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "Why an access request was rejected (v0.39.0), from a closed list: incomplete (the request was not complete), not_eligible, duplicate, not_recognised (the person or the organisation was not recognised), other, or not_given (no reason was given: a fact, and no gap of the record). Required with the decision rejected, and no mark excuses it; refused anywhere else. The controller writer's.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelConditional, When: "the access request was rejected", Check: CondAccessRequestRejected},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelNotApplicable},
+		},
+	},
+	{
+		Name:           KeyDecisionTextGiven,
+		Type:           TypeBool,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       CondAccessRequestRejected,
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "Whether a text was written with the rejection of an access request (v0.39.0). The text is not part of the record. Optional, only with the decision rejected; absent is not stated. The controller writer's.",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelOptional},
 			WriterPAM:              {Level: LevelNotApplicable},
 			WriterIdentityProvider: {Level: LevelNotApplicable},
 		},
@@ -9506,14 +9745,14 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The application the person used, as the provider names it, when the event names one. Required when an actor is known and its class could not be established (the record is marked actor_class): the application is then what still tells who it was. identity_provider's (v0.27.0); from v0.32.0 also the request writer's, on authn.login.oidc, authn.login.oauth and authn.stepup.oidc, where it names the client authn uses at the provider and, with identity_provider.session_sha256, ties authn's record to the provider's record of the same sign-in. Refused on every other action.",
+		Description:    "The application the person used, as the provider names it, when the event names one. Required when an actor is known and its class could not be established (the record is marked actor_class): the application is then what still tells who it was. Not required on idp.account.impersonated (v0.39.0), whose event may name none. identity_provider's (v0.27.0); from v0.32.0 also the request writer's, on authn.login.oidc, authn.login.oauth and authn.stepup.oidc, where it names the client authn uses at the provider and, with identity_provider.session_sha256, ties authn's record to the provider's record of the same sign-in. Refused on every other action.",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelOptional, OnlyWhen: CondIDPLinkActions, Format: "printable_text"},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
 			WriterPAM:              {Level: LevelNotApplicable},
-			WriterIdentityProvider: {Level: LevelConditional, When: "an actor is known but its class could not be established; otherwise, when the event names one", Check: CondIDPActorUnclassified, Format: "printable_text"},
+			WriterIdentityProvider: {Level: LevelConditional, When: "an actor is known but its class could not be established, except on idp.account.impersonated; otherwise, when the event names one", Check: CondIDPActorUnclassified, Format: "printable_text"},
 		},
 	},
 	{
@@ -9638,7 +9877,7 @@ var schemaKeys = []KeySpec{
 		Semconv:        "none",
 		Values:         nil,
 		Format:         "",
-		Marker:         "",
+		Marker:         "resource_path",
 		Identity:       false,
 		Asserted:       false,
 		ReplacedBy:     "",
@@ -9651,20 +9890,20 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The path of the resource an administrator acted on, as the provider gives it, without a query or a fragment: at most 1024 printable characters, no ?, no # and no line break (format resource_path). A segment may be a name an administrator chose (roles/<name>, an alias). Required on idp.admin.*, forbidden elsewhere. identity_provider's only (v0.27.0).",
+		Description:    "The path of the resource an administrator acted on, as the provider gives it, without a query or a fragment: at most 1024 printable characters, no ?, no # and no line break (format resource_path). A segment may be a name an administrator chose (roles/<name>, an alias). On idp.admin.* it is present, or absent and marked resource_path (v0.39.0): the provider gave no path (the settings of a whole realm have none), or one that is not of the format. Forbidden elsewhere. identity_provider's only (v0.27.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
 			WriterPAM:              {Level: LevelNotApplicable},
-			WriterIdentityProvider: {Level: LevelConditional, When: "the action is an administrator action", Check: CondIDPAdmin, OnlyWhen: CondIDPAdmin, Format: "resource_path"},
+			WriterIdentityProvider: {Level: LevelConditional, When: "the action is an administrator action", Check: CondIDPAdmin, Markable: true, OnlyWhen: CondIDPAdmin, Format: "resource_path"},
 		},
 	},
 	{
-		Name:           KeyUserID,
+		Name:           KeyIdentityProviderGroupID,
 		Type:           TypeString,
-		Semconv:        "development",
+		Semconv:        "none",
 		Values:         nil,
 		Format:         "",
 		Marker:         "",
@@ -9680,14 +9919,188 @@ var schemaKeys = []KeySpec{
 		LessThan:       "",
 		MaxItems:       0,
 		EmptyList:      false,
-		Description:    "The identity provider's own, unchanging id of the ACTOR. Required when the action succeeded (somebody did it), optional on a denied or failed attempt, where the actor may be unknown, with no marker: a record that lacks it is simply missing it. For an account of the platform's own identity provider, it is the same value as the third element of authn's krateo.audit.identity.claim, so that the two can be matched; they are never matched by name. Identity data: kept out of spans and ordinary logs. Forbidden on idp.account.reset_requested, which has no actor. identity_provider's only (v0.27.0).",
+		Description:    "The provider's id of the group an administrator's action was about, when the event names one: a fact of the event, unlike the path in krateo.audit.membership.group, which the reader looks up by this id. Optional, only on idp.admin.*. Identity data, as the path is: beside a person it names a membership; kept out of spans and ordinary logs. identity_provider's only (v0.39.0).",
 		Writers: map[Writer]Requirement{
 			WriterRequest:          {Level: LevelNotApplicable},
 			WriterGateway:          {Level: LevelNotApplicable},
 			WriterAction:           {Level: LevelNotApplicable},
 			WriterController:       {Level: LevelNotApplicable},
 			WriterPAM:              {Level: LevelNotApplicable},
-			WriterIdentityProvider: {Level: LevelConditional, When: "the action succeeded (and is not a reset request, which has no actor)", Check: CondIDPActorRequired, NotWhen: CondIDPNoActor, Format: "printable_text"},
+			WriterIdentityProvider: {Level: LevelOptional, OnlyWhen: CondIDPAdmin, Format: "opaque_id"},
+		},
+	},
+	{
+		Name:           KeyIdentityProviderGroupsAtReading,
+		Type:           TypeStringSlice,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "groups_at_reading",
+		Identity:       true,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       50,
+		EmptyList:      true,
+		Description:    "The groups of the account an administrator created, as they were when the event was read: the reader asked the provider for them after the event. It is not a part of the event and does not say that anybody was added to a group by it; that is krateo.audit.membership.group. Each entry is a full path (/org-a/dev), sorted, none twice, at most 50 entries of 512 bytes each and 8,192 bytes together. An empty list with the count 0 says that the account had none. With neither this key nor the count nothing is known; the marker groups_at_reading says so where the groups were asked for and could not be read. A list that does not hold every group is marked value_left_out (cut at a limit) or access_list_entry (an entry that is no full path, or is too long), and the count has the real number; without one of these marks a list shorter than its count is a finding (krateo.audit.incomplete, missing). Only on idp.admin.create with the outcome success and the resource type USER, or REALM where the path of the resource is users/<id> and nothing more (a provider may give an account's creation the type of its realm). Identity data: kept out of spans and ordinary logs. identity_provider's only (v0.39.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelConditional, When: "krateo.audit.identity_provider.groups_at_reading_count is on the record", Check: CondIDPGroupsCounted, OnlyWhen: CondIDPUserCreated, Format: "group_path"},
+		},
+	},
+	{
+		Name:           KeyIdentityProviderGroupsAtReadingCount,
+		Type:           TypeInt,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            minOf(0),
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "How many groups the account had when the event was read. The real number: entries of krateo.audit.identity_provider.groups_at_reading that could not be recorded and entries beyond its limits are counted, a repeated entry once. 0 says that the groups were asked for and there were none; no count says that the number is not known. Never below the number of entries of the list. identity_provider's only (v0.39.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelConditional, When: "krateo.audit.identity_provider.groups_at_reading is on the record", Check: CondIDPGroupsListed, OnlyWhen: CondIDPUserCreated},
+		},
+	},
+	{
+		Name:           KeyIdentityProviderImpersonatorID,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "impersonator_id",
+		Identity:       true,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "The provider's id of the administrator in whose hands the session of the account was, as the provider names it on the event. The account itself is in user.id. Required, or marked impersonator_id, where krateo.audit.identity_provider.impersonator.name or .realm is on the record; the marker alone says that the session was in an administrator's hands and nothing is known of the administrator. Only on idp.signin, idp.signout and idp.account.* other than idp.account.impersonated, where the administrator is the actor (user.id). Not the impersonation of a Kubernetes request (krateo.audit.impersonated_user.*). Identity data: kept out of spans and ordinary logs. identity_provider's only (v0.39.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelConditional, When: "the record has the impersonator's name or realm", Check: CondIDPImpersonatorNamed, Markable: true, MarkableWhen: CondIDPImpersonatorActions, OnlyWhen: CondIDPImpersonatorActions, Format: "printable_text"},
+		},
+	},
+	{
+		Name:           KeyIdentityProviderImpersonatorName,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       true,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "The name of the administrator in krateo.audit.identity_provider.impersonator.id, when it is known: the reader's lookup of the id, or the name the provider itself put in the event for the administrator. Optional, nothing marks its absence. On the same actions as the id. Identity data: kept out of spans and ordinary logs. identity_provider's only (v0.39.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelOptional, OnlyWhen: CondIDPImpersonatorActions, Format: "printable_text"},
+		},
+	},
+	{
+		Name:           KeyIdentityProviderImpersonatorRealm,
+		Type:           TypeString,
+		Semconv:        "none",
+		Values:         nil,
+		Format:         "",
+		Marker:         "",
+		Identity:       false,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "The realm the administrator in krateo.audit.identity_provider.impersonator.id belongs to, when it is not the realm of the event (format realm_name). Two realms can hold the same name. Optional, on the same actions as the id. identity_provider's only (v0.39.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelOptional, OnlyWhen: CondIDPImpersonatorActions, Format: "realm_name"},
+		},
+	},
+	{
+		Name:           KeyUserID,
+		Type:           TypeString,
+		Semconv:        "development",
+		Values:         nil,
+		Format:         "",
+		Marker:         "actor_id",
+		Identity:       true,
+		Asserted:       false,
+		ReplacedBy:     "",
+		DualWrite:      false,
+		NoDualWrite:    nil,
+		OnlyWhen:       "",
+		NotWhen:        "",
+		CredentialFree: false,
+		Min:            nil,
+		LessThan:       "",
+		MaxItems:       0,
+		EmptyList:      false,
+		Description:    "The identity provider's own, unchanging id of the ACTOR. Required when the action succeeded (somebody did it), optional on a denied or failed attempt, where the actor may be unknown, with no marker: a record that lacks it is simply missing it. For an account of the platform's own identity provider, it is the same value as the third element of authn's krateo.audit.identity.claim, so that the two can be matched; they are never matched by name. Identity data: kept out of spans and ordinary logs. Forbidden on idp.account.reset_requested, which has no actor. On idp.account.impersonated (v0.39.0) it is the id of the administrator, never the account's own, and it is required on every outcome, or marked actor_id when it is not known: the marker is valid on that action only. On a record with an impersonator (krateo.audit.identity_provider.impersonator.*, or the marker impersonator_id) it is the id of the account whose session it was. identity_provider's only (v0.27.0).",
+		Writers: map[Writer]Requirement{
+			WriterRequest:          {Level: LevelNotApplicable},
+			WriterGateway:          {Level: LevelNotApplicable},
+			WriterAction:           {Level: LevelNotApplicable},
+			WriterController:       {Level: LevelNotApplicable},
+			WriterPAM:              {Level: LevelNotApplicable},
+			WriterIdentityProvider: {Level: LevelConditional, When: "the action succeeded (and is not a reset request, which has no actor), or is idp.account.impersonated with any outcome", Check: CondIDPActorRequired, Markable: true, MarkableWhen: CondIDPImpersonated, NotWhen: CondIDPNoActor, Format: "printable_text"},
 		},
 	},
 	{

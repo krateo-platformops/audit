@@ -4,7 +4,7 @@ title: audit — API
 description: The exported Go API of the audit package (emitter, schema, checker, claim parser, sanitiser), audittest, cmd/auditschema, and how each Event field maps to a record attribute.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, api]
-timestamp: 2026-12-27T00:00:00Z
+timestamp: 2027-01-01T00:00:00Z
 ---
 
 # API
@@ -108,6 +108,12 @@ const MetricRecordedMarkerUnattached = "krateo.audit.recorded_marker.unattached"
 | `audit.ActionGroupRead` | `krateo.action` `group.read` | v0.30.0, action writer: a refused read of a group, outcome `denied` only |
 | `audit.ActionUserDeletionRequest`, `audit.ActionUserDeletionWithdraw` (also of `audit.UserAccessActions()`) | `krateo.action` `user.deletion_request`, `user.deletion_withdraw` | v0.38.0, action writer: records of a person were put down for deletion after a period, or that was taken back; written by the rules of `user.deactivate`. A request also ends the person's access; no separate `user.deactivate` is written |
 | `audit.ActionAccountInvitationRetentionDelete`, `audit.ActionUserLifecycleRetentionDelete` | `krateo.action` `accountinvitation.retention_delete`, `userlifecycle.retention_delete` | v0.38.0, controller writer: an object was deleted after its period; an intent and a result; the object by its uid, `AffectedUserUID` optional (`audit.PersonIDActions()`) |
+| `IdentityProvider.GroupID`, and `AffectedUser`, `AffectedUserUID`, `MembershipGroup` on `audit.IdentityProviderAdminActions()` | `krateo.audit.identity_provider.group_id`, `krateo.audit.affected_user.{name,uid}`, `krateo.audit.membership.group` | v0.39.0, identity_provider writer, optional: the person and the group an administrator's action was about. `IdentityProvider.AffectedUserNameUnknown` marks `affected_user_name` beside the person's id (on account actions too), `IdentityProvider.MembershipGroupUnknown` marks `membership_group` beside the group's id |
+| `IdentityProvider.GroupsAtReading`, `IdentityProvider.GroupsAtReadingUnknown` | `krateo.audit.identity_provider.groups_at_reading`, `groups_at_reading_count` | v0.39.0, identity_provider writer, on an `idp.admin.create` that succeeded, of the resource type `audit.IdentityProviderResourceTypeUser`, or of `audit.IdentityProviderResourceTypeRealm` with a path of `audit.IdentityProviderUserPathPattern` (`users/<id>` and nothing more): the groups of the account when the event was read. nil is not known (no key; the second field marks `groups_at_reading`), an empty list is none. Emit sorts, removes repeats, counts, and cuts at 50 entries and 8,192 bytes (`value_left_out`); an entry that does not fit is left out (`access_list_entry`). Check reports a list shorter than its count without one of the two marks (`krateo.audit.incomplete`, `missing`), and one above the limits (`too-long`) on every record |
+| `audit.ActionIDPAccountImpersonated` | `krateo.action` `idp.account.impersonated` | v0.39.0, identity_provider writer: an administrator opened a session of an account. `UserID` is the administrator, or the record is marked `audit.MarkerActorID`; the account is `AffectedUserUID`. The account's own id or name as the actor is left out, and `EmitChecked` returns an error. An actor without a class is marked `actor_class` and needs no `IdentityProvider.ClientID` here, as it does on every other action |
+| `IdentityProvider.Impersonator` (`audit.Impersonator{ID, Name, Realm, Unknown}`), `audit.ImpersonatorActions()`, `audit.ImpersonatedSession(attrs)` | `krateo.audit.identity_provider.impersonator.{id,name,realm}` | v0.39.0, identity_provider writer: the administrator in whose hands the session of the account was; without an id the record is marked `audit.MarkerImpersonatorID`. The function tells a reader whether a record is of such a session |
+| `audit.MarkerResourcePath` | `krateo.audit.incomplete` `resource_path` | v0.39.0, identity_provider writer: an `idp.admin.*` without a path, or with one that is refused |
+| `audit.ActionAccessRequestDecision`, `Decision`, `DecisionReason`, `DecisionTextGiven` (`*bool`) | `krateo.action` `accessrequest.decision`, `krateo.audit.decision`, `decision_reason`, `decision_text_given` | v0.39.0, controller writer: `audit.Decisions()`, and with `audit.DecisionRejected` one of `audit.DecisionReasons()` (required, no marker) and whether a text was written (nil is not stated). Values off the lists, and the last two without a rejection, are left out |
 | `IdentityProvider.Realm` on `audit.AccountRealmActions()` | `krateo.audit.identity_provider.realm` | v0.38.0, controller and action writer, optional and never marked: the realm the account id belongs to, as configured. Emit leaves out a value that is not of the format `realm_name`, with no mark |
 | `audit.ActionUserDeactivate`, `audit.ActionUserReactivate` (`audit.UserAccessActions()`) | `krateo.action` `user.deactivate`, `user.reactivate` | v0.37.0, action writer: a person's access was ended or restored, an intent and a result or one denied result. Their own denial reasons are `audit.UserAccessReasons()`; `audit.GroupOnlyReasons()` are refused on them |
 | `audit.ActionUserRead` | `krateo.action` `user.read` | v0.37.0, action writer: a refused read of a person or of the list of people, outcome `denied` only; the id is a UUID or absent, never a name |
@@ -268,7 +274,8 @@ on an action that declares no set for it, or on a record with no action),
 `not-on-early-refusal` (v0.37.0: a key, or a value of a form, that `user.read`, or a `user.deactivate` or
 `user.reactivate` unless the record shows that the person was looked up, does not carry; `audit.EarlyRefusalKeys()`),
 `too-long` (v0.33.0: a value above the size limits, on a record that shows
-v0.33.0; `audit.MaxValueBytes`, `MaxAccessEntryBytes`, `MaxAccessListBytes`),
+v0.33.0, or in `krateo.audit.identity_provider.groups_at_reading`;
+`audit.MaxValueBytes`, `MaxAccessEntryBytes`, `MaxAccessListBytes`),
 `out-of-range` (an int below its
 minimum, or not below its `less_than` key: `confirmed_set.op` not below
 `confirmed_set.count`), `two-targets`, `legacy-without-replacement`,

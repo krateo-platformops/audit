@@ -60,6 +60,9 @@ var eventFieldKeys = map[string][]string{
 	"ConsentKind":                      {KeyConsentKind},
 	"ConsentTextVersion":               {KeyConsentTextVersion},
 	"ConsentGivenAt":                   {KeyConsentGivenAt},
+	"Decision":                         {KeyDecision},
+	"DecisionReason":                   {KeyDecisionReason},
+	"DecisionTextGiven":                {KeyDecisionTextGiven},
 	"GapCount":                         {KeyGapCount},
 	"GapFirst":                         {KeyGapFirst},
 	"GapLast":                          {KeyGapLast},
@@ -196,9 +199,20 @@ var eventFieldKeys = map[string][]string{
 	"IdentityProvider.ErrorCode":       {KeyIdentityProviderErrorCode},
 	"IdentityProvider.ResourceType":    {KeyIdentityProviderResourceType},
 	"IdentityProvider.ResourcePath":    {KeyIdentityProviderResourcePath},
+	"IdentityProvider.GroupID":         {KeyIdentityProviderGroupID},
+	"IdentityProvider.GroupsAtReading": {KeyIdentityProviderGroupsAtReading, KeyIdentityProviderGroupsAtReadingCount},
 	"CredentialType":                   {KeyCredentialType},
 	"ChangedFields":                    {KeyChangedFields},
 	"RequiredActions":                  {KeyRequiredActions},
+
+	"IdentityProvider.GroupsAtReadingUnknown":  nil, // not a key: the marker groups_at_reading
+	"IdentityProvider.AffectedUserNameUnknown": nil, // not a key: the marker affected_user_name
+	"IdentityProvider.MembershipGroupUnknown":  nil, // not a key: the marker membership_group
+
+	"IdentityProvider.Impersonator.ID":      {KeyIdentityProviderImpersonatorID},
+	"IdentityProvider.Impersonator.Name":    {KeyIdentityProviderImpersonatorName},
+	"IdentityProvider.Impersonator.Realm":   {KeyIdentityProviderImpersonatorRealm},
+	"IdentityProvider.Impersonator.Unknown": nil, // not a key: the marker impersonator_id
 }
 
 var timeType = reflect.TypeOf(time.Time{})

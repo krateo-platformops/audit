@@ -99,7 +99,7 @@
 # emitted without it and names the key's marker in krateo.audit.incomplete;
 # Check reports it as incomplete.
 
-updated: "2026-12-31T00:00:00Z" # the generated docs/schema.md timestamp
+updated: "2027-01-01T00:00:00Z" # the generated docs/schema.md timestamp
 schema_version: "1"
 event_name: audit
 
@@ -171,6 +171,7 @@ writers:
       - idp.account.provider_linked
       - idp.account.provider_unlinked
       - idp.account.created
+      - idp.account.impersonated
       - idp.admin.create
       - idp.admin.update
       - idp.admin.delete
@@ -179,7 +180,8 @@ writers:
       An event an identity provider recorded itself, fetched by a reader from
       the provider's own event store (v0.27.0): a sign-in or a sign-out, a
       change to an account (a credential set or removed, a reset asked for, an
-      e-mail changed or verified, a profile changed, a set-up link used) and
+      e-mail changed or verified, a profile changed, a set-up link used, a
+      session opened by an administrator) and
       an administrator's action on the provider. The reader was asked for
       nothing, sent nothing and decided nothing, so there is no verb, no HTTP
       method, no status code, no trace, no delegation and no Kubernetes
@@ -652,7 +654,8 @@ conditions:
     description: >-
       krateo.audit.membership.group may be written: group_action, or
       krateo.action is membership.baseline, membership.request or
-      membership.withdraw (v0.34.0).
+      membership.withdraw (v0.34.0), or one of the administrator actions of an
+      identity provider (idp_admin, v0.39.0).
   - id: group_count_allowed
     go: CondGroupCountAllowed
     description: >-
@@ -744,6 +747,16 @@ conditions:
       krateo.action is consent.record, or any of the keys
       krateo.audit.consent.kind, text_version and given_at is present with a value (v0.35.0):
       then all three are required, since they are always all written or none.
+  - id: access_request_decision
+    go: CondAccessRequestDecision
+    description: >-
+      krateo.action is accessrequest.decision (v0.39.0): an access request was
+      decided.
+  - id: access_request_rejected
+    go: CondAccessRequestRejected
+    description: >-
+      krateo.action is accessrequest.decision and krateo.audit.decision is
+      rejected (v0.39.0).
   - id: membership_object_step
     go: CondMembershipObjectStep
     description: >-
@@ -919,7 +932,7 @@ conditions:
   - id: idp_account
     go: CondIDPAccount
     description: >-
-      krateo.action is one of the account actions of an identity provider: idp.account.credential_set, credential_removed, reset_requested, email_changed, email_verified, profile_changed, setup_link_used, provider_linked, provider_unlinked or created (audit.IdentityProviderAccountActions).
+      krateo.action is one of the account actions of an identity provider: idp.account.credential_set, credential_removed, reset_requested, email_changed, email_verified, profile_changed, setup_link_used, provider_linked, provider_unlinked, created or impersonated (v0.39.0) (audit.IdentityProviderAccountActions).
   - id: idp_credential
     go: CondIDPCredential
     description: >-
@@ -955,7 +968,46 @@ conditions:
   - id: idp_no_actor
     go: CondIDPNoActor
     description: >-
-      krateo.action is idp.account.reset_requested: anybody can ask for a reset, so the record has no actor.
+      krateo.action is idp.account.reset_requested: anybody can ask for a reset, so the record has no actor. Or krateo.action is idp.account.impersonated (v0.39.0) and what stands as the actor is the account itself: user.id is krateo.audit.affected_user.uid, or, with no user.id and no krateo.audit.identity_provider.actor_realm other than krateo.audit.identity_provider.realm, user.name is krateo.audit.affected_user.name. The actor of that action is the administrator.
+  # v0.39.0.
+  - id: idp_account_or_admin
+    go: CondIDPAccountOrAdmin
+    description: >-
+      krateo.action is one of the account actions (idp_account) or one of the
+      administrator actions (idp_admin) of an identity provider: the actions
+      that may name the person they are about.
+  - id: idp_user_created
+    go: CondIDPUserCreated
+    description: >-
+      krateo.action is idp.admin.create, krateo.audit.outcome is success, and
+      krateo.audit.identity_provider.resource_type is USER, or is REALM with a
+      krateo.audit.identity_provider.resource_path that is users/ and one id,
+      with nothing before it and no further slash: an administrator created an
+      account.
+  - id: idp_groups_listed
+    go: CondIDPGroupsListed
+    description: >-
+      krateo.audit.identity_provider.groups_at_reading is present, an empty
+      list too.
+  - id: idp_groups_counted
+    go: CondIDPGroupsCounted
+    description: >-
+      krateo.audit.identity_provider.groups_at_reading_count is present.
+  - id: idp_impersonated
+    go: CondIDPImpersonated
+    description: >-
+      krateo.action is idp.account.impersonated.
+  - id: idp_impersonator_actions
+    go: CondIDPImpersonatorActions
+    description: >-
+      krateo.action is idp.signin, idp.signout or one of the account actions
+      (idp_account) other than idp.account.impersonated, whose actor is the
+      administrator already (audit.ImpersonatorActions).
+  - id: idp_impersonator_named
+    go: CondIDPImpersonatorNamed
+    description: >-
+      krateo.audit.identity_provider.impersonator.name or
+      krateo.audit.identity_provider.impersonator.realm is present.
   - id: not_succeeded
     go: CondNotSucceeded
     description: >-
@@ -980,7 +1032,9 @@ conditions:
       krateo.audit.outcome is success and krateo.action is an identity-provider
       action other than idp.account.reset_requested: an action that succeeded
       was done by somebody, so the provider's id of that actor must be on the
-      record. On a denied or failed attempt the actor may be unknown.
+      record. On a denied or failed attempt the actor may be unknown. Or
+      krateo.action is idp.account.impersonated, whatever the outcome
+      (v0.39.0): there the id is present, or marked actor_id.
   - id: idp_actor_known
     go: CondIDPActorKnown
     description: >-
@@ -988,7 +1042,7 @@ conditions:
   - id: idp_actor_unclassified
     go: CondIDPActorUnclassified
     description: >-
-      user.id is present and krateo.audit.actor_class is not: the reader could not establish the actor's class (an actor of a realm it may not look into), so the application the person used must say who it was.
+      user.id is present and krateo.audit.actor_class is not: the reader could not establish the actor's class (an actor of a realm it may not look into), so the application the person used must say who it was. Not on idp.account.impersonated, whose event may name no application.
   - id: grant_unread
     go: CondGrantUnread
     description: >-
@@ -1852,7 +1906,7 @@ standalone_markers:
       1,024 bytes, and the value is its first part followed by ...TRUNCATED. The
       key is present with the beginning of it; it is not the whole user agent.
   - id: access_list_entry
-    only: [request, controller]
+    only: [request, controller, identity_provider]
     description: >-
       at least one entry of a list of this record (the recipients before or
       after, the permissions added or removed, v0.33.0) could not be written
@@ -2011,7 +2065,11 @@ keys:
       at the time of fetching, not at the time of the event; when the account
       no longer exists only user.id remains, and nothing marks that. The key
       is optional there, and forbidden on idp.account.reset_requested, which
-      has no actor.
+      has no actor. On idp.account.impersonated (v0.39.0) it is the
+      administrator's name: the lookup, or the name the provider itself put in
+      the event for the administrator. On a record with an impersonator
+      (krateo.audit.identity_provider.impersonator.*, or the marker
+      impersonator_id) it is the name of the account whose session it was.
     marker: actor
     writers:
       request: {level: conditional, when: "the record does not say the caller was unknown (v0.26.0: a sign-in refused before any account was identified has no caller, and so no user.name, no gap and no marker; nor has a token exchange refused for its subject token, where the name is optional: caller_optional)", check: caller_required, markable: true, only_when: caller_known}
@@ -2075,10 +2133,14 @@ keys:
       The identity_provider writer (v0.27.0) writes it when an actor is known
       (user.id) and the reader could establish its class; human, or the class
       of a program. There is no class unknown: when the reader cannot
-      establish it (an actor of a realm it may not look into) it omits the
-      key and marks it actor_class, as every writer does, and then
+      establish it (an actor of a realm it may not look into, or an actor
+      whose account could not be looked up) it omits the
+      key and marks it actor_class, as every writer does. Such an actor is
+      not known to be a person and not known to be a program: a reader counts
+      it as neither. Then
       krateo.audit.identity_provider.client_id is required, so that the actor
-      can still be recognised. Forbidden on idp.account.reset_requested,
+      can still be recognised, except on idp.account.impersonated, whose event
+      may name no application. Forbidden on idp.account.reset_requested,
       which has no actor.
     writers:
       request: {level: conditional, when: "the token carries a known principal claim, or the request carried no credential and was served as the public identity, and the caller is required (caller_required)", check: caller_required, markable: true, values: [human, agent, controller, service, public], only_when: caller_known, not_when: person_actor_not_human}
@@ -2257,7 +2319,7 @@ keys:
     semconv: none
     identity: true
     marker: affected_user_name
-    marker_only: [action]
+    marker_only: [action, identity_provider]
     description: >-
       The user the action was done TO, when that is not the actor: separates
       "done to alice" from "done by alice". Never equal to user.name,
@@ -2275,8 +2337,13 @@ keys:
       also when it is the actor's own (the rule above does not apply there).
       As for user.name it is the reader's LOOKUP of the account's id at the
       time it fetched, never taken from the event (what was typed is never
-      written); when the account no longer exists only the id remains, and
-      nothing marks that.
+      written); when the account no longer exists only the id remains. From
+      v0.39.0 the reader may then name the marker affected_user_name: the name
+      was looked up and not found. The marker is valid for this writer only
+      beside krateo.audit.affected_user.uid, and its absence says nothing.
+      From v0.39.0 the key is also allowed on idp.admin.*, optional: the person
+      the administrator's action was about, when it was about one. It may be
+      the administrator's own account.
       The request writer (v0.29.0) also writes it on authn.session.end and
       authn.session.unblock, where it is required with outcome success only
       and written when known on a denied or failed record, never a placeholder
@@ -2328,7 +2395,7 @@ keys:
       action: {level: conditional, when: "the action is user.deactivate, user.reactivate, user.deletion_request or user.deletion_withdraw and the person was looked up (v0.37.0: required, or marked affected_user_name); otherwise optional", check: user_access_person, markable: true, markable_when: user_access_person}
       controller: {level: conditional, when: "the action is access.mark.set, access.mark.remove (v0.30.0: required), accessrequest.expire, user.delete, membership.request or membership.withdraw (v0.34.0: required), or the object is about a user, or a role binding has exactly one recipient and it is a person (v0.33.0)", check: person_named, not_when: review_person_unexpected}
       pam: {level: conditional, when: "the action is pam.replay and the outcome is success (v0.32.0: required; on a failure written when known)", check: pam_replay_person, only_when: pam_replay_answered, format: printable_text}
-      identity_provider: {level: optional, only_when: idp_account, format: printable_text}
+      identity_provider: {level: optional, only_when: idp_account_or_admin, format: printable_text}
 
   # v0.25.0: the identity provider's own, unchanging id of the person a
   # membership action was done to. A name can be renamed and reused; this
@@ -2379,15 +2446,17 @@ keys:
       (v0.27.0): the provider's id of the account an account action
       (idp.account.*) was about, also when it is the actor's own, required
       when the action succeeded. A failure may have no account (a reset asked
-      for with a name nobody has: no id, and never what was typed). Forbidden
-      on idp.signin, idp.signout and idp.admin.*.
+      for with a name nobody has: no id, and never what was typed). On
+      idp.admin.* (v0.39.0) it is optional and nothing marks its absence: the
+      provider's id of the person the administrator's action was about, when it
+      was about one. Forbidden on idp.signin and idp.signout.
     writers:
       request: {level: optional, only_when: account_named}
       gateway: not_applicable
       action: {level: conditional, when: "the action is membership.join, membership.leave, user.deactivate, user.reactivate, user.deletion_request or user.deletion_withdraw and the person is known", check: affected_uid_expected, markable: true, markable_when: user_access_uid_unknown, only_when: affected_uid_action}
       controller: {level: optional, only_when: affected_uid_allowed}
       pam: not_applicable
-      identity_provider: {level: conditional, when: "an account action that succeeded: whose account it is, also when it is the actor's own", check: idp_account_succeeded, only_when: idp_account}
+      identity_provider: {level: conditional, when: "an account action that succeeded: whose account it is, also when it is the actor's own", check: idp_account_succeeded, only_when: idp_account_or_admin}
 
   # v0.25.0: how many people a group deletion concerns.
   - name: krateo.audit.group.member_count
@@ -3816,7 +3885,7 @@ keys:
     identity: true
     format: group_path
     marker: membership_group
-    marker_only: [controller]
+    marker_only: [controller, identity_provider]
     only_when: group_named_allowed
     description: >-
       The group the action added the affected user to or removed them from,
@@ -3835,7 +3904,7 @@ keys:
       together with a member names a person's membership. Nothing but the
       path: no member list, no group attributes. A value that is
       present but not a full path is omitted by Emit and the marker
-      membership_group (the controller writer's only) names the gap; an absent
+      membership_group (the controller writer's) names the gap; an absent
       group is no gap and is not marked.
       From v0.25.0 the action writer writes it on all five group actions
       (group.create, group.describe, group.delete, membership.join,
@@ -3846,13 +3915,20 @@ keys:
       group_names_not_full, step_up_required or origin_not_allowed. The
       controller writer's stays optional and only on membership.join and
       membership.leave.
+      The identity_provider writer (v0.39.0) may write it on idp.admin.*: the
+      group the administrator's action was about, as the path the group had
+      when the event was read. The event itself may name the group by its id
+      only (krateo.audit.identity_provider.group_id). Optional. When the group
+      was looked up and not found, or its path is not a full path, the record
+      has no path and names the marker membership_group, which is valid for this
+      writer only beside the group's id.
     writers:
       request: not_applicable
       gateway: not_applicable
-      action: {level: conditional, when: the action is a group action and the group could be named, check: group_known}
+      action: {level: conditional, when: the action is a group action and the group could be named, check: group_known, not_when: idp_admin}
       controller: {level: conditional, when: "optional on membership.join, membership.leave and membership.baseline; required, or marked membership_group, on membership.request and membership.withdraw (v0.34.0)", check: membership_object_step, markable: true, only_when: membership_or_baseline}
       pam: not_applicable
-      identity_provider: not_applicable
+      identity_provider: {level: optional, only_when: idp_admin}
 
   # v0.15.0 (authn#155, the rulings on audit#37 of 2026-11-13, as amended
   # after authn's input). The issued token's audience decides where the
@@ -4818,6 +4894,64 @@ keys:
       gateway: not_applicable
       action: not_applicable
       controller: {level: conditional, when: "the action is consent.record, or one of the three consent keys is present with a value (all three or none)", check: consent_expected}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  # v0.39.0: the decision on an access request.
+  - name: krateo.audit.decision
+    go: Decision
+    type: string
+    semconv: none
+    values: [approved, rejected]
+    only_when: access_request_decision
+    description: >-
+      What was decided on an access request (v0.39.0): approved or rejected.
+      The controller writer's, only on accessrequest.decision. A record of that
+      action without it does not say what was decided. The decision of an access
+      review is krateo.audit.review.decision.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: optional}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.decision_reason
+    go: DecisionReason
+    type: string
+    semconv: none
+    values: [incomplete, not_eligible, duplicate, not_recognised, other, not_given]
+    only_when: access_request_rejected
+    description: >-
+      Why an access request was rejected (v0.39.0), from a closed list:
+      incomplete (the request was not complete), not_eligible, duplicate,
+      not_recognised (the person or the organisation was not recognised), other,
+      or not_given (no reason was given: a fact, and no gap of the record).
+      Required with the decision rejected, and no mark excuses it; refused
+      anywhere else. The controller writer's.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: conditional, when: the access request was rejected, check: access_request_rejected}
+      pam: not_applicable
+      identity_provider: not_applicable
+
+  - name: krateo.audit.decision_text_given
+    go: DecisionTextGiven
+    type: bool
+    semconv: none
+    only_when: access_request_rejected
+    description: >-
+      Whether a text was written with the rejection of an access request
+      (v0.39.0). The text is not part of the record. Optional, only with the
+      decision rejected; absent is not stated. The controller writer's.
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: {level: optional}
       pam: not_applicable
       identity_provider: not_applicable
 
@@ -6520,7 +6654,8 @@ keys:
       The application the person used, as the provider names it, when the event
       names one. Required when an actor is known and its class could not be
       established (the record is marked actor_class): the application is then what
-      still tells who it was. identity_provider's (v0.27.0); from v0.32.0 also the
+      still tells who it was. Not required on idp.account.impersonated (v0.39.0),
+      whose event may name none. identity_provider's (v0.27.0); from v0.32.0 also the
       request writer's, on authn.login.oidc, authn.login.oauth and
       authn.stepup.oidc, where it names the client authn uses at the provider and,
       with identity_provider.session_sha256, ties authn's record to the provider's
@@ -6531,7 +6666,7 @@ keys:
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
-      identity_provider: {level: conditional, when: "an actor is known but its class could not be established; otherwise, when the event names one", check: idp_actor_unclassified, format: printable_text}
+      identity_provider: {level: conditional, when: "an actor is known but its class could not be established, except on idp.account.impersonated; otherwise, when the event names one", check: idp_actor_unclassified, format: printable_text}
 
   - name: krateo.audit.identity_provider.session_sha256
     go: IdentityProviderSessionSHA256
@@ -6625,39 +6760,192 @@ keys:
     go: IdentityProviderResourcePath
     type: string
     semconv: none
+    marker: resource_path
+    marker_only: [identity_provider]
     description: >-
       The path of the resource an administrator acted on, as the provider gives
       it, without a query or a fragment: at most 1024 printable characters, no ?,
       no # and no line break (format resource_path). A segment may be a name an
-      administrator chose (roles/<name>, an alias). Required on idp.admin.*,
-      forbidden elsewhere. identity_provider's only (v0.27.0).
+      administrator chose (roles/<name>, an alias). On idp.admin.* it is present,
+      or absent and marked resource_path (v0.39.0): the provider gave no path
+      (the settings of a whole realm have none), or one that is not of the
+      format. Forbidden elsewhere. identity_provider's only (v0.27.0).
     writers:
       request: not_applicable
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
-      identity_provider: {level: conditional, when: the action is an administrator action, check: idp_admin, only_when: idp_admin, format: resource_path}
+      identity_provider: {level: conditional, when: the action is an administrator action, check: idp_admin, markable: true, only_when: idp_admin, format: resource_path}
+
+  # v0.39.0.
+  - name: krateo.audit.identity_provider.group_id
+    go: IdentityProviderGroupID
+    type: string
+    semconv: none
+    identity: true
+    description: >-
+      The provider's id of the group an administrator's action was about, when
+      the event names one: a fact of the event, unlike the path in
+      krateo.audit.membership.group, which the reader looks up by this id.
+      Optional, only on idp.admin.*. Identity data, as the path is: beside a
+      person it names a membership; kept out of spans and ordinary logs.
+      identity_provider's only (v0.39.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: optional, only_when: idp_admin, format: opaque_id}
+
+  - name: krateo.audit.identity_provider.groups_at_reading
+    go: IdentityProviderGroupsAtReading
+    type: string[]
+    semconv: none
+    identity: true
+    max_items: 50
+    empty_list: true
+    marker: groups_at_reading
+    marker_only: [identity_provider]
+    description: >-
+      The groups of the account an administrator created, as they were when the
+      event was read: the reader asked the provider for them after the event.
+      It is not a part of the event and does not say that anybody was added to
+      a group by it; that is krateo.audit.membership.group. Each entry is a
+      full path (/org-a/dev), sorted, none twice, at most 50 entries of 512
+      bytes each and 8,192 bytes together. An empty list with the count 0 says
+      that the account had none. With neither this key nor the count nothing is
+      known; the marker groups_at_reading says so where the groups were asked
+      for and could not be read. A list that does not hold every group is marked
+      value_left_out (cut at a limit) or access_list_entry (an entry that is no
+      full path, or is too long), and the count has the real number; without
+      one of these marks a list shorter than its count is a finding
+      (krateo.audit.incomplete, missing). Only on
+      idp.admin.create with the outcome success and the resource type USER, or
+      REALM where the path of the resource is users/<id> and nothing more (a
+      provider may give an account's creation the type of its realm).
+      Identity data: kept out of spans and ordinary logs. identity_provider's
+      only (v0.39.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: conditional, when: "krateo.audit.identity_provider.groups_at_reading_count is on the record", check: idp_groups_counted, only_when: idp_user_created, format: group_path}
+
+  - name: krateo.audit.identity_provider.groups_at_reading_count
+    go: IdentityProviderGroupsAtReadingCount
+    type: int
+    semconv: none
+    minimum: 0
+    description: >-
+      How many groups the account had when the event was read. The real number:
+      entries of krateo.audit.identity_provider.groups_at_reading that could not
+      be recorded and entries beyond its limits are counted, a repeated entry
+      once. 0 says that the groups were asked for and there were none; no count
+      says that the number is not known. Never below the number of entries of
+      the list. identity_provider's only (v0.39.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: conditional, when: "krateo.audit.identity_provider.groups_at_reading is on the record", check: idp_groups_listed, only_when: idp_user_created}
+
+  - name: krateo.audit.identity_provider.impersonator.id
+    go: IdentityProviderImpersonatorID
+    type: string
+    semconv: none
+    identity: true
+    marker: impersonator_id
+    marker_only: [identity_provider]
+    description: >-
+      The provider's id of the administrator in whose hands the session of the
+      account was, as the provider names it on the event. The account itself is
+      in user.id. Required, or marked impersonator_id, where
+      krateo.audit.identity_provider.impersonator.name or .realm is on the
+      record; the marker alone says that the session was in an administrator's
+      hands and nothing is known of the administrator. Only on idp.signin,
+      idp.signout and idp.account.* other than idp.account.impersonated, where
+      the administrator is the actor (user.id). Not the impersonation of a
+      Kubernetes request (krateo.audit.impersonated_user.*). Identity data: kept
+      out of spans and ordinary logs. identity_provider's only (v0.39.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: conditional, when: "the record has the impersonator's name or realm", check: idp_impersonator_named, markable: true, markable_when: idp_impersonator_actions, only_when: idp_impersonator_actions, format: printable_text}
+
+  - name: krateo.audit.identity_provider.impersonator.name
+    go: IdentityProviderImpersonatorName
+    type: string
+    semconv: none
+    identity: true
+    description: >-
+      The name of the administrator in
+      krateo.audit.identity_provider.impersonator.id, when it is known: the
+      reader's lookup of the id, or the name the provider itself put in the
+      event for the administrator. Optional, nothing marks its absence. On the
+      same actions as the id. Identity data: kept out of spans and ordinary
+      logs. identity_provider's only (v0.39.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: optional, only_when: idp_impersonator_actions, format: printable_text}
+
+  - name: krateo.audit.identity_provider.impersonator.realm
+    go: IdentityProviderImpersonatorRealm
+    type: string
+    semconv: none
+    description: >-
+      The realm the administrator in
+      krateo.audit.identity_provider.impersonator.id belongs to, when it is not
+      the realm of the event (format realm_name). Two realms can hold the same
+      name. Optional, on the same actions as the id. identity_provider's only
+      (v0.39.0).
+    writers:
+      request: not_applicable
+      gateway: not_applicable
+      action: not_applicable
+      controller: not_applicable
+      pam: not_applicable
+      identity_provider: {level: optional, only_when: idp_impersonator_actions, format: realm_name}
 
   - name: user.id
     go: UserID
     type: string
     semconv: development
     identity: true
+    marker: actor_id
+    marker_only: [identity_provider]
     description: >-
       The identity provider's own, unchanging id of the ACTOR. Required when the action succeeded (somebody did it), optional on a denied or failed attempt, where the actor may be unknown, with no marker: a record that lacks it is simply missing it.
       For an account of the platform's own identity provider, it is the same value
       as the third element of authn's krateo.audit.identity.claim, so that the two
       can be matched; they are never matched by name. Identity data: kept out of
       spans and ordinary logs. Forbidden on idp.account.reset_requested, which has
-      no actor. identity_provider's only (v0.27.0).
+      no actor. On idp.account.impersonated (v0.39.0) it is the id of the
+      administrator, never the account's own, and it is required on every
+      outcome, or marked actor_id when it is not known: the marker is valid on
+      that action only. On a record with an impersonator
+      (krateo.audit.identity_provider.impersonator.*, or the marker
+      impersonator_id) it is the id of the account whose session it was.
+      identity_provider's only (v0.27.0).
     writers:
       request: not_applicable
       gateway: not_applicable
       action: not_applicable
       controller: not_applicable
       pam: not_applicable
-      identity_provider: {level: conditional, when: "the action succeeded (and is not a reset request, which has no actor)", check: idp_actor_required, not_when: idp_no_actor, format: printable_text}
+      identity_provider: {level: conditional, when: "the action succeeded (and is not a reset request, which has no actor), or is idp.account.impersonated with any outcome", check: idp_actor_required, markable: true, markable_when: idp_impersonated, not_when: idp_no_actor, format: printable_text}
 
   - name: krateo.audit.credential.type
     go: CredentialType

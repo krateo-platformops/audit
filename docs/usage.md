@@ -4,7 +4,7 @@ title: audit — usage
 description: Install the package, when and how to emit, who the actor is, adopting v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.9.0, v0.10.0, v0.11.0, v0.12.0, v0.13.0, v0.14.0, v0.15.0, v0.16.0, v0.17.0, v0.18.0, v0.19.0 and v0.20.0, testing a writer against the schema, and checking the live table.
 resource: github.com/krateo-platformops/audit
 tags: [library, audit, usage]
-timestamp: 2026-12-29T00:00:00Z
+timestamp: 2027-01-01T00:00:00Z
 ---
 
 # Usage
@@ -1521,7 +1521,8 @@ successfully.
 Lists (`changed_fields`, `required_actions`) must be sorted, without repeats and
 at most 32 long; `Emit` never sorts them for you. `user.id` is required when the
 action succeeded (except `idp.account.reset_requested`, which has no actor) and
-optional when it was denied or failed.
+optional when it was denied or failed; on `idp.account.impersonated` (v0.39.0) it
+is required, or marked `actor_id`, with any outcome.
 
 ## Adopting v0.28.0
 
@@ -2072,6 +2073,76 @@ came through an outside provider. An administrator's creation of an account is
 not this action: it is `idp.admin.create`. A `provider_linked` or
 `provider_unlinked` that failed takes the provider's error code and needs no
 broker.
+
+## What an administrator's action was about (v0.39.0)
+
+The `idp.admin.*` records of the identity_provider writer may name the person and
+the group. Set what the event or the reader's lookup gives, and say what was
+looked up and not found: Emit does not guess which of the two an empty field is.
+
+| Fact | `Event` field | Key | Not found |
+|---|---|---|---|
+| the person's id | `AffectedUserUID` | `krateo.audit.affected_user.uid` | nothing marks it |
+| the person's name | `AffectedUser` | `krateo.audit.affected_user.name` | `IdentityProvider.AffectedUserNameUnknown`, marker `affected_user_name` |
+| the group's id | `IdentityProvider.GroupID` | `krateo.audit.identity_provider.group_id` | nothing marks it |
+| the group's path | `MembershipGroup` | `krateo.audit.membership.group` | `IdentityProvider.MembershipGroupUnknown`, marker `membership_group` |
+| a created account's groups | `IdentityProvider.GroupsAtReading` | `krateo.audit.identity_provider.groups_at_reading`, `groups_at_reading_count` | `IdentityProvider.GroupsAtReadingUnknown`, marker `groups_at_reading` |
+| the path of the resource | `IdentityProvider.ResourcePath` | `krateo.audit.identity_provider.resource_path` | an empty path, marker `resource_path` |
+
+The name, the path of the group and the groups are as they were when the event
+was READ. `GroupsAtReading` nil is "not known", an empty list is "none": show the
+first as unknown and the second as no groups. The list never says that the action
+added the person to a group. When the count is larger than the list, show "n of
+m". Give every group: of a list that could be read in part only, leave the field nil
+and set `GroupsAtReadingUnknown`, since Emit counts what it is given. Emit marks a
+list it shortens (`value_left_out`, `access_list_entry`); a record whose list is
+shorter than its count without one of the two is reported
+`krateo.audit.incomplete: missing`. A list goes only on an `idp.admin.create`
+that succeeded, of the resource type `USER`
+(`audit.IdentityProviderResourceTypeUser`), or of the type `REALM`
+(`audit.IdentityProviderResourceTypeRealm`) when the path of the resource is
+`users/<id>` and nothing more: one id, nothing before `users/`, no further slash
+(`audit.IdentityProviderUserPathPattern`). Anywhere else `EmitChecked` names it
+as refused. Write the type and the path as the provider gives them.
+
+## The session of an account in an administrator's hands (v0.39.0)
+
+`idp.account.impersonated` says that an administrator opened a session of an
+account. `Event.UserID` and `Event.UserName` are the ADMINISTRATOR, with
+`Event.IdentityProvider.ActorRealm` when they belong to another realm, and
+`Event.AffectedUserUID` and `Event.AffectedUser` the account, never the other way
+round. When the administrator is not known leave `UserID` empty: the record is
+marked `actor_id`. Set `Event.AffectedUserUID` whenever the event names the account,
+on an attempt that failed too: it is what Emit compares `UserID` with, so without it
+the account's id would stand as the administrator's. An `ActorRealm` equal to
+`Event.IdentityProvider.Realm` counts as none. When the class of the
+administrator is not known leave `ActorClass` empty: the record is marked
+`actor_class`, and `Event.IdentityProvider.ClientID` is not required here, since
+the event may name no application. Set it when the event does.
+
+On `idp.signin`, `idp.signout` and every other `idp.account.*`
+(`audit.ImpersonatorActions()`), `Event.IdentityProvider.Impersonator` names the
+administrator in whose hands the session was: `ID`, `Name`, `Realm`, or `Unknown`
+when nothing is known but that there was one. `UserID` stays the account there.
+
+A reader asks `audit.ImpersonatedSession(attrs)` whose action a record is. It is true for `idp.account.impersonated`, for a
+record with any `krateo.audit.identity_provider.impersonator.*` key, and for one
+that names the marker `impersonator_id`. An actor class that is marked is not
+known: count such an actor neither as a person nor as a program.
+
+## The decision on an access request (v0.39.0)
+
+`accessrequest.decision` (`audit.ActionAccessRequestDecision`, the controller
+writer's) says what was decided: `Event.Decision` is `audit.DecisionApproved` or
+`audit.DecisionRejected`. With a rejection set `Event.DecisionReason`, one of
+`audit.DecisionReasons()`. `audit.DecisionReasonNotGiven` says that no reason was
+given; Emit never fills it in, and a rejection without a reason is reported
+`missing`. `Event.DecisionTextGiven` says whether a text was written (nil: not
+stated). The text is not part of the record: a reason that is not on the list is
+left out. Check does not demand `krateo.audit.decision`, so test for it in the
+writer. The person who decided is `Event.ActedByName`, with `Event.ActedBySource`
+for how far the name can be trusted; the person who asked is `Event.AffectedUser`.
+The actor (`user.name`) is the controller itself and neither of the two.
 
 ## Adopting v0.31.0
 

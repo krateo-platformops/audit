@@ -111,6 +111,11 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 	"krateo.audit.moved_to.claim", "krateo.audit.move.reason", "krateo.audit.asserted.reference",
 	// v0.38.0: no account is known for a username that is retired.
 	"krateo.audit.affected_user.no_claim",
+	// v0.39.0: the group and the groups an administrator's action was about, and the administrator in a session.
+	"krateo.audit.identity_provider.group_id", "krateo.audit.identity_provider.groups_at_reading", "krateo.audit.identity_provider.groups_at_reading_count",
+	"krateo.audit.identity_provider.impersonator.id", "krateo.audit.identity_provider.impersonator.name", "krateo.audit.identity_provider.impersonator.realm",
+	// v0.39.0: the decision on an access request.
+	"krateo.audit.decision", "krateo.audit.decision_reason", "krateo.audit.decision_text_given",
 	// v0.33.0-rc.2: how many groups a person has, written only where the list was cut.
 	"krateo.audit.user.roles_count", "krateo.audit.impersonated_user.roles_count", "krateo.audit.left_out_bytes",
 	// v0.32.0: a recording kept in pieces, the replay's check, the source of a step's time and the steps of a grant.
@@ -123,9 +128,10 @@ var diffGroupKeys = []string{"krateo.audit.affected_user.uid", "krateo.audit.gro
 // whose success the release makes stricter (the audience, the approver).
 func diffUsesNewAction(action string) bool {
 	return action == "grant.exchange" || action == "token.exchange" ||
-		action == "idp.account.provider_linked" || action == "idp.account.provider_unlinked" || action == "idp.account.created" || action == "authn.logout" || action == "authn.username.lookup" || // v0.31.0: new actions, written out so the file compiles against older tags
+		action == "idp.account.provider_linked" || action == "idp.account.provider_unlinked" || action == "idp.account.created" || action == "idp.account.impersonated" || action == "authn.logout" || action == "authn.username.lookup" || // v0.31.0: new actions, written out so the file compiles against older tags
 		action == "pam.replay.list" || action == "grant.request" || action == "grant.approve" || action == "grant.deny" || action == "grant.revoke" || action == "grant.expire" || // v0.32.0
 		action == "membership.baseline" || action == "crm.newsletter_subscribe" || action == "accessrequest.expire" || action == "user.delete" || action == "membership.request" || action == "membership.withdraw" || action == "consent.record" || action == "consent.withdraw" || // v0.34.0, v0.35.0
+		action == "accessrequest.decision" || // v0.39.0
 		action == "authn.username.move" || action == "authn.username.retire" || // v0.38.0
 		action == "user.deletion_request" || action == "user.deletion_withdraw" || action == "accountinvitation.retention_delete" || action == "userlifecycle.retention_delete" // v0.38.0
 }

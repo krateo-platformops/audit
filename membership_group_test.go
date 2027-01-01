@@ -63,8 +63,9 @@ func TestCheck_MembershipGroup(t *testing.T) {
 	}
 }
 
-// The marker membership_group is the controller writer's only: on any other
-// writer's record it is refused, as it was before it existed.
+// The marker membership_group is the controller writer's and, from v0.39.0, the
+// identity_provider writer's on an administrator action that names a group by its
+// id (v39_idp_admin_test.go): on any other record it is refused.
 func TestCheck_MembershipGroupMarkerIsControllerOnly(t *testing.T) {
 	bad := Violation{Key: KeyIncomplete, Reason: ReasonBadFormat}
 	for _, w := range Writers() {
@@ -79,7 +80,7 @@ func TestCheck_MembershipGroupMarkerIsControllerOnly(t *testing.T) {
 		if has := slices.Contains(got, bad); has == (w == WriterController) {
 			t.Errorf("%s: marker membership_group, got %v; refused (%v) should be %v", w, got, has, w != WriterController)
 		}
-		if !MarkerAllowed("membership_group", w) == (w == WriterController) {
+		if want := w == WriterController || w == WriterIdentityProvider; MarkerAllowed("membership_group", w) != want {
 			t.Errorf("MarkerAllowed(membership_group, %s) = %v", w, MarkerAllowed("membership_group", w))
 		}
 	}

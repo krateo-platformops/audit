@@ -48,7 +48,11 @@ func idpRecord(action, outcome string) []attribute.KeyValue {
 	}
 	account := slices.Contains(idpAccountActions, action)
 	if account && outcome == OutcomeSuccess {
-		rec = append(rec, attribute.String(KeyAffectedUserUID, idpAccountID), attribute.String(KeyAffectedUser, "alice"))
+		name := "alice"
+		if action == ActionIDPAccountImpersonated {
+			name = "bob" // the account is another person's: with the administrator's name and no id it would read as the account itself
+		}
+		rec = append(rec, attribute.String(KeyAffectedUserUID, idpAccountID), attribute.String(KeyAffectedUser, name))
 	}
 	switch action {
 	case ActionIDPSignin:
@@ -107,7 +111,7 @@ func TestV27A_GoodRecordsConform(t *testing.T) {
 func TestV27A_TheActionsAreAClosedList(t *testing.T) {
 	want := []string{"idp.signin", "idp.signout", "idp.account.credential_set", "idp.account.credential_removed",
 		"idp.account.reset_requested", "idp.account.email_changed", "idp.account.email_verified", "idp.account.profile_changed",
-		"idp.account.setup_link_used", "idp.account.provider_linked", "idp.account.provider_unlinked", "idp.account.created", "idp.admin.create", "idp.admin.update", "idp.admin.delete", "idp.admin.action"}
+		"idp.account.setup_link_used", "idp.account.provider_linked", "idp.account.provider_unlinked", "idp.account.created", "idp.account.impersonated", "idp.admin.create", "idp.admin.update", "idp.admin.delete", "idp.admin.action"}
 	if got := IdentityProviderActions(); !slices.Equal(got, want) {
 		t.Errorf("IdentityProviderActions = %v", got)
 	}
@@ -173,7 +177,7 @@ func TestV27A_WhatEachActionRequires(t *testing.T) {
 				KeyIdentityProviderBroker:       o == OutcomeSuccess && (a == ActionIDPProviderLinked || a == ActionIDPProviderUnlinked),
 				KeyIdentityProviderResourceType: slices.Contains(idpAdminActions, a),
 				KeyIdentityProviderResourcePath: slices.Contains(idpAdminActions, a),
-				KeyUserID:                       o == OutcomeSuccess && a != ActionIDPResetRequested,
+				KeyUserID:                       o == OutcomeSuccess && a != ActionIDPResetRequested || a == ActionIDPAccountImpersonated,
 				// an actor of known id has a class, which is required or marked
 				KeyActorClass: a != ActionIDPResetRequested,
 			} {
@@ -257,7 +261,8 @@ func TestV27A_RefusedKeys(t *testing.T) {
 		{"resource_type on a sign-in", signin, attribute.String(KeyIdentityProviderResourceType, "USER"), vio(KeyIdentityProviderResourceType, ReasonUnexpected)},
 		{"resource_path on a sign-out", signout, attribute.String(KeyIdentityProviderResourcePath, "users/x"), vio(KeyIdentityProviderResourcePath, ReasonUnexpected)},
 		{"affected_user.uid on a sign-in", signin, attribute.String(KeyAffectedUserUID, idpAccountID), vio(KeyAffectedUserUID, ReasonUnexpected)},
-		{"affected_user.uid on an administrator action", admin, attribute.String(KeyAffectedUserUID, idpAccountID), vio(KeyAffectedUserUID, ReasonUnexpected)},
+		{"affected_user.uid on a sign-out", signout, attribute.String(KeyAffectedUserUID, idpAccountID), vio(KeyAffectedUserUID, ReasonUnexpected)},
+		{"session_sha256 on an administrator action", admin, attribute.String(KeyIdentityProviderSessionSHA256, linkVectorHash), vio(KeyIdentityProviderSessionSHA256, ReasonUnexpected)},
 		{"affected_user.name on a sign-in", signin, attribute.String(KeyAffectedUser, "bob"), vio(KeyAffectedUser, ReasonUnexpected)},
 		{"authentication.methods on a sign-out", signout, attribute.StringSlice(KeyAuthenticationMethods, []string{"password"}), vio(KeyAuthenticationMethods, ReasonUnexpected)},
 		{"user.name with no actor", reset, attribute.String(KeyUserName, "alice"), vio(KeyUserName, ReasonUnexpected)},
@@ -748,7 +753,7 @@ func TestV27A_TheConditionsAreOnTheActionsAndTheOutcome(t *testing.T) {
 				CondIDPAdmin:                 slices.Contains(idpAdminActions, a),
 				CondIDPNoActor:               a == ActionIDPResetRequested,
 				CondNotSucceeded:             o != "" && o != OutcomeSuccess,
-				CondIDPActorRequired:         a != ActionIDPResetRequested && o == OutcomeSuccess,
+				CondIDPActorRequired:         a != ActionIDPResetRequested && o == OutcomeSuccess || a == ActionIDPAccountImpersonated,
 				CondIDPActorKnown:            a != ActionIDPResetRequested,
 				CondIDPActorUnclassified:     false,
 			} {

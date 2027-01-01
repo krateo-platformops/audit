@@ -219,6 +219,9 @@ func TestSchema_IdentityAndAssertion(t *testing.T) {
 		"krateo.audit.access.recipients_before",                                                               // v0.33.0: who had it before
 		"krateo.audit.membership.origin_ref.name",                                                             // v0.34.0: an invitation's name can carry a person's
 		"krateo.audit.account.groups", "krateo.audit.account.groups_before", "krateo.audit.invitation.groups", // v0.34.0: the groups of a person's account or invitation
+		"krateo.audit.identity_provider.groups_at_reading",                                                   // v0.39.0: the groups of a created account
+		"krateo.audit.identity_provider.group_id",                                                            // v0.39.0: the group an administrator's action was about, a membership beside the person
+		"krateo.audit.identity_provider.impersonator.id", "krateo.audit.identity_provider.impersonator.name", // v0.39.0: the administrator in whose hands a session was
 		"user.id"} // v0.27.0: the identity provider's id of the actor
 	slices.Sort(identity)
 	slices.Sort(want)

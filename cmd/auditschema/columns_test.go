@@ -26,6 +26,9 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyItems:                        attribute.Int64Value(3),
 	audit.KeyConsentKind:                  attribute.StringValue("newsletter"),
 	audit.KeyConsentTextVersion:           attribute.StringValue("2026-12.v1"),
+	audit.KeyDecision:                     attribute.StringValue("rejected"),
+	audit.KeyDecisionReason:               attribute.StringValue("not_eligible"),
+	audit.KeyDecisionTextGiven:            attribute.BoolValue(true),
 	audit.KeyConsentGivenAt:               attribute.StringValue("2026-12-25T10:00:00Z"),
 	audit.KeyGapCount:                     attribute.Int64Value(2),
 	audit.KeyGapFirst:                     attribute.Int64Value(1),
@@ -207,6 +210,13 @@ var fixtureValue = map[string]attribute.Value{
 	audit.KeyCredentialType:                attribute.StringValue("otp"),
 	audit.KeyChangedFields:                 attribute.StringSliceValue([]string{"email", "firstName"}),
 	audit.KeyRequiredActions:               attribute.StringSliceValue([]string{"UPDATE_PASSWORD", "VERIFY_EMAIL"}),
+	// what an administrator's action was about, and the administrator in a session (v0.39.0).
+	audit.KeyIdentityProviderGroupID:              attribute.StringValue("7c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f"),
+	audit.KeyIdentityProviderGroupsAtReading:      attribute.StringSliceValue([]string{"/org-a/dev", "/org-a/ops"}),
+	audit.KeyIdentityProviderGroupsAtReadingCount: attribute.Int64Value(2),
+	audit.KeyIdentityProviderImpersonatorID:       attribute.StringValue("1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9"),
+	audit.KeyIdentityProviderImpersonatorName:     attribute.StringValue("example-administrator"),
+	audit.KeyIdentityProviderImpersonatorRealm:    attribute.StringValue("management"),
 	// the client's address, as a trusted edge established it (v0.24.0).
 	audit.KeyClientAddress: attribute.StringValue("203.0.113.7"),
 	// v0.19.0: the pam writer's keys. The phase is per action (richRow sets
@@ -936,6 +946,10 @@ func fixtureRows(t *testing.T, w audit.Writer) []fixtureRow {
 			fixtureRow{"an account created, no outside provider", drop(onAction(audit.ActionIDPAccountCreated), audit.KeyIdentityProviderBroker)},
 			fixtureRow{"a profile change, no fields, a failure", drop(setKey(profile, s(audit.KeyOutcome, audit.OutcomeFailure)), audit.KeyChangedFields, audit.KeyAffectedUserUID)},
 		)
+		rows = append(rows, v39FixtureRows(rich)...)
+	}
+	if w == audit.WriterController {
+		rows = append(rows, v39DecisionRows(rich)...)
 	}
 	if w == audit.WriterAction {
 		// v0.25.0: the group actions. The rich row takes the first action that

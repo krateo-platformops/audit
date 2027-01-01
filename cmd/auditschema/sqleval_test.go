@@ -889,6 +889,7 @@ func TestConditionSQL_MeansWhatHoldsMeans(t *testing.T) {
 	rows = append(rows, v36Rows()...)
 	rows = append(rows, v37Rows()...)
 	rows = append(rows, v38Rows()...)
+	rows = append(rows, v39Rows()...)
 	for _, c := range audit.Conditions() {
 		pred := conditionSQL[c]
 		trues, falses := 0, 0
